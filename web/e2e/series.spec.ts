@@ -13,6 +13,9 @@ test.afterEach(async ({ request }) => {
   await site(request, "series/on/NGHHUUS");
   await site(request, "series/on/RNGWHHD");
   await site(request, "series/on/BREPUUS");
+  await site(request, "series/on/HMT_CPI_Q4");
+  await site(request, "series/on/CICPIUS");
+  await site(request, "series/on/CUUR0000SA0");
 });
 
 test("an open page drops a series taken off the site once the visitor comes back, and shows it again after", async ({ page, request }) => {
@@ -89,6 +92,55 @@ test("the daily prices carry EIA's dated credit, and the chart stays when they a
   await expect(page.getByText(/Daily Henry Hub natural gas spot price is not shown on this site at present/)).toBeVisible();
   await expect(chart(page, /Henry Hub/)).toBeVisible();
   await expect(page.getByText(/daily values through/)).toHaveCount(0);
+});
+
+test("the Inflation page opens from the Economy menu, and its forecasts can be taken off without touching the energy pages", async ({ page, request }) => {
+  const problems: string[] = [];
+  page.on("pageerror", error => problems.push(error.message));
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: "Menu" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name: "Economy" }).click();
+  await page.getByRole("link", { name: "Inflation", exact: true }).click();
+  await expect(page).toHaveURL(/\/inflation$/);
+  await expect(chart(page, /UK inflation/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Forecast for Q4 2026: average 2\.4%/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "released on 7 April 2026" })).toHaveAttribute("href", /ons\.gov\.uk/);
+  await expect(page.getByText(/not the government’s own forecasts/)).toBeVisible();
+  await site(request, "series/off/HMT_CPI_Q4");
+  await page.reload();
+  await expect(page.getByText(/Independent forecasts of UK inflation is not shown on this site at present/)).toBeVisible();
+  await expect(chart(page, /UK inflation/)).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await page.goto("/gas");
+  await expect(chart(page, /Henry Hub/)).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("the US part has its own chart, opens on its cells, and each of its two sources can be taken off alone", async ({ page, request }) => {
+  const problems: string[] = [];
+  page.on("pageerror", error => problems.push(error.message));
+  await page.goto("/inflation");
+  const us = page.getByRole("region", { name: "United States" });
+  await expect(us.getByRole("group", { name: /April 2026 edition, yearly change in US consumer prices/ })).toBeVisible();
+  await expect(us.getByRole("link", { name: "released on 11 March 2026" })).toHaveAttribute("href", /bls\.gov/);
+  await expect(us.getByText(/not the PCE measure/)).toBeVisible();
+  await expect(us.getByText(/No rate is shown for October 2025/)).toBeVisible();
+  await us.getByText("Every month’s rate and the cells it comes from").click();
+  await expect(us.getByRole("row", { name: /February 2026 3\.3% published figure/ })).toBeVisible();
+  // The page itself never scrolls sideways, on a phone either.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await site(request, "series/off/CICPIUS");
+  await page.reload();
+  await expect(us.getByText(/EIA’s forecast of US consumer prices is not shown on this site at present/)).toBeVisible();
+  await expect(us.getByRole("group", { name: /US inflation/ })).toBeVisible();
+  await site(request, "series/on/CICPIUS");
+  await site(request, "series/off/CUUR0000SA0");
+  await page.reload();
+  await expect(us.getByText(/US consumer price inflation is not shown on this site at present/)).toBeVisible();
+  await expect(us.getByRole("group", { name: /April 2026 edition/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "United Kingdom" }).getByRole("group", { name: /UK inflation/ })).toBeVisible();
+  expect(problems).toEqual([]);
 });
 
 test("an open Gas page drops the daily prices taken off the site, in every publication, and keeps its monthly chart", async ({ page, request }) => {

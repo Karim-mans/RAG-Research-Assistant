@@ -43,3 +43,14 @@ export interface Observation {
   date: string;
   value: number;
 }
+
+/** A forecast for a whole period, not a month: the average of several, with the lowest and highest where known. */
+export interface PeriodForecast {
+  /** The period's name, such as "Q4 2026". */
+  name: string;
+  /** The month it is drawn at, as YYYY-MM: the middle of the period. */
+  month: string;
+  value: number;
+  low: number | null;
+  high: number | null;
+}

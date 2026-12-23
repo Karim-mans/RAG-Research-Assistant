@@ -86,6 +86,37 @@ A dry run into an empty throwaway archive on 2026-12-20 listed 261 items from 20
 
 Nearly all of them concern energy: about 189 of the 201, or 1.8 a week. 183 name an energy word in their title or summary; the other 18 were read by title and summary, and six are about energy too. The remaining 12 are climate diplomacy, appointments and the like. Of the 60 items left out, 53 also name an energy word, including the Treasury's and Number 10's on household bills.
 
+## Collect the Treasury's forecasts
+
+`hmt_forecasts.py` reads what independent forecasters expected UK inflation to be in the fourth quarter, from HM Treasury's monthly [Forecasts for the UK economy](https://www.gov.uk/government/collections/data-forecasts). GOV.UK [lists two files](https://www.gov.uk/government/statistics/database-of-forecasts-for-the-uk-economy). One holds every forecaster's figures and is never downloaded. The other holds the averages of every edition since January 2010 and is the only file read.
+
+Only rows for the average (`Independent`), the highest and the lowest figure are kept. Every other row, a named forecaster's included, is dropped while reading. The spreadsheet itself is not saved: each figure records the file's address, its digest and its row. The `yearly_forecasts` table refuses any statistic but an average, median, highest or lowest. The values are not snapshots, so they are neither indexed nor searched.
+
+The publication says that its averages and ranges "may be reproduced free of charge", accurately and not in a misleading context (November 2026, page 2). One forecaster's figures need that forecaster's permission as well as the Treasury's. GOV.UK's `robots.txt` allows both addresses.
+
+What the three figures cover is stated in the publication's November 2026 edition. Page 3 says that independent averages and ranges "are based on forecasts made in the last three months". Tables 2 and 5 (pages 5 and 8) say the same above their Independent, Highest and Lowest rows, and that the OBR, IMF and OECD are left out. Those are the rows read here: the file numbers its CPI (Q4) rows with those tables, and its values match them. The average of the month's new forecasts is another column on page 3 and is not used.
+
+In 14 forecasts, from editions of 2018 and 2019, the file's highest and lowest are one number. That is no range, and may be one forecaster's figure, so neither is kept; in three of them the average is that number too, and it goes as well. A file over 12 MB is refused, by its listed size and again by its downloaded one. If more than a fifth of the ranges are like that, or any other average lies outside its range, the file has changed and is refused. So is one that has lost editions.
+
+```sh
+uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists files, sizes and editions, saves nothing
+uv run python -m scripts.ingestion hmt_forecasts
+```
+
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
+
+On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. The December 2026 edition was already out, but not yet in the file.
+
+### Take back the yearly forecasts table
+
+To take an archive back from version 8 to 7, for a release that only knows version 7, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else. The collected forecasts are lost, and the command prints how many; `hmt_forecasts` can collect them again for free. Back the archive up first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
+```
+
+It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+
 ## Collect EIA articles
 
 The EIA connector reads the Today in Energy feed and archive URLs from
@@ -189,7 +220,7 @@ WHERE tag.value = 'natural gas';
 - Only dates in the snapshot itself count. The dates the index works out for undated Ofgem files ([indexing](indexing.md)) are not used here, so those files are `unknown` before they were collected.
 - EIA's data service gives no release date for a value, so a value is never `estimated`. Values saved before schema version 7 count from the moment of the upgrade, since the archive had not recorded when it collected them.
 
-To take an archive back from version 7 to 6, for a release that only knows version 6, run the following with the newer code and nothing else using the archive. It drops the kept versions and leaves every current value in place. Back the archive up first.
+To take an archive back from version 7 to 6, for a release that only knows version 6, run the following with the newer code and nothing else using the archive. It drops the kept versions and leaves every current value in place. Back the archive up first. It refuses an archive at version 8, which must have [`yearly_forecasts` taken back](#take-back-the-yearly-forecasts-table) first.
 
 ```sh
 uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_observation_versions as revert; revert(sqlite3.connect('data/eia.sqlite3'))"

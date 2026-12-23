@@ -15,15 +15,16 @@ from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 
 NOTICES = "series.json"
+INFLATION = "inflation.json"
 # The files that list what publishers put out: the field that names an item's source, and the lists.
 EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
-UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
+UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed, *, approved=None):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
-    index, observed, result = {}, {}, {}
+    index, inflation, observed, result = {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -34,7 +35,9 @@ def permitted(files, allowed, *, approved=None):
             else:
                 kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, allowed, {})
+                _notices(index := kept, allowed, {}, {})
+            elif name == INFLATION:
+                _notices({}, allowed, {}, inflation := kept)
             elif feed := OBSERVATION_FILES.get(name):
                 if problems := problems_in_observations(content, feed):
                     raise ValueError(problems[0])
@@ -43,11 +46,12 @@ def permitted(files, allowed, *, approved=None):
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
+            inflation = {} if name == INFLATION else inflation
             continue
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed, observed)).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed, inflation)).encode()
     return result
 
 
@@ -58,6 +62,8 @@ def _kept(name, content, allowed):
             if "series" in content else content
     if name == "cards.json":
         return _cards(content, allowed)
+    if name == INFLATION:
+        return _inflation(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
     if name in EIA_ITEMS and not may_quote(allowed):
@@ -126,6 +132,42 @@ def _cards(content, allowed):
     return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
+def _inflation(content, allowed):
+    """Each country's part with the blocks that may be shown, field by field, so that nothing else the file may come to
+    hold is published."""
+    parts = {"uk": _uk_part, "us": _us_part}
+    return {"format": content["format"], "parts": [parts[part["country"]](part, allowed) for part in content["parts"]]}
+
+
+def _uk_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url") for month in figures["values"]]
+    if forecasts := _block(part["forecasts"], allowed, "edition", "targets"):
+        forecasts["targets"] = [{"period": target["period"],
+                                 **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
+                                for target in forecasts["targets"]]
+    return {"country": "uk", "figures": figures, "forecasts": forecasts}
+
+
+def _us_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url", "missing") for month in figures["values"]]
+    if outlook := _block(part["outlook"], allowed, "edition", "released_on", "file_name", "sheet", "values"):
+        outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
+                              **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
+                             for month in outlook["values"]]
+    return {"country": "us", "figures": figures, "outlook": outlook}
+
+
+def _block(held, allowed, *fields):
+    """One series' block, or None when there is none or it may not be shown."""
+    return _only(held, "series_id", "unit", "url", *fields) if held and allowed.may("show", held["series_id"]) else None
+
+
+def _only(held, *fields):
+    return held and {field: held[field] for field in fields}
+
+
 def _without_eia(content, source, lists, allowed):
     """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
     item goes, as its title can state a figure."""
@@ -142,9 +184,17 @@ def may_quote(allowed):
     return allowed.may_all_eia("quote")
 
 
-def _notices(index, allowed, observed):
+def _notices(index, allowed, observed, inflation):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
     the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
+    reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
+    for part in inflation.get("parts", ()):
+        if figures := part["figures"]:
+            reached[figures["series_id"]] = _month([m["period"] for m in figures["values"] if m["value"] is not None][-1])
+        if forecasts := part.get("forecasts"):
+            reached[forecasts["series_id"]] = _month(forecasts["edition"])
+        if outlook := part.get("outlook"):
+            reached[outlook["series_id"]] = _day(outlook["released_on"])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
@@ -155,11 +205,16 @@ def _notices(index, allowed, observed):
             day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
+        until = _day(day) if day else reached.get(terms.id)
         notices.append({"id": terms.id, "label": terms.label, "explorer_series": terms.explorer_series, "shown": shown,
                         "download": shown and terms.download,
-                        "credit": terms.credit.replace("{date}", _day(day)) if shown and day else None})
+                        "credit": terms.credit.replace("{date}", until) if shown and until else None})
     return {"format": "series-notices/1", "series": notices}
 
 
 def _day(day):
     return f"{date.fromisoformat(day):%-d %B %Y}"
+
+
+def _month(month):
+    return f"{date.fromisoformat(month + '-01'):%B %Y}"
