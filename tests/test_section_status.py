@@ -14,6 +14,7 @@ import sys
 from unittest.mock import patch
 
 from scripts.daily import report, run as daily
+from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
@@ -68,6 +69,10 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         version = json.loads((forecasts / "current.json").read_text())["version"]
         return json.loads((forecasts / version / "sections.json").read_text())["changed"]
 
+    def test_a_source_of_figures_alone_says_nothing_about_the_lists_of_documents(self):
+        for name in ("new_documents", "news"):
+            self.assertEqual(SECTIONS[name].sources({"ons", "bea", "eia_api", "hmt_forecasts"}), {"ons"})
+
     def test_a_good_night_updates_every_section_and_a_quiet_one_keeps_the_dates_of_the_last_change(self):
         self.workbook("2026-11", "2026-11-10", [1.] * 13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
@@ -98,7 +103,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight,
-                          "inflation": good})
+                          "inflation": good, "rates": None})  # no Bank Rate collected in these nights
         self.assertEqual(self.section("inflation"), ("partly_checked", tonight, good))  # the ONS was read, EIA's outlook not
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
@@ -267,7 +272,7 @@ daily.run(steps)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None,
-                          "inflation": good})
+                          "inflation": good, "rates": None})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
 

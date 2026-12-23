@@ -15,7 +15,10 @@ find it, so it most likely came out later that day. One without a publisher's da
 nobody can say when it came out; it still appears among the new documents on Latest changes.
 
 With SHOW_LABELS (scripts/sources/news_labels.py) the file says `labels`, each item has its topics and region, and the
-recent items hold the newest of each topic too, so that a topic's page has something to show on a quiet night.
+recent items hold the newest of each topic too, so that a topic's page has something to show on a quiet night. With
+SHOW_ECONOMY_TOPICS (scripts/sources/economy_news.py) the file says `economy_topics` and each item has its topics among
+inflation and interest rates, kept apart from the energy topics, and the recent items hold the newest of each of those
+too, so that an Economy page has its own items to show on a quiet night.
 """
 
 from contextlib import closing
@@ -30,16 +33,18 @@ from scripts.deploy.publish import NEWS
 from scripts.forecasts.file_format import dump
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
+from scripts.sources import economy_news
 from scripts.sources.cpi import is_superseded
 from scripts.sources import news_labels
 from scripts.sources.file_dates import DATED_BY_COLLECTION, publisher_date
-from scripts.sources.registry import official_publishers, public_publishers, publishers_besides_eia, sources
+from scripts.sources.registry import (official_publishers, public_publishers, publishers_besides_eia, sources,
+                                     unsearched_publishers)
 from scripts.sources.steo import readable_title
 
-RECENT = 10  # what a quiet night shows, on Home and on each topic's page
-# Sources that give the list nothing: EIA's data API and the Treasury's collected forecasts are figures and no
-# documents, and the others give no dates.
-UNLISTED = DATED_BY_COLLECTION | {"eia_api", "hmt_forecasts"}
+RECENT = 10  # what a quiet night shows, on Home and on each topic's and Economy page
+# Sources that give the list nothing: the unsearched ones save figures for the pages, never in the index the list is
+# drawn from (EIA's data API, BEA's table, the Treasury's averages), and the others give no dates.
+UNLISTED = DATED_BY_COLLECTION | unsearched_publishers()
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 
@@ -165,13 +170,23 @@ def labelled(db, item, copy):
     return {**item, **news_labels.labels(item["source_id"], item["title"], text)}
 
 
+def topics_of(item):
+    """An item's topics, each with its kind: energy topics (news_labels) and Economy topics (economy_news) can share a
+    name, so they are counted apart."""
+    return [*(("energy", topic) for topic in item.get("topics", ())),
+            *(("economy", topic) for topic in item.get("economy_topics", ()))]
+
+
 def newest_of_each(items, besides_eia):
-    """The newest few of all and of each topic, from items that come newest first. EIA's are left out of the published
-    file while a series is off (scripts/deploy/permitted.py), so the same is picked among the other publishers' alone."""
-    left = {(among, topic): RECENT for among in ("all", "besides EIA") for topic in (None, *news_labels.TOPICS)}
+    """The newest few of all and of each topic shown, from items that come newest first. EIA's are left out of the
+    published file while a series is off (scripts/deploy/permitted.py), so the same is picked among the other
+    publishers' alone. Stops early, so items given lazily are labelled no further than needed."""
+    shown = [*(("energy", topic) for topic in news_labels.TOPICS if news_labels.SHOW_LABELS),
+             *(("economy", topic) for topic in economy_news.TOPICS if economy_news.SHOW_ECONOMY_TOPICS)]
+    left = {(among, topic): RECENT for among in ("all", "besides EIA") for topic in (None, *shown)}
     for item in items:
         among = ("all", "besides EIA") if item["source_id"] in besides_eia else ("all",)
-        places = [place for place in product(among, (None, *item["topics"])) if left[place]]
+        places = [place for place in product(among, (None, *topics_of(item))) if left.get(place)]
         for place in places:
             left[place] -= 1
         if places:
@@ -194,15 +209,30 @@ def news_items(db, shown, served, records, day, registry):
         item = {"source_id": source, "publisher": latest["publisher"], "title": latest["shown_title"],
                 "url": latest["url"], "published_on": published, "class": kind,
                 "collected_on": held_since(copies[changed]).astimezone(timezone.utc).date().isoformat()}
+        if economy_news.SHOW_ECONOMY_TOPICS:
+            item["economy_topics"] = economy_topics(db, item, latest)
         is_news = kind != "collected_late" and is_tonights(copies[changed], nights, served)
         (tonight if is_news else others).append((item, latest))
     for items in (tonight, others):
         items.sort(key=lambda pair: (pair[0]["publisher"], pair[0]["title"], pair[0]["url"]))
         items.sort(key=lambda pair: pair[0]["published_on"], reverse=True)
-    if news_labels.SHOW_LABELS:
-        return {"labels": True, "new": [labelled(db, *pair) for pair in tonight],
-                "recent": list(newest_of_each((labelled(db, *pair) for pair in others), publishers_besides_eia(registry)))}
-    return {"new": [item for item, _ in tonight], "recent": [item for item, _ in others[:RECENT]]}
+
+    def as_listed(pairs):
+        for item, copy in pairs:
+            yield labelled(db, item, copy) if news_labels.SHOW_LABELS else item
+
+    flags = {**({"labels": True} if news_labels.SHOW_LABELS else {}),
+             **({"economy_topics": True} if economy_news.SHOW_ECONOMY_TOPICS else {})}
+    if not flags:
+        return {"new": [item for item, _ in tonight], "recent": [item for item, _ in others[:RECENT]]}
+    return {**flags, "new": list(as_listed(tonight)),
+            "recent": list(newest_of_each(as_listed(others), publishers_besides_eia(registry)))}
+
+
+def economy_topics(db, item, copy):
+    # A publisher read by title alone needs no look at its document, and an outlook's workbook is a large one.
+    opens = item["source_id"] in economy_news.OPENS_WITH_THE_NEWS
+    return economy_news.topics(item["title"], economy_news.opening_words(saved(db, copy)) if opens else "")
 
 
 def snapshots(catalog):

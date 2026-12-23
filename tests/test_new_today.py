@@ -116,6 +116,13 @@ class NewTodayTests(unittest.TestCase):
         self.record(TUESDAY_RUN)
         self.assertEqual(self.cards()["publishers"], [])
 
+    def test_sources_kept_out_of_search_never_appear(self):
+        # BEA's saved PCE table would otherwise be a card titled "T20804" linking to BEA's API address.
+        self.collect("bea", "api-data", "T20804", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
+        self.collect("fed", "minutes", "Minutes of the FOMC", date(2026, 12, 15), "2026-12-15T03:50:00+00:00")
+        self.record(TUESDAY_RUN)
+        self.assertEqual([group["source_id"] for group in self.cards()["publishers"]], ["fed"])
+
     def test_only_eia_news_carries_a_summary_and_only_for_unchanged_content(self):
         gas = self.collect("eia_news", "gas", "Gas", date(2026, 12, 14), "2026-12-15T03:40:00+00:00")
         self.summarize((gas[0], "an older content hash"), "Stale summary.")

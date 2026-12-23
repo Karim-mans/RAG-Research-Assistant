@@ -15,6 +15,7 @@ from scripts.sources.cpi import MONTHS, monthly_metadata
 from scripts.sources.file_dates import file_date, file_dates
 from scripts.sources.meetings import meeting_metadata
 from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.registry import unsearched_publishers
 
 from .chunking import chunks_with_overlap, row_chunks
 from .summaries import current_summaries, is_workbook, with_summary
@@ -94,17 +95,22 @@ def passages(db, encoding):
     A document's summary, when it has a current one, is added to each text passage after the chunks are cut, so
     it never changes a passage ID or boundary. Table and workbook passages get none: a table's heading names
     its table, and one summary repeated on thousands of table passages would only make them alike.
+
+    A source the registry marks "searched": false (BEA's PCE table) is left out: its snapshots hold figures that only
+    the pages read, straight from the archive, so they get no passages, no embeddings and no place in either index.
     """
     has_tables = db.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_table_pages'").fetchone()
     editions = asset_editions(db)
     dates = file_dates(db)
     summaries = current_summaries(db)
-    rows = db.execute("""
+    unsearched = sorted(unsearched_publishers())
+    rows = db.execute(f"""
         SELECT m.document_id, m.source_id, m.snapshot_id, m.content_hash, m.title,
                m.canonical_url, m.published_on, m.retrieved_at, m.byline, s.document_json,
                CASE WHEN json_array_length(s.document_json, '$.tables') > 0 THEN s.raw_html END AS raw_html
         FROM document_metadata AS m JOIN snapshots AS s ON s.id = m.snapshot_id
-        ORDER BY m.snapshot_id""")
+        WHERE m.source_id NOT IN ({", ".join("?" * len(unsearched))})
+        ORDER BY m.snapshot_id""", unsearched)
     for row in rows:
         metadata = dict(row)
         doc = json.loads(metadata.pop("document_json"))

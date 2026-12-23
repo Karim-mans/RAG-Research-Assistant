@@ -267,6 +267,7 @@
     {
       "id": "eia_api",
       "public_index": true,
+      "searched": false,
       "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
@@ -384,11 +385,43 @@
       "publisher": "Federal Reserve Board",
       "source_type": "Monetary policy releases",
       "coverage": "US policy decisions, target range, minutes and projections.",
-      "pilot_use": "Add for US rates",
+      "pilot_use": "US rates; the Interest rates page reads the target range from the statements and both Economy pages read Table 1 of the projections",
       "archive_coverage": "FOMC calendar lists 2025 meetings and earlier years. Follow separate statement and minutes links.",
       "publication_and_updates": "RSS timestamps include time zones. Use the minutes publication timestamp even when the meeting date is weeks earlier.",
       "public_use": "Board material is generally public domain unless marked otherwise. Attribute the Board and retain notices.",
       "terms_url": "https://www.federalreserve.gov/disclaimer.htm",
+      "series": [
+        {
+          "id": "FED_TARGET_RANGE",
+          "label": "US federal funds target range",
+          "credit": "Source: Board of Governors of the Federal Reserve System, FOMC statements, to the statement of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "Read from the policy statements held: each one's target range and its middle."
+        },
+        {
+          "id": "FED_RATE_YEAR_END",
+          "label": "Fed officials' projections of the federal funds rate",
+          "credit": "Source: Board of Governors of the Federal Reserve System, Summary of Economic Projections, Table 1, to the meeting of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "The median and range of the year-end projections, from Table 1 of each meeting's projection page. A US government work."
+        },
+        {
+          "id": "FED_PCE_Q4",
+          "label": "Fed officials' projections of PCE inflation",
+          "credit": "Source: Board of Governors of the Federal Reserve System, Summary of Economic Projections, Table 1, to the meeting of {date}.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "The median and range of PCE inflation, fourth quarter on fourth quarter, from Table 1 of each meeting's projection page. Not the consumer price index."
+        }
+      ],
       "access": [
         {
           "role": "Discover",
@@ -502,14 +535,15 @@
     {
       "id": "hmt_forecasts",
       "public_index": true,
+      "searched": false,
       "official": true,
       "licence": "HM Treasury permission to reproduce the averages and ranges",
       "credit": "Source: HM Treasury, Forecasts for the UK economy. Averages and ranges of independent forecasts; the underlying data remain the copyright of the organisations providing them.",
       "publisher": "HM Treasury · Forecasts for the UK economy",
       "source_type": "Collected independent forecasts",
-      "coverage": "Average, highest and lowest independent forecast of UK consumer price inflation in the fourth quarter.",
-      "pilot_use": "Inflation page only; not indexed or searched.",
-      "archive_coverage": "The file holds 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019); 198 of them forecast the fourth quarter's inflation.",
+      "coverage": "Average, highest and lowest independent forecast of UK consumer price inflation and of Bank Rate in the fourth quarter.",
+      "pilot_use": "Inflation and Interest rates pages only; not indexed or searched.",
+      "archive_coverage": "The file holds 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019); 198 of them forecast the fourth quarter's inflation and Bank Rate.",
       "publication_and_updates": "Monthly, on the third Wednesday. The file of averages can trail the newest edition, and earlier editions can be corrected in it.",
       "public_use": "The publication (November 2026, page 2) lets its averages and ranges be reproduced free of charge, accurately and not in a misleading context. One forecaster's figures need permission from HM Treasury and that forecaster: they are dropped while reading, and the file that holds them is never downloaded. Do not use the Treasury crest.",
       "terms_url": "https://www.gov.uk/government/collections/data-forecasts",
@@ -517,6 +551,16 @@
         {
           "id": "HMT_CPI_Q4",
           "label": "Independent forecasts of UK inflation",
+          "credit": "Source: HM Treasury, Forecasts for the UK economy, {date} edition. Averages and ranges of independent forecasts.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The permission covers averages and ranges, not the publication's text."
+        },
+        {
+          "id": "HMT_BANK_RATE_Q4",
+          "label": "Independent forecasts of UK Bank Rate",
           "credit": "Source: HM Treasury, Forecasts for the UK economy, {date} edition. Averages and ranges of independent forecasts.",
           "show": true,
           "download": true,
@@ -550,6 +594,18 @@
       "publication_and_updates": "The Database gives no revision dates. A changed series year is saved as a new snapshot dated the day it was found. Bank Rate is kept as its change dates.",
       "public_use": "Database data is reproducible under OGL v3.0 per the Bank's legal page. Selected exchange rate series (third-party licensed) and Isle of Man, Guernsey and Jersey MFI data are excluded and refused by the collector. SONIA data needs the Bank's own attribution statement, included in the credit line.",
       "terms_url": "https://www.bankofengland.co.uk/legal",
+      "series": [
+        {
+          "id": "IUDBEDR",
+          "label": "UK Bank Rate",
+          "credit": "Source: Bank of England Database, Official Bank Rate (IUDBEDR), as read on {date}. Licensed under the Open Government Licence v3.0.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true,
+          "note": "Database data only; the Bank's minutes and reports are the separate source boe and are not shown."
+        }
+      ],
       "access": [
         {
           "role": "Series URL template",
@@ -623,6 +679,54 @@
       ]
     },
     {
+      "id": "bea",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "BEA API Terms of Service: data may be searched, displayed, analysed and retrieved, with BEA's notice",
+      "credit": "Source: U.S. Bureau of Economic Analysis (BEA). This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+      "publisher": "US Bureau of Economic Analysis",
+      "source_type": "Statistical series",
+      "coverage": "Monthly US PCE price indexes, seasonally adjusted (NIPA Table 2.8.4, 2017=100): all items (DPCERG) and excluding food and energy (DPCCRG).",
+      "pilot_use": "Inflation page only; not indexed or searched: PCE inflation, the measure of the Federal Reserve's projections, and PCE excluding food and energy.",
+      "archive_coverage": "Not collected yet. One request holds every month from two years before the coverage start, so that the first fourth-quarter rates have their base. Each saved copy is a snapshot the Inflation page reads; with \"searched\": false it is never exported as passages, embedded or put in either index.",
+      "publication_and_updates": "Monthly, with the Personal Income and Outlays release. Earlier months are revised: a copy is saved whenever a kept figure changes, and the first and latest value of each month are read from the copies with the day each was first seen.",
+      "public_use": "The API terms (read 2026-12-21) allow searching, displaying, analysing and retrieving the data. Every service must show prominently: This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA. Do not modify the content while crediting it to BEA, imply endorsement or use the BEA logo.",
+      "terms_url": "https://apps.bea.gov/API/_pdf/bea_api_tos.pdf",
+      "series": [
+        {
+          "id": "DPCERG",
+          "label": "US PCE inflation",
+          "credit": "Source: U.S. Bureau of Economic Analysis (BEA), Table 2.8.4, PCE price index (DPCERG), values through {date}. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+          "show": true,
+          "download": false,
+          "quote": false,
+          "model": false,
+          "note": "The Inflation page draws it apart from consumer prices. No text of BEA's is collected, so there is nothing to quote. No download until Karim decides: the terms forbid modified content credited to BEA, and the page's rates are worked out here."
+        },
+        {
+          "id": "DPCCRG",
+          "label": "US PCE inflation excluding food and energy",
+          "credit": "Source: U.S. Bureau of Economic Analysis (BEA), Table 2.8.4, PCE price index excluding food and energy (DPCCRG), values through {date}. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+          "show": true,
+          "download": false,
+          "quote": false,
+          "model": false,
+          "note": "From the same saved copies as DPCERG, in a chart of its own under it on the Inflation page. Nothing to quote and no download, for the same reasons as DPCERG."
+        }
+      ],
+      "access": [
+        {
+          "role": "API",
+          "format": "JSON",
+          "url": "https://apps.bea.gov/api/data",
+          "authentication": "Free key (BEA_API_KEY), sent as UserID; BEA repeats it in its reply, so it is taken out before anything is saved",
+          "verification": "Without a key: HTTP 200 with an empty body (2026-12-21). With one: one GetData reply of 357,566 bytes, 1,426 rows (2026-12-21)",
+          "usage": "One request: method=GetData, DataSetName=NIPA, TableName=T20804, Frequency=M, Year=list, ResultFormat=JSON. Keep SeriesCode DPCERG and DPCCRG only. Limits: 100 requests, 100 MB and 30 errors a minute. Errors come with status 200 inside the reply. robots.txt disallows the NIPA flat files; the iTable pages are not a download service."
+        }
+      ]
+    },
+    {
       "id": "ofgem",
       "public_index": true,
       "official": true,
@@ -652,6 +756,32 @@
           "authentication": "No key",
           "verification": "Downloaded change summaries, cap tables and rate models for seven quarters.",
           "usage": "Match the effective quarter to the announcement and retain the original asset labels and file links."
+        }
+      ]
+    },
+    {
+      "id": "gdelt",
+      "public_index": true,
+      "searched": false,
+      "official": false,
+      "licence": "Free to use with a citation and a link to the project",
+      "credit": "News figures: The GDELT Project (https://www.gdeltproject.org/)",
+      "publisher": "The GDELT Project",
+      "source_type": "Counts of online news",
+      "coverage": "The share of the news stories GDELT monitors that mention oil prices or natural gas, by week.",
+      "pilot_use": "The news meter on the Oil and Gas pages only; not indexed or searched. No title or article is kept.",
+      "archive_coverage": "Counts per day and week in a file of their own beside the bundles, not in the archive (docs/news-attention.md).",
+      "publication_and_updates": "One file a day of the previous day's news.",
+      "public_use": "Use is free with a citation and a link to the project. Only counts are shown.",
+      "terms_url": "https://www.gdeltproject.org/about.html",
+      "access": [
+        {
+          "role": "Daily counts",
+          "format": "Zipped CSV",
+          "url": "https://data.gdeltproject.org/gkg/filesizes",
+          "authentication": "No key",
+          "verification": "Read by the nightly run's news_attention step; no collector",
+          "usage": "The list of files. Each day's file is https://data.gdeltproject.org/gkg/YYYYMMDD.gkg.csv.zip."
         }
       ]
     },

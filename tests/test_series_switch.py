@@ -15,7 +15,9 @@ from unittest.mock import patch
 from scripts.deploy import bundle
 from scripts.deploy.cli import main
 from scripts.deploy.publish import POINTER, is_public
-from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK
+from scripts.economy import fed_projections, rates
+from scripts.economy.forecast_rules import RULES
+from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -174,18 +176,22 @@ class SwitchOffTests(SeriesCase):
 
     def test_the_official_us_series_leaves_alone_and_takes_no_eia_text_with_it(self):
         before = self.published()
-        outlook = self.us()["outlook"]
+        outlook, pce, core = self.us()["outlook"], self.us()["pce"], self.us()["pce_core"]
+        projections = self.us()["projections"]
         self.run_command("series", "off", "CUUR0000SA0")
-        self.assertEqual(self.us(), {"country": "us", "figures": None, "outlook": outlook})
+        self.assertEqual(self.us(), {"country": "us", "figures": None, "outlook": outlook, "pce": pce, "pce_core": core,
+                                     "projections": projections})
         self.assertFalse(self.notice("CUUR0000SA0")["shown"])
         files = self.published()
         for name in set(before) - {"inflation.json", "series.json"}:
             self.assertEqual(files[name], before[name], name)
 
     def test_eias_price_index_leaves_the_inflation_file_and_its_report_text_goes_as_for_any_eia_series(self):
-        figures = self.us()["figures"]
+        figures, pce, core = self.us()["figures"], self.us()["pce"], self.us()["pce_core"]
+        projections = self.us()["projections"]
         self.run_command("series", "off", "CICPIUS")
-        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": None})
+        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": None, "pce": pce, "pce_core": core,
+                                     "projections": projections})
         self.assertFalse(self.notice("CICPIUS")["shown"])
         self.assertEqual(json.loads(self.published()["report_2026_04.json"]), {})
         self.assertIn("NGHHUUS.json", self.published())
@@ -204,13 +210,56 @@ class SwitchOffTests(SeriesCase):
         path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
         data = json.loads(path.read_text())
         us = data["parts"][1]
+        pce_month = next(month for month in us["pce"]["values"] if month["first"])
+        core_month = next(month for month in us["pce_core"]["values"] if month["first"])
+        scored = us["outlook"]["accuracy"]
         for held in (us, us["figures"], us["figures"]["values"][0], us["outlook"], us["outlook"]["values"][0],
-                     us["outlook"]["values"][0]["index"]):
+                     us["outlook"]["values"][0]["index"], us["pce"], pce_month, pce_month["index"], pce_month["first"],
+                     us["pce"]["years"][0], us["pce_core"], core_month, core_month["index"], core_month["first"],
+                     us["pce_core"]["years"][0], scored, scored["outcomes"], scored["bands"][0], scored["bands"][0]["latest"],
+                     us["projections"]["accuracy"], data["parts"][0]["forecasts"]["accuracy"]):
             held["later"] = 98.7654
         path.write_text(json.dumps(data))
         self.run_command("publish")
         self.assertEqual(self.everywhere("98.7654"), [])
         self.assertIsNotNone(self.us()["outlook"])
+        self.assertIsNotNone(self.us()["pce"])
+        self.assertIsNotNone(self.us()["pce_core"])
+
+    def test_pce_leaves_alone_and_its_credit_carries_beas_notice_and_last_month(self):
+        notice = self.notice("DPCERG")
+        self.assertIn("values through February 2026", notice["credit"])
+        self.assertIn("This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified "
+                      "by BEA.", notice["credit"])
+        before = self.published()
+        figures, outlook, core = self.us()["figures"], self.us()["outlook"], self.us()["pce_core"]
+        projections = self.us()["projections"]
+        self.run_command("series", "off", "DPCERG")
+        # The projections stay, but not how far off they were: that would show what PCE turned out to be.
+        self.assertEqual(self.us(), {"country": "us", "figures": figures, "outlook": outlook, "pce": None, "pce_core": core,
+                                     "projections": {**projections, "accuracy": None}})
+        self.assertTrue(projections["accuracy"]["scored"])
+        self.assertEqual((self.notice("DPCERG")["shown"], self.notice("DPCERG")["credit"]), (False, None))
+        files = self.published()
+        for name in set(before) - {"inflation.json", "series.json"}:  # EIA's text stays: PCE is not EIA's
+            self.assertEqual(files[name], before[name], name)
+
+    def test_pce_without_food_and_energy_leaves_alone_with_its_own_credit(self):
+        notice = self.notice("DPCCRG")
+        self.assertEqual(notice["label"], "US PCE inflation excluding food and energy")
+        self.assertIn("(DPCCRG), values through February 2026", notice["credit"])
+        self.assertIn("This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified "
+                      "by BEA.", notice["credit"])
+        before = self.published()
+        kept = {key: value for key, value in self.us().items() if key != "pce_core"}
+        self.assertEqual(self.us()["pce_core"]["series_id"], "DPCCRG")
+        self.run_command("series", "off", "DPCCRG")
+        self.assertEqual(self.us(), {**kept, "pce_core": None})
+        self.assertEqual((self.notice("DPCCRG")["shown"], self.notice("DPCCRG")["credit"]), (False, None))
+        self.assertTrue(self.notice("DPCERG")["shown"])
+        files = self.published()
+        for name in set(before) - {"inflation.json", "series.json"}:
+            self.assertEqual(files[name], before[name], name)
 
     def test_an_inflation_file_without_months_does_not_stop_the_energy_files(self):
         path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
@@ -235,6 +284,97 @@ class SwitchOffTests(SeriesCase):
         self.run_command("publish")
         self.assertEqual(self.everywhere("98.7654"), [])
         self.assertIsNone(json.loads(self.published()["inflation.json"])["parts"][0]["figures"])
+
+    def test_bank_rate_and_its_forecasts_each_leave_the_rates_file_alone(self):
+        def uk():
+            return json.loads(self.published()["rates.json"])["parts"][0]
+
+        self.assertIn("as read on 7 April 2026", self.notice("IUDBEDR")["credit"])
+        self.assertIn("March 2026 edition", self.notice("HMT_BANK_RATE_Q4")["credit"])
+        self.run_command("series", "off", "HMT_BANK_RATE_Q4")
+        self.assertIsNone(uk()["forecasts"])
+        self.assertIsNotNone(uk()["rate"])
+        self.assertIsNotNone(json.loads(self.published()["inflation.json"])["parts"][0]["forecasts"])
+        self.run_command("series", "off", "IUDBEDR")
+        self.assertEqual(uk(), {"country": "uk", "rate": None, "forecasts": None})
+        self.assertFalse(self.notice("IUDBEDR")["shown"])
+
+    def test_a_part_or_field_of_the_rates_file_that_no_series_vouches_for_is_not_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "rates.json"
+        data = json.loads(path.read_text())
+        data["parts"][0]["minutes"] = {"value": 98.7654}
+        data["parts"][0]["rate"]["values"][0]["projection"] = 98.7654
+        data["parts"][0]["forecasts"]["rule"]["named"] = 98.7654
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        data["parts"].append({"country": "ca", "rate": {"series_id": "FEDFUNDS", "value": 98.7654}})
+        path.write_text(json.dumps(data))
+        said = self.run_command("publish")
+        self.assertIn("rates.json cannot be read", said)
+        self.assertNotIn("rates.json", self.published())
+        self.assertIn("index.json", self.published())
+
+    def us_rates(self):
+        return next(part for part in json.loads(self.published()["rates.json"])["parts"] if part["country"] == "us")
+
+    def test_the_us_rate_and_each_fed_projection_leave_their_own_block_alone(self):
+        self.assertIn("to the statement of 18 March 2026", self.notice("FED_TARGET_RANGE")["credit"])
+        self.assertIn("to the meeting of 18 March 2026", self.notice("FED_RATE_YEAR_END")["credit"])
+        self.assertIn("to the meeting of 18 March 2026", self.notice("FED_PCE_Q4")["credit"])
+        uk_before, us_before = (json.loads(self.published()["rates.json"])["parts"][0], self.us_rates())
+        self.run_command("series", "off", "FED_RATE_YEAR_END")
+        self.assertEqual(self.us_rates(), {**us_before, "projections": None})
+        self.assertEqual(json.loads(self.published()["rates.json"])["parts"][0], uk_before)
+        self.assertIsNotNone(self.us()["projections"])  # the PCE projections are another series
+        self.run_command("series", "off", "FED_PCE_Q4")
+        self.assertIsNone(self.us()["projections"])
+        self.assertIsNotNone(self.us()["figures"])
+        self.run_command("series", "off", "FED_TARGET_RANGE")
+        self.assertEqual(self.us_rates(), {"country": "us", "rate": None, "projections": None})
+        self.assertFalse(self.notice("FED_TARGET_RANGE")["shown"])
+        self.assertEqual(json.loads(self.published()["report_2026_04.json"]), REPORT)  # not EIA's: its text stays
+
+    def test_how_past_forecasts_did_goes_when_the_series_they_are_compared_with_is_off(self):
+        projections, uk = self.us_rates()["projections"], json.loads(self.published()["rates.json"])["parts"][0]
+        self.assertTrue(projections["accuracy"]["scored"])
+        self.assertEqual(uk["forecasts"]["accuracy"]["why_not_scored"], RULES["HMT_BANK_RATE_Q4"].why_not_scored)
+        self.run_command("series", "off", "FED_TARGET_RANGE")
+        self.assertEqual(self.us_rates()["projections"], {**projections, "accuracy": None})
+        self.run_command("series", "off", "IUDBEDR")
+        self.assertIsNone(json.loads(self.published()["rates.json"])["parts"][0]["forecasts"]["accuracy"])
+        outlook = self.us()["outlook"]
+        self.assertTrue(outlook["accuracy"]["scored"])  # EIA's forecasts are compared with EIA's own later outlooks
+
+    def test_nothing_the_us_rates_part_comes_to_hold_is_published_before_it_is_named(self):
+        for name, blocks in (("rates.json", lambda us: (us, us["rate"], us["rate"]["values"][0], us["rate"]["year_ends"][0],
+                                                        *self.projection_parts(us["projections"]))),
+                             ("inflation.json", lambda us: self.projection_parts(us["projections"]))):
+            path = self.root / "bundles" / "two" / "forecasts" / name
+            data = json.loads(path.read_text())
+            us = next(part for part in data["parts"] if part["country"] == "us")
+            for held in blocks(us):
+                held["later"] = 98.7654
+            path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertEqual(self.everywhere("98.7654"), [])
+        self.assertIsNotNone(self.us_rates()["projections"])
+        self.assertIsNotNone(self.us()["projections"])
+
+    def test_an_inflation_file_from_before_the_feds_projections_is_still_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "inflation.json"
+        data = json.loads(path.read_text())
+        del next(part for part in data["parts"] if part["country"] == "us")["projections"]
+        path.write_text(json.dumps(data))
+        self.run_command("publish")
+        self.assertIsNone(self.us()["projections"])
+        self.assertIsNotNone(self.us()["figures"])
+
+    @staticmethod
+    def projection_parts(projections):
+        meeting, scored = projections["meetings"][0], projections["accuracy"]
+        return (projections, projections["rule"], meeting, meeting["targets"][0], meeting["targets"][0]["median"], scored,
+                scored["bands"][0])
 
     def test_switching_on_again_restores_every_file_as_it_was(self):
         before = self.pointer()
@@ -525,7 +665,8 @@ class RegistryTests(SeriesCase):
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
         self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
-                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK})
+                         | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE, rates.BANK_RATE, rates.UK_FORECASTS[1],
+                            rates.US_RATE, fed_projections.RATE, fed_projections.PCE})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:
