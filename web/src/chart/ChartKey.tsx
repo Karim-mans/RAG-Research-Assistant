@@ -6,6 +6,7 @@ const NAMES = {
   earlier: "Earlier editions",
   outcome: "What happened",
   observed: "Latest observed (provisional)",
+  "period-forecast": "Average forecast, with the lowest and highest",
   daily: "Daily values",
   "edition-marker": "Edition’s last month of history",
 };
@@ -21,6 +22,8 @@ export function ChartKey({ marks, names = {} }: { marks: Mark[]; names?: Partial
           <svg width="28" height={mark === "edition-marker" ? 16 : 10} aria-hidden="true">
             {mark === "observed" ? (
               <path className="observed" d="M14,1l4,4l-4,4l-4,-4z" />
+            ) : mark === "period-forecast" ? (
+              <g className="period-forecast"><path d="M4,1v8m0,-4h20m0,-4v8" /><circle cx="14" cy="5" r="3.5" /></g>
             ) : mark === "edition-marker" ? (
               <line className={mark} x1="14" x2="14" y1="1" y2="16" />
             ) : (

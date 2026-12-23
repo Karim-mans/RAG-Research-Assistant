@@ -1,11 +1,15 @@
 """Prepare the day's document cards from the checked public catalog, independently of STEO."""
 from collections import defaultdict
+from datetime import timedelta
 import json
 from urllib.parse import urlsplit
 
 from scripts.indexing.summaries import split_summary
 from scripts.retrieval.keyword import open_catalog
-from scripts.sources.registry import REGISTRY, public_publishers, sources
+from scripts.sources.registry import REGISTRY, briefing_outlets, public_publishers, sources
+
+# A night that catches up on a news outlet brings weeks of reports, and an older one is no news.
+OUTLET_REPORTS_WITHIN = timedelta(days=7)
 
 
 def public_link(url):
@@ -19,7 +23,8 @@ def public_link(url):
 def document_cards(db, day, registry=REGISTRY, *, since=None):
     """Read one heading per snapshot collected after `since`, the end of the last run that served its index, so
     arrivals of a failed night or a Mac check-in still show; before the first such run, those collected on `day`."""
-    permitted = public_publishers(registry)
+    permitted, outlets = public_publishers(registry), briefing_outlets(registry)
+    oldest_report = (day - OUTLET_REPORTS_WITHIN).isoformat()
     grouped = defaultdict(dict)
     # by_snapshot indexes snapshot_id in passage order. Don't scan every workbook row or return whole documents.
     rows = db.execute("""
@@ -32,7 +37,7 @@ def document_cards(db, day, registry=REGISTRY, *, since=None):
         ORDER BY r.snapshot_id
     """, {"since": since.isoformat() if since else None, "day": day.isoformat()})
     for source, published, metadata, text in rows:
-        if source not in permitted:
+        if source not in permitted or source in outlets and (published or "") < oldest_report:
             continue
         meta = json.loads(metadata)
         url = meta.get("canonical_url")

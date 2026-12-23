@@ -12,7 +12,7 @@ from scripts.daily import checks
 from scripts.deploy import bundle
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
 from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
-from scripts.sources.registry import public_publishers
+from scripts.sources.registry import public_publishers, unsearched_publishers
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -119,7 +119,11 @@ class CheckTests(unittest.TestCase):
 class SanitySearchListTests(unittest.TestCase):
     def test_the_fixed_list_has_one_search_for_each_public_publisher(self):
         searches = checks.sanity_searches()
-        searched = public_publishers(ROOT / "sources.json") - {"eia_api"}  # its observations are never indexed
+        # A source marked "searched": false (EIA's daily prices, the Treasury's averages, BEA's PCE table) holds figures
+        # for the pages only and has no passages to find.
+        registry = ROOT / "sources.json"
+        searched = public_publishers(registry) - unsearched_publishers(registry)
+        self.assertTrue({"eia_api", "hmt_forecasts", "bea"} <= unsearched_publishers(registry))
         self.assertEqual(sorted(s["publisher"] for s in searches), sorted(searched))
         self.assertTrue(all(s["query"].strip() for s in searches))
 

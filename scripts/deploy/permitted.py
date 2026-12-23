@@ -13,17 +13,26 @@ from scripts.dated_events.review import read_reviewed
 from scripts.forecasts import SERIES
 from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
+from scripts.sources.permissions import permissions
 
 NOTICES = "series.json"
+INFLATION = "inflation.json"
+RATES = "rates.json"
+ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
+# The US part's PCE blocks: all items (DPCERG) and excluding food and energy (DPCCRG).
+PCE_BLOCKS = ("pce", "pce_core")
 # The files that list what publishers put out: the field that names an item's source, and the lists.
 EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
-UNREADABLE = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
+# What a published event must hold exactly as Karim approved it (scripts/dated_events/reviewed.json).
+EVENT_FIELDS = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
+                "published_on", "availability")
+UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
 
 
 def permitted(files, allowed, *, approved=None):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
-    index, observed, result = {}, {}, {}
+    index, economy, observed, result = {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -34,7 +43,10 @@ def permitted(files, allowed, *, approved=None):
             else:
                 kept = _kept(name, content, allowed)
             if name == "index.json":
-                _notices(index := kept, allowed, {})
+                _notices(index := kept, allowed, {}, [])
+            elif name in ECONOMY:
+                _notices({}, allowed, {}, [kept])
+                economy[name] = kept
             elif feed := OBSERVATION_FILES.get(name):
                 if problems := problems_in_observations(content, feed):
                     raise ValueError(problems[0])
@@ -43,11 +55,12 @@ def permitted(files, allowed, *, approved=None):
         except UNREADABLE as error:
             print(f"{name} cannot be read, so it is not published: {error!r}", flush=True)
             index = {} if name == "index.json" else index
+            economy.pop(name, None)
             continue
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed, observed)).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed, list(economy.values()))).encode()
     return result
 
 
@@ -58,6 +71,10 @@ def _kept(name, content, allowed):
             if "series" in content else content
     if name == "cards.json":
         return _cards(content, allowed)
+    if name == INFLATION:
+        return _inflation(content, allowed)
+    if name == RATES:
+        return _rates(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
     if name in EIA_ITEMS and not may_quote(allowed):
@@ -81,14 +98,12 @@ def _events(content, allowed, approved):
     if problems := events_file.problems_in_events(content):
         raise ValueError(problems[0])
     approved = {event["id"]: event for event in approved}
-    fields = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
-              "published_on", "availability")
     quoting = may_quote(allowed)
     kept = []
     for event in content["events"]:
         as_approved = approved.get(event["id"])
         # A reason too must be one Karim approved: reviewed.json has none yet, so none is published.
-        if as_approved is None or any(event[name] != as_approved[name] for name in fields) or \
+        if as_approved is None or any(event[name] != as_approved[name] for name in EVENT_FIELDS) or \
                 event["reasons"] != as_approved.get("reasons", []):
             continue
         commodities = [code for code in event["commodities"] if allowed.may("show", code)]
@@ -126,6 +141,120 @@ def _cards(content, allowed):
     return {**content, "cards": one_per_place(kept), **({"withheld": list(dict.fromkeys(withheld))} if withheld else {})}
 
 
+def _inflation(content, allowed):
+    """Each country's part with the blocks that may be shown, field by field, so that nothing else the file may come to
+    hold is published."""
+    parts = {"uk": _uk_part, "us": _us_part}
+    return {"format": content["format"], "parts": [parts[part["country"]](part, allowed) for part in content["parts"]]}
+
+
+def _uk_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url") for month in figures["values"]]
+    return {"country": "uk", "figures": figures, "forecasts": _forecasts(part["forecasts"], allowed)}
+
+
+def _forecasts(held, allowed, *fields):
+    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from, and how
+    its past forecasts did."""
+    if forecasts := _block(held, allowed, "edition", "targets", *fields):
+        forecasts["targets"] = [{"period": target["period"],
+                                 **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
+                                for target in forecasts["targets"]]
+        forecasts["accuracy"] = _accuracy(held.get("accuracy"), allowed)
+    return forecasts
+
+
+ACCURACY = ("outcome_series", "outcome", "error_in", "lead_time", "outcomes", "few_below", "few_in", "no_average_below",
+            "scored", "why_not_scored", "years_differ")
+BAND = ("band", "forecasts", "target_periods", "years", "few", "missing", "missing_why")
+
+
+def _accuracy(held, allowed):
+    """How a series' past forecasts did: counts and averages by lead time, never the outcomes themselves. It goes with
+    the series it compares with: while that may not be shown, neither may the comparison. A file from before accuracy
+    was worked out has none."""
+    if not held or not allowed.may("show", held["outcome_series"]):
+        return None
+    return {**_only(held, *ACCURACY), "outcomes": {name: str(held["outcomes"][name]) for name in ("latest", "first") if name in held["outcomes"]},
+            "bands": [{**_only(band, *BAND), **{each: _only(band[each], "bias", "size") for each in ("latest", "first")}}
+                      for band in held["bands"]]}
+
+
+RULE = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
+
+
+def _rates(content, allowed):
+    """The Interest rates page's file, field by field as the Inflation page's: a UK and a US part, nothing else."""
+    parts = {"uk": _uk_rates, "us": _us_rates}
+    for part in content["parts"]:
+        if part["country"] not in parts:
+            raise ValueError(f"The rates file has a part nobody vouches for: {part['country']!r}")
+    return {"format": content["format"], "parts": [parts[part["country"]](part, allowed) for part in content["parts"]]}
+
+
+def _uk_rates(part, allowed):
+    if rate := _block(part["rate"], allowed, "read_on", "values"):
+        rate["values"] = [_only(day, "day", "value", "url", "changed") for day in rate["values"]]
+    if forecasts := _forecasts(part["forecasts"], allowed, "rule"):
+        forecasts["rule"] = _only(forecasts["rule"], *RULE)
+    return {"country": "uk", "rate": rate, "forecasts": forecasts}
+
+
+def _us_rates(part, allowed):
+    """The target range each statement set, with the year ends worked out from it, and the Fed's projections."""
+    if rate := _block(part["rate"], allowed, "values", "year_ends"):
+        rate["values"] = [_only(v, "day", "decision", "low", "high", "middle", "url") for v in rate["values"]]
+        rate["year_ends"] = [_only(end, "year", "middle", "day", "url") for end in rate["year_ends"]]
+    return {"country": "us", "rate": rate, "projections": _projections(part["projections"], allowed)}
+
+
+def _projections(held, allowed):
+    """The Fed's projections of one series: each meeting's medians and ranges with where they were read, and the rule."""
+    if projections := _block(held, allowed, "meetings", "rule"):
+        projections["meetings"] = [{**_only(meeting, "edition", "meeting", "url"), "targets": [
+            {"period": target["period"], **{each: _only(target[each], "value", "read_from")
+                                            for each in ("median", "lowest", "highest")}}
+            for target in meeting["targets"]]} for meeting in projections["meetings"]]
+        projections["rule"] = _only(projections["rule"], *RULE)
+        projections["accuracy"] = _accuracy(held.get("accuracy"), allowed)
+    return projections
+
+
+def _us_part(part, allowed):
+    if figures := _block(part["figures"], allowed, "values"):
+        figures["values"] = [_only(month, "period", "value", "released_on", "url", "missing") for month in figures["values"]]
+    if outlook := _block(part["outlook"], allowed, "edition", "released_on", "file_name", "sheet", "values"):
+        outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
+                              **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
+                             for month in outlook["values"]]
+        outlook["accuracy"] = _accuracy(part["outlook"].get("accuracy"), allowed)
+    # A file built before PCE was collected, or before the Fed's projections were read, has no such block.
+    return {"country": "us", "figures": figures, "outlook": outlook,
+            **{name: _pce(part.get(name), allowed) for name in PCE_BLOCKS},
+            "projections": _projections(part.get("projections"), allowed)}
+
+
+def _pce(held, allowed):
+    """A PCE block (all items or excluding food and energy), each a series of its own that is switched off alone."""
+    if pce := _block(held, allowed, "values", "years"):
+        pce["values"] = [{**_only(month, "period", "value", "missing"),
+                          **{each: _only(month[each], "value", "seen_on") for each in ("index", "first")}}
+                         for month in pce["values"]]
+        pce["years"] = [{**_only(year, "year", "value", "seen_on", "missing"), "first": _only(year["first"], "value", "seen_on")}
+                        for year in pce["years"]]
+    return pce
+
+
+def _block(held, allowed, *fields):
+    """One series' block, or None when there is none or it may not be shown."""
+    return _only(held, "series_id", "unit", "url", *fields) if held and allowed.may("show", held["series_id"]) else None
+
+
+def _only(held, *fields):
+    return held and {field: held[field] for field in fields}
+
+
 def _without_eia(content, source, lists, allowed):
     """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
     item goes, as its title can state a figure."""
@@ -142,24 +271,51 @@ def may_quote(allowed):
     return allowed.may_all_eia("quote")
 
 
-def _notices(index, allowed, observed):
+def figures_held(files):
+    """The registered series that these files (name to bytes) hold values of, whether or not they are switched off now."""
+    notices = permitted(files, permissions()).get(NOTICES)
+    return frozenset(each["id"] for each in json.loads(notices)["series"] if each["credit"]) if notices else frozenset()
+
+
+def _notices(index, allowed, observed, economy):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
-    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers."""
+    the last day in each file of daily or weekly values; the index knows only days that no edition's month covers.
+    `economy` holds the Economy pages' files."""
+    reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
+    for part in (part for file in economy for part in file.get("parts", ())):
+        if figures := part.get("figures"):
+            reached[figures["series_id"]] = _month([m["period"] for m in figures["values"] if m["value"] is not None][-1])
+        # Bank Rate is kept as the days it changed, so its credit names the day it was read; the US target range is kept
+        # as the statements that set it, so its credit names the newest one's day.
+        if rate := part.get("rate"):
+            reached[rate["series_id"]] = _day(rate["read_on"] if "read_on" in rate else rate["values"][-1]["day"])
+        if projections := part.get("projections"):  # the Fed's: the newest meeting's day
+            reached[projections["series_id"]] = _day(projections["meetings"][-1]["meeting"])
+        if forecasts := part.get("forecasts"):
+            reached[forecasts["series_id"]] = _month(forecasts["edition"])
+        if outlook := part.get("outlook"):
+            reached[outlook["series_id"]] = _day(outlook["released_on"])
+        for pce in filter(None, (part.get(name) for name in PCE_BLOCKS)):
+            reached[pce["series_id"]] = _month([m["period"] for m in pce["values"] if m["index"]][-1])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
     for terms in allowed.terms.values():
-        shown = allowed.may("show", terms.id)
+        shown = allowed.on_pages(terms.id)
         if terms.explorer_series:
-            shown = shown and allowed.shows_observations(terms.explorer_series)
             day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
+        until = _day(day) if day else reached.get(terms.id)
         notices.append({"id": terms.id, "label": terms.label, "explorer_series": terms.explorer_series, "shown": shown,
                         "download": shown and terms.download,
-                        "credit": terms.credit.replace("{date}", _day(day)) if shown and day else None})
+                        "credit": terms.credit.replace("{date}", until) if shown and until else None})
     return {"format": "series-notices/1", "series": notices}
 
 
 def _day(day):
     return f"{date.fromisoformat(day):%-d %B %Y}"
+
+
+def _month(month):
+    return f"{date.fromisoformat(month + '-01'):%B %Y}"

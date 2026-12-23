@@ -4,7 +4,7 @@ Run collector commands from the repository root. The [source inventory](../sourc
 
 ## Licence gate
 
-Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. `briefing` set to `"journalism"` lets the daily briefing also draw on an outlet that is in the public index (Clean Energy Wire is the only one); it makes nothing official, and the briefing follows the rules in [usage.md](usage.md#journalism-in-the-briefing). The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
+Each entry in `sources.json` records `licence` (the licence name), `credit` (the credit line to display) and `public_index` (whether public display is allowed). `official` says whether the publisher is a public body; only those appear in the site's news list. `briefing` set to `"journalism"` lets the daily briefing also draw on an outlet that is in the public index (Clean Energy Wire is the only one); it makes nothing official, and the briefing follows the rules in [usage.md](usage.md#journalism-in-the-briefing). `"searched": false` marks a source whose files are figures for the pages only (BEA, `eia_api`, `hmt_forecasts`): the corpus export never makes passages of its snapshots, so it is in neither index. The server's unattended job runs collectors with `--server`, which refuses a source missing any of the three or marked `"public_index": false` (such as the Bank of England, whose minutes and summaries need permission to reuse publicly). A local run without `--server` collects any source, so the local archive keeps the Bank of England documents. The public index, its bundle and the site's Sources page read the same fields; the Sources API (`/api/sources`) also gives the date of each publisher's latest release in the index it serves, the date collection has reached as the last successful daily run recorded it (null for a publisher not collected on the server yet), and the last daily run's day, finish time and status (`last_run`, null before the first run; never its error). Both come from the daily runs table in the event store.
 
 An entry's `series` records what may be done with each data series on the pages; see [forecast-files.md](forecast-files.md#permissions-and-the-off-switch). Its `headlines` names an outlet's feed for the topic pages' [headline strip](forecast-files.md#headlines-from-other-outlets), which no collector reads and no index holds.
 
@@ -17,6 +17,8 @@ uv run python -m scripts.ingestion fed --since 2025-01-01 --until 2025-01-31
 ```
 
 Without `--since`, a source resumes from its last completed day. Each run ends by preparing citable snapshots from downloaded files: PDF page text (with OCR only for unreadable pages), workbook cells and data records. Preparation also picks up files left by an earlier failed run, and `uv run python -m scripts.ingestion --prepare-only` runs it on its own.
+
+On the server, Clean Energy Wire resumes from its checkpoint, or without one from the newest article the archive holds, and goes back 60 days at most. Days further back are named in the run's record (`not_collected`) and can be collected by hand with `--since` and `--until`. One night makes at most 250 requests and starts none after 15 minutes. A night that reaches a limit fails as a source and keeps its place. An article whose text is the same is not saved again when only its document type label differs, since older roundups were saved with another collector.
 
 Automatic STEO runs also check older release rows back to the coverage start for newly linked workbooks and reports. An explicit `--since` restricts downloads to the requested window.
 
@@ -71,6 +73,26 @@ BLS's [API terms](https://www.bls.gov/developers/termsOfService.htm) ask for a s
 
 A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 KB each, 35 months in each with October 2025 blank. They make 72 passages of about 15,000 tokens, $0.0003 to embed. A second run saved nothing. Each month's new figures would add about the same again, since a changed file is a new snapshot.
 
+## Collect US PCE prices
+
+`bea.py` reads the monthly PCE price indexes, the measure of the Federal Reserve's inflation projections, from the Bureau of Economic Analysis' [data API](https://apps.bea.gov/api/). One request asks for NIPA Table 2.8.4 (monthly, 2017=100, seasonally adjusted) from two years before the coverage start, so that the first fourth-quarter rate the Fed's projections are compared with (2025, against 2024) and 2024's own have their bases. Only two series are kept, by code, with their line checked: `DPCERG` (PCE) and `DPCCRG` (PCE excluding food and energy). A reply with another table base, a line under another name, a value that is not a number or a month twice is refused, saying what it held. BEA published October 2025, unlike BLS, so no PCE month is treated as never published.
+
+**Terms.** The [API terms](https://apps.bea.gov/API/_pdf/bea_api_tos.pdf) (read 2026-12-21) allow the data to be searched, displayed, analysed and retrieved. Every service that uses it must show prominently: "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA." The content may not be modified while still credited to BEA, no endorsement may be implied and the BEA logo may not be used. The notice is in the series' credit in `sources.json` and beside the PCE chart on the Inflation page, which shows it even without a credit. There is no key-free route: `robots.txt` disallows the NIPA flat files, and the iTable pages are an interactive application, not a download service.
+
+**Key.** Every request needs a free 36-character key (https://apps.bea.gov/api/signup/, activated by an emailed link) in `BEA_API_KEY`. Without one the command stops before any request. A request without a valid key gets status 200 and an empty body, and other errors also come with status 200 inside the reply, so a reply without the expected figures is refused. BEA repeats the key in each reply's request parameters: it is replaced by `[key]` in the reply before anything is read or saved, a reply that repeats it in any other form is refused and nothing of it kept, and the saved address and every error leave it out. On the server it is stored like EIA's, as the `bea-api-key` parameter (`deploy/aws/site.sh secrets`). Limits: 100 requests, 100 MB and 30 errors a minute; the collector makes one request.
+
+**Revisions.** BEA revises earlier months. A reply is saved as a copy only when one of the kept figures differs from the last copy of the table, whatever years it asked for (each reply states when it was made, so bytes always differ). A copy's retrieval day is the day its values were first seen, and the Inflation page reads, for each month, the first value held and the latest with the day each was first seen, from the copies in order ([format](forecast-files.md#the-inflation-pages-file)). No archive table changes. The first value is the first the site held, not necessarily BEA's first estimate.
+
+**Not searched.** Each saved copy is still prepared as a snapshot, which the Inflation page reads, but `bea` is marked `"searched": false` in `sources.json`, so the corpus export leaves its snapshots out (`scripts/indexing/export.py`): they get no passages, no embeddings and no place in the full or the public index, and the Assistant never sees them. A copy would otherwise have been about 810 passages of raw JSON rows. EIA's daily prices (`eia_api`) and the Treasury's averages (`hmt_forecasts`) carry the same mark; they are kept in tables of their own, not snapshots. The mark is separate from `public_index`, which also decides whether a source may run on the server, so BEA stays collectable there and has no sanity search in `scripts/daily/sanity_searches.json`.
+
+**Dry run.** `uv run --env-file .env python -m scripts.ingestion.collectors.bea` prints what one request brings and keeps, and saves nothing. On 2026-12-21, done by hand: 1 request, 357,566 bytes, 1,426 rows (31 lines, January 2023 to October 2026); kept 46 months of each of the two series. Notes: "LastRevised: November 25, 2026". The reply is in `tests/fixtures/collectors/bea/`, the key replaced.
+
+```sh
+uv run --env-file .env python -m scripts.ingestion bea
+```
+
+The nightly run does not collect this source, as for the Treasury's forecasts: it is not in `DAILY_SOURCES`. The first real collection needs Karim's yes.
+
 ## Collect UK energy department announcements
 
 `desnz.py` reads the news stories and press releases of the Department for Energy Security and Net Zero from GOV.UK. The search API lists what is tagged with the department and the Content API gives each item's text. It is left out of the nightly run until its first collection is approved (`PAUSED_SOURCES` in `scripts/daily/run.py`).
@@ -85,6 +107,52 @@ Checked on 2026-12-20: `robots.txt` allows both APIs (it bars `/search/all` and 
 A dry run into an empty throwaway archive on 2026-12-20 listed 261 items from 2025-01-01, left out 60 from other bodies and saved 201 (2 to 16 a month) from 4.6 MB of replies, in about three and a half minutes. They make 1,614 passages of about 387,000 tokens, $0.008 to embed, which is 0.7% of the public index and under the growth limits. About two new items come out in an ordinary week, which add about 16 passages; the fullest week had six.
 
 Nearly all of them concern energy: about 189 of the 201, or 1.8 a week. 183 name an energy word in their title or summary; the other 18 were read by title and summary, and six are about energy too. The remaining 12 are climate diplomacy, appointments and the like. Of the 60 items left out, 53 also name an energy word, including the Treasury's and Number 10's on household bills.
+
+## Collect the Treasury's forecasts
+
+`hmt_forecasts.py` reads what independent forecasters expected UK inflation and Bank Rate to be in the fourth quarter, from HM Treasury's monthly [Forecasts for the UK economy](https://www.gov.uk/government/collections/data-forecasts). GOV.UK [lists two files](https://www.gov.uk/government/statistics/database-of-forecasts-for-the-uk-economy). One holds every forecaster's figures and is never downloaded. The other holds the averages of every edition since January 2010 and is the only file read.
+
+Only rows for the average (`Independent`), the highest and the lowest figure are kept. Every other row, a named forecaster's included, is dropped while reading. The spreadsheet itself is not saved: each figure records the file's address, its digest and its row. The `yearly_forecasts` table refuses any statistic but an average, median, highest or lowest. The values are not snapshots, so they are neither indexed nor searched.
+
+The publication says that its averages and ranges "may be reproduced free of charge", accurately and not in a misleading context (November 2026, page 2). One forecaster's figures need that forecaster's permission as well as the Treasury's. GOV.UK's `robots.txt` allows both addresses.
+
+What the three figures cover is stated in the publication's November 2026 edition. Page 3 says that independent averages and ranges "are based on forecasts made in the last three months". Tables 2 and 5 (pages 5 and 8) say the same above their Independent, Highest and Lowest rows, and that the OBR, IMF and OECD are left out. Those are the rows read here: the file numbers its CPI (Q4) and Official Bank rate (Q4) rows with those tables, and its values match them. The average of the month's new forecasts is another column on page 3 and is not used.
+
+In 53 forecasts the file's highest and lowest are one number: 14 of inflation, from editions of 2018 and 2019, and 39 of Bank Rate, mostly while it stood still at 0.5% and 12 of them reading 0 to 0 in 2018 and 2019 (three of those with no average). That is no range, and may be one forecaster's figure, so neither is kept; where the average is that number too, it goes as well. 18 of the 53 are for a fourth quarter that was over when the edition came out, as January's for the year before, when forecasters agree on what is known. A file over 12 MB is refused, by its listed size and again by its downloaded one. If more than a fifth of the ranges for quarters still ahead are one number (35 of 736 in the file of November 2026), or any other average lies outside its range, the file has changed and is refused. So is one that has lost editions.
+
+What each figure measures, and so what it may one day be compared with, is written down in `scripts/economy/forecast_rules.py` before any comparison ([forecast-files.md](forecast-files.md#forecast-rules)). For Bank Rate the publication does not settle it.
+
+```sh
+uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists files, sizes and editions, saves nothing
+uv run python -m scripts.ingestion hmt_forecasts
+```
+
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
+
+On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. A saved copy of the same file (2026-12-18) gives 1,075 figures of Bank Rate besides, so 2,225 in all. The December 2026 edition was already out, but not yet in the file.
+
+### Take back the yearly forecasts table
+
+To take an archive back from version 8 to 7, for a release that only knows version 7, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else. The collected forecasts are lost, and the command prints how many; `hmt_forecasts` can collect them again for free. Back the archive up first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
+```
+
+It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+
+## The Federal Reserve's projections
+
+The `fed` collector saves each meeting's statement, minutes and projection page. `scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. No collector or nightly step runs it yet, so the archive changes only when it is run by hand; without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+
+Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
+
+```sh
+uv run python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run: what would be kept, saves nothing
+uv run python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # write the rows
+```
+
+On 2026-12-21 the archive held seven pages, March 2025 to September 2026. A dry run read all seven (144 values), and every value matched the page by hand. The policy statements give the target range ("decided to maintain the target range for the federal funds rate at 3-1/2 to 3-3/4 percent"); the Interest rates page reads it from them when its file is written ([forecast-files.md](forecast-files.md#the-interest-rates-pages-file)).
 
 ## Collect EIA articles
 
@@ -189,7 +257,7 @@ WHERE tag.value = 'natural gas';
 - Only dates in the snapshot itself count. The dates the index works out for undated Ofgem files ([indexing](indexing.md)) are not used here, so those files are `unknown` before they were collected.
 - EIA's data service gives no release date for a value, so a value is never `estimated`. Values saved before schema version 7 count from the moment of the upgrade, since the archive had not recorded when it collected them.
 
-To take an archive back from version 7 to 6, for a release that only knows version 6, run the following with the newer code and nothing else using the archive. It drops the kept versions and leaves every current value in place. Back the archive up first.
+To take an archive back from version 7 to 6, for a release that only knows version 6, run the following with the newer code and nothing else using the archive. It drops the kept versions and leaves every current value in place. Back the archive up first. It refuses an archive at version 8, which must have [`yearly_forecasts` taken back](#take-back-the-yearly-forecasts-table) first.
 
 ```sh
 uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_observation_versions as revert; revert(sqlite3.connect('data/eia.sqlite3'))"

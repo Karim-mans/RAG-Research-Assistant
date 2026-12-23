@@ -1,0 +1,117 @@
+{
+ "base_path": "/government/statistics/database-of-forecasts-for-the-uk-economy",
+ "title": "Database of forecasts for the UK economy",
+ "document_type": "official_statistics",
+ "first_published_at": "2018-02-23T00:00:00+00:00",
+ "public_updated_at": "2026-12-16T10:00:06+00:00",
+ "details": {
+  "attachments": [
+   {
+    "accessible": true,
+    "assets": [
+     {
+      "asset_manager_id": "6b225001e5a4867a05ed26e8",
+      "filename": "database_of_forecasts_for_the_UK_economy.csv"
+     }
+    ],
+    "attachment_type": "file",
+    "command_paper_number": "",
+    "content_type": "text/csv",
+    "file_size": 25801958,
+    "filename": "database_of_forecasts_for_the_UK_economy.csv",
+    "hoc_paper_number": "",
+    "id": "9676042",
+    "isbn": "",
+    "title": "Database of Forecasts for the UK Economy",
+    "unique_reference": "",
+    "unnumbered_command_paper": false,
+    "unnumbered_hoc_paper": false,
+    "url": "https://assets.publishing.service.gov.uk/media/6b225001e5a4867a05ed26e8/database_of_forecasts_for_the_UK_economy.csv"
+   },
+   {
+    "accessible": true,
+    "assets": [
+     {
+      "asset_manager_id": "6afd6d1cbbb9d6dfe1745c42",
+      "filename": "database_of_average_forecasts_for_the_UK_economy.csv"
+     }
+    ],
+    "attachment_type": "file",
+    "command_paper_number": "",
+    "content_type": "text/csv",
+    "file_size": 4216180,
+    "filename": "database_of_average_forecasts_for_the_UK_economy.csv",
+    "hoc_paper_number": "",
+    "id": "9676043",
+    "isbn": "",
+    "title": "Database of Average Forecasts for the UK Economy",
+    "unique_reference": "",
+    "unnumbered_command_paper": false,
+    "unnumbered_hoc_paper": false,
+    "url": "https://assets.publishing.service.gov.uk/media/6afd6d1cbbb9d6dfe1745c42/database_of_average_forecasts_for_the_UK_economy.csv"
+   }
+  ],
+  "change_history": [
+   {
+    "note": "Update to Database of Forecasts for the UK Economy.",
+    "public_timestamp": "2026-12-16T10:00:06Z"
+   },
+   {
+    "note": "Updated historical database to include missing historical back series including April to September 2010 but also the most releases from May, June, July and September 2026.",
+    "public_timestamp": "2026-10-21T09:00:03Z"
+   },
+   {
+    "note": "Correction of problems related to duplicates in Database of Forecasts for the UK Economy, by Forecaster.",
+    "public_timestamp": "2026-06-16T15:30:01Z"
+   },
+   {
+    "note": "Database of Forecasts for the UK Economy, by Forecaster document updated to include medium-term forecasts.",
+    "public_timestamp": "2026-06-09T12:55:03Z"
+   },
+   {
+    "note": "Database of Forecasts for the UK Economy, by Forecaster and 'Details' updated.",
+    "public_timestamp": "2026-04-30T12:59:07Z"
+   },
+   {
+    "note": "Updated for April 2024",
+    "public_timestamp": "2024-04-17T09:37:39Z"
+   },
+   {
+    "note": "Updated for April 2023",
+    "public_timestamp": "2023-04-19T08:00:00Z"
+   },
+   {
+    "note": "Database of Forecasts for the UK Economy, by Forecaster added",
+    "public_timestamp": "2023-03-15T09:30:02Z"
+   },
+   {
+    "note": "Updated for August 2022",
+    "public_timestamp": "2022-08-18T13:21:04Z"
+   },
+   {
+    "note": "Updated.",
+    "public_timestamp": "2021-07-28T15:43:24Z"
+   },
+   {
+    "note": "Updated with: Database of Forecasts for the UK economy.",
+    "public_timestamp": "2021-01-20T09:30:02Z"
+   },
+   {
+    "note": "Updated database.",
+    "public_timestamp": "2019-02-20T15:50:26Z"
+   },
+   {
+    "note": "Updated contact detail.",
+    "public_timestamp": "2019-02-19T17:34:09Z"
+   },
+   {
+    "note": "Updated with March data",
+    "public_timestamp": "2018-03-21T09:30:24Z"
+   },
+   {
+    "note": "First published.",
+    "public_timestamp": "2018-02-23T00:00:00Z"
+   }
+  ]
+ }
+}

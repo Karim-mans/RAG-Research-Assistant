@@ -9,11 +9,12 @@ import json
 import re
 from typing import get_args
 
-from scripts.ingestion.availability import UNKNOWN, availability, document_at
+from scripts.ingestion.availability import CONFIRMED, UNKNOWN, availability, document_at
 from scripts.rag_assistant.research_agent.utils.citations import compared_quote, quoted
 from scripts.sources.registry import public_publishers
 
 from .models import Entry, shape_problems
+from .replay import feed_named, value_seen
 
 SIZES = {"development": 12, "held_out": 8, "older": 8}
 QUIET, CROWDED, ORDINARY = "quiet", "crowded", "ordinary"
@@ -137,6 +138,16 @@ def _entry_problems(item, day, db):
     evidence, problems, cutoff = item["evidence"], [], date.fromisoformat(day["cutoff"])
     if evidence["published_on"] != day["cutoff"]:
         problems.append("it was not published on the day")
+    problems += _figure_problems(item, cutoff, db)
+    if evidence["held"] and not evidence.get("document_id"):
+        # Resting on values alone: confirmed when every value was seen by the end of the day.
+        if evidence["source"] != "eia_api":
+            problems.append("the archive names another source")
+        seen = all((feed := feed_named(figure["series_id"])) and value_seen(db, feed, figure["observed_on"], cutoff)
+                   for figure in item["figures"])
+        if seen and evidence["availability"] != CONFIRMED:
+            problems.append(f"the availability is {CONFIRMED}, not {evidence['availability']}")
+        return problems
     if evidence["held"]:
         copy = document_at(db, evidence["document_id"], cutoff)
         if copy is None:
@@ -163,6 +174,16 @@ def _entry_problems(item, day, db):
     return problems
 
 
+def _figure_problems(item, cutoff, db):
+    """Each named EIA value must be one a nightly feed collects, with a version seen by the end of the day."""
+    for k, figure in enumerate(item.get("figures") or [], 1):
+        feed = feed_named(figure["series_id"])
+        if feed is None:
+            yield f"figure {k}: no EIA feed collects this series"
+        elif figure.get("kind", "value") == "value" and not value_seen(db, feed, figure["observed_on"], cutoff):
+            yield f"figure {k}: the archive holds no version seen by the end of the day"
+
+
 def _correction_problems(correction, day, db):
     problems = []
     if correction["entry"] not in {item["id"] for item in day["items"]}:
@@ -183,6 +204,8 @@ def _source_error_problems(error, day, db):
         return ["it names no entry of the day"]
     if not evidence["held"]:
         return []  # quoted by hand from a page outside the archive
+    if not evidence.get("document_id"):
+        return ["its entry rests on EIA values alone, with no document to quote"]
     copy = document_at(db, evidence["document_id"], date.fromisoformat(day["cutoff"]))
     if copy is None or not _holds(_snapshot(db, copy["snapshot_id"])[-1], error["quote"]):
         return ["the copy available that day does not hold the quote"]

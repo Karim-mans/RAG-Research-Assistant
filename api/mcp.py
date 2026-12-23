@@ -92,8 +92,8 @@ class Publishers(BaseModel):
 
 
 def publisher_list(index, registry=REGISTRY, withheld=frozenset) -> Publishers:
-    """The publishers the index serves, as the Sources page lists them (api/sources.py), with what each covers. Those
-    whose text may not be read now (`withheld()`) are named in a note instead."""
+    """The publishers the index serves (api/sources.py source_list), with what each covers. Those whose text
+    may not be read now (`withheld()`) are named in a note instead."""
     left_out = withheld()
     coverage = {entry["id"]: entry.get("coverage") for entry in sources(registry)}
     return Publishers(publishers=[
