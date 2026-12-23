@@ -9,8 +9,9 @@ Three rules, each a problem line naming the file:
 - Every series whose values a file holds has an entry in the registry and may be shown now. In a publication its
   series.json must give it a credit; the news meter carries its own.
 - Nothing private is in any file: a trial briefing, an event Karim did not approve as it stands, a named forecaster's
-  row, a document of a publisher kept off the public index (the Bank of England's minutes among them), or a key. A key
-  is found by its form, by a field named like one, or by the value of a key the environment holds; no value is printed.
+  row, a document of a publisher kept off the public index (the Bank of England's minutes and summaries: `boe`), or a
+  key. A key is found by its form, by a field named like one, or by the value of a key the environment holds; no value
+  is printed. A link to a Bank of England page is no document: Bank Rate's own figures link to its decisions.
 """
 
 import json
@@ -24,6 +25,7 @@ from scripts.dated_events.review import read_reviewed
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.headlines import strip
+from scripts.ingestion.collectors import hmt_forecasts
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.news_attention import meter
 from scripts.sources.permissions import permissions
@@ -53,8 +55,7 @@ FEATURES = {
                                                    rf"{published.VERSION_NAME.pattern})")},
 }
 PUBLICATION = re.compile(r"[A-Za-z0-9-]+-[0-9a-f]{12}")
-HMT_ROWS = {"period", "average", "highest", "lowest"}  # all a forecasts target may hold (hmt_forecasts.STATISTICS)
-MINUTES = re.compile(r"bankofengland\.co\.uk/[^\"\s]*minutes", re.IGNORECASE)
+HMT_ROWS = {"period", *hmt_forecasts.STATISTICS.values()}  # all a forecasts target may hold
 KEY_FORMS = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----"
                        r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
 KEY_FIELD = re.compile(r"(api_?key|secret|password|token|credential)", re.IGNORECASE)
@@ -80,9 +81,10 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         except ValueError:
             found.append(f"{where}: cannot be read")
             continue
-        found += [f"{where}: {problem}" for problem in
-                  _series_problems(where, path, content, allowed) + _private(where, raw, content, approved, trials,
-                                                                            registry) + _keys(raw, content, secrets)]
+        file_problems = _series_problems(where, path, content, allowed)
+        file_problems += _private(where, raw, content, approved, trials, registry)
+        file_problems += _keys(raw, content, secrets)
+        found += [f"{where}: {problem}" for problem in file_problems]
     return found
 
 
@@ -117,6 +119,8 @@ def _series_problems(where, path, content, allowed):
             credits = {n["id"]: n["credit"] for n in notices if n.get("shown")}
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    elif where.startswith(f"{published.STORE}/"):  # a briefing's figures are credited by the registry's line
+        credits = {series: terms.credit for series, terms in allowed.terms.items()}
     elif where == meter.FILE:
         credits = {series: topic.get("credit") for topic in content.get("topics", {}).values()
                    for series in _with_daily(topic.get("series"))}
@@ -128,9 +132,8 @@ def _series_problems(where, path, content, allowed):
             found.append(f"holds {series}, which has no entry in the registry")
         elif not allowed.may("show", series):
             found.append(f"holds {series}, which may not be shown now")
-        elif not where.startswith(published.STORE) and not credits.get(series):
-            found.append(f"holds {series}, but {NOTICES if where.startswith(FORECASTS) else 'the file'} gives it no "
-                         "credit")
+        elif not credits.get(series):
+            found.append(f"holds {series}, with no credit" + (f" in {NOTICES}" if where.startswith(FORECASTS) else ""))
     return found
 
 
@@ -142,8 +145,8 @@ def _with_daily(series):
 def _series_in(where, content, allowed):
     """The series whose values a file holds. The index and series.json name every series without holding values."""
     name = where.rsplit("/", 1)[-1]
-    if not isinstance(content, dict) or name in ("index.json", NOTICES, DATES, POINTER, STATUS) \
-            or where == f"{published.STORE}/{published.LIST}":
+    if not isinstance(content, dict) or where in (STATUS, f"{FORECASTS}/{POINTER}", f"{published.STORE}/{published.LIST}") \
+            or where.startswith(f"{FORECASTS}/") and name in ("index.json", NOTICES, DATES):
         return set()
     if where.startswith(f"{published.STORE}/"):
         return {series for item in content.get("items", ()) if not item.get("withheld")
@@ -152,6 +155,11 @@ def _series_in(where, content, allowed):
         return {series for topic in content.get("topics", {}).values() if topic.get("state") == "shown"
                 for series in _with_daily(topic.get("series"))}
     held = set()
+    for key, inner in _fields(content):
+        if key in ("series_id", "outcome_series", "series") and isinstance(inner, str):
+            held.add(inner)
+        elif key == "commodities" and isinstance(inner, list):
+            held |= {each for each in inner if isinstance(each, str)}
     if feed := OBSERVATION_FILES.get(name):
         held.add(feed.api_series)
     code = name.removesuffix(".json")
@@ -159,24 +167,18 @@ def _series_in(where, content, allowed):
         held.add(code)
         if content.get("latest_observations"):
             held |= _with_daily(code) - {code}
-    _walk(content, held)
     return held
 
 
-def _walk(value, held):
+def _fields(value):
+    """Every (key, value) of every object in a file, however deep."""
     if isinstance(value, dict):
         for key, inner in value.items():
-            if key in ("series_id", "outcome_series") and isinstance(inner, str):
-                held.add(inner)
-            elif key == "commodities" and isinstance(inner, list):
-                held |= {each for each in inner if isinstance(each, str)}
-            elif key == "series" and isinstance(inner, str):
-                held.add(inner)
-            else:
-                _walk(inner, held)
+            yield key, inner
+            yield from _fields(inner)
     elif isinstance(value, list):
         for inner in value:
-            _walk(inner, held)
+            yield from _fields(inner)
 
 
 def _trial_sentences(root, private):
@@ -201,19 +203,27 @@ def _private(where, raw, content, approved, trials, registry):
     elif any(sentence in raw for sentence in trials):
         found.append("holds a sentence of a trial briefing that was never published")
     if where.endswith(f"/{EVENTS}") and isinstance(content, dict):
-        for event in content.get("events", ()):
-            ok = approved.get(event.get("id"))
-            if ok is None or any(event.get(f) != ok.get(f) for f in EVENT_FIELDS
-                                 if not (f in ("quote", "title") and event.get(f) is None)):
-                found.append(f"event {event.get('id')} is not as Karim approved it")
+        found += [f"event {event.get('id')} is not as Karim approved it" for event in content.get("events", ())
+                  if not _as_approved(event, approved.get(event.get("id")))]
     named = sorted({key for target in _targets(content) for key in target if key not in HMT_ROWS})
     if named:
         found.append(f"holds a forecast row other than the average, highest and lowest ({', '.join(named)})")
     kept_off = sorted(_sources(content) - public_publishers(registry))
     found += [f"holds a document of {source}, which is kept off the public index" for source in kept_off]
-    if MINUTES.search(raw):
-        found.append("holds the Bank of England's minutes")
     return found
+
+
+def _as_approved(event, approved):
+    """Whether a published event is Karim's as he approved it, less what the publish step may leave out
+    (permitted._events): the series not shown now and their reasons, and EIA's words while they may not be quoted."""
+    if approved is None:
+        return False
+    same = all(event.get(f) == approved.get(f) for f in EVENT_FIELDS
+               if f != "commodities" and not (f in ("quote", "title") and event.get(f) is None))
+    commodities = event.get("commodities") or []
+    reasons = event.get("reasons") or []
+    return same and bool(commodities) and set(commodities) <= set(approved["commodities"]) and \
+        all(reason in approved.get("reasons", []) for reason in reasons)
 
 
 def _targets(content):
@@ -223,37 +233,16 @@ def _targets(content):
             for target in part["forecasts"].get("targets", ()) if isinstance(target, dict)]
 
 
-def _sources(value):
-    """The publishers named as a document's source anywhere in a file."""
-    found = set()
-    if isinstance(value, dict):
-        if isinstance(value.get("source_id"), str):
-            found.add(value["source_id"])
-        if isinstance(value.get("documents"), list) and isinstance(value.get("id"), str):  # documents.json's publishers
-            found.add(value["id"])
-        for inner in value.values():
-            found |= _sources(inner)
-    elif isinstance(value, list):
-        for inner in value:
-            found |= _sources(inner)
-    return found
+def _sources(content):
+    """The publishers named as a document's source anywhere in a file, and documents.json's publishers."""
+    found = {inner for key, inner in _fields(content) if key == "source_id" and isinstance(inner, str)}
+    publishers = content.get("publishers") if isinstance(content, dict) else None
+    return found | {each["id"] for each in publishers or () if isinstance(each, dict) and isinstance(each.get("id"), str)}
 
 
 def _keys(raw, content, secrets):
     found = ["holds what looks like a key"] if KEY_FORMS.search(raw) else []
-    found += [f"holds a field named {name}" for name in sorted(_key_fields(content))]
+    named = {key for key, inner in _fields(content) if KEY_FIELD.search(key) and isinstance(inner, str) and inner}
+    found += [f"holds a field named {name}" for name in sorted(named)]
     found += [f"holds the value of {name}" for name, value in sorted(secrets.items()) if value in raw]
-    return found
-
-
-def _key_fields(value):
-    found = set()
-    if isinstance(value, dict):
-        for key, inner in value.items():
-            if KEY_FIELD.search(key) and isinstance(inner, str) and inner:
-                found.add(key)
-            found |= _key_fields(inner)
-    elif isinstance(value, list):
-        for inner in value:
-            found |= _key_fields(inner)
     return found
