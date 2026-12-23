@@ -141,6 +141,12 @@ class BeaCollectorTest(unittest.TestCase):
             self.collect()
         self.assertEqual(self.copies(), [])
 
+    def test_a_reply_far_larger_than_the_real_one_is_refused_and_not_saved(self):
+        self.bea.reply = REPLY + b" " * bea.MAX_BYTES
+        with self.assertRaisesRegex(ValueError, "bytes, over 1,500,000"):
+            self.collect()
+        self.assertEqual(self.copies(), [])
+
     def test_a_copy_is_saved_again_only_when_a_kept_figure_changes(self):
         self.assertEqual(self.collect().files, 1)
         # Every reply states when it was made, so the bytes differ even when no figure does.

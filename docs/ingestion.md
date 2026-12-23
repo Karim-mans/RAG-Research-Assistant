@@ -91,7 +91,7 @@ A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 K
 uv run --env-file .env python -m scripts.ingestion bea
 ```
 
-The nightly run does not collect this source, as for the Treasury's forecasts: it is not in `DAILY_SOURCES`. The first real collection needs Karim's yes.
+**At night.** Paused, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused.
 
 ## Collect UK energy department announcements
 
@@ -127,7 +127,7 @@ uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists f
 uv run python -m scripts.ingestion hmt_forecasts
 ```
 
-Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. A file that gives over 5,000 figures, against 2,225 in December 2026, is refused and the saved figures stay. The nightly run has this source paused ([below](#the-economy-pages-sources-at-night)).
 
 On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. A saved copy of the same file (2026-12-18) gives 1,075 figures of Bank Rate besides, so 2,225 in all. The December 2026 edition was already out, but not yet in the file.
 
@@ -143,9 +143,9 @@ It refuses an archive at any version but 8. Versions are taken back newest first
 
 ## The Federal Reserve's projections
 
-The `fed` collector saves each meeting's statement, minutes and projection page. `scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. No collector or nightly step runs it yet, so the archive changes only when it is run by hand; without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+The `fed` collector saves each meeting's statement, minutes and projection page. `scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. The nightly run has it as `fed_projections`, paused ([below](#the-economy-pages-sources-at-night)). By hand, without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
 
-Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
+Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved, and a meeting already read from an earlier copy of its page keeps those figures. Over 1,000 figures in all, against 168 in December 2026, are refused and nothing is changed. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
 
 ```sh
 uv run python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run: what would be kept, saves nothing
@@ -153,6 +153,12 @@ uv run python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # wri
 ```
 
 On 2026-12-21 the archive held seven pages, March 2025 to September 2026. A dry run read all seven (144 values), and every value matched the page by hand. The policy statements give the target range ("decided to maintain the target range for the federal funds rate at 3-1/2 to 3-3/4 percent"); the Interest rates page reads it from them when its file is written ([forecast-files.md](forecast-files.md#the-interest-rates-pages-file)).
+
+## The Economy pages' sources at night
+
+The nightly run knows `hmt_forecasts`, `fed_projections` and `bea`, but leaves them out while `PAUSED_SOURCES` in `scripts/daily/run.py` names them. They wait for their first collection, by hand, to be approved and checked. To switch them on, take their names out of that one line. Until then `python -m scripts.daily --sources ...` collects one only if it is named.
+
+They bring figures for the Inflation and Interest rates pages: no passages, no embeddings, nothing paid. `fed_projections` asks no publisher: it reads the pages the `fed` collector saved, so it comes after it. Each stands alone. One that fails, or BEA without its key, is named with its reason in the run's record and email, the run ends as partial, the other sources go on, and the pages keep the figures saved before.
 
 ## Collect EIA articles
 

@@ -28,6 +28,7 @@ SOURCE = "hmt_forecasts"
 AVERAGES = "Database of Average Forecasts for the UK Economy"
 FILE_HOST = "assets.publishing.service.gov.uk"
 MAX_BYTES = 12_000_000  # about three times the file of November 2026
+MAX_FIGURES = 5_000  # that file gives 2,225, and an edition about 12
 # The share of ranges for a quarter still ahead whose two ends may be one number. In the file of November 2026 that is
 # 35 of 736; another 18 are for a quarter already over. Bank Rate has more than inflation: it stood still for years, and
 # 12 of its ranges read 0 to 0 in 2018 and 2019.
@@ -137,6 +138,8 @@ def collect(run):
     url = averages_file(json.loads(run.read(endpoints(SOURCE)["Listing"])))
     raw = run.read(url)
     figures, _ = without_single_figures(parse(raw))
+    if len(figures) > MAX_FIGURES:
+        raise ValueError(f"The file of averages gives {len(figures):,} figures, over {MAX_FIGURES:,}.")
     run.processed += len(editions(figures))
     run.files += 1
     run.observations += save(run.db, figures, url, sha256(raw).hexdigest())

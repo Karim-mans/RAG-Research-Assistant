@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.economy import fed_projections
 from scripts.ingestion.collectors import fed
@@ -153,6 +154,24 @@ class FedProjectionsTest(unittest.TestCase):
         hold(self.db, ["20260916"], change=revised)
         self.assertEqual(fed_projections.save(self.db), (1, []))
         self.assertEqual(saved(self.db, fed_projections.RATE)["2026-09"]["2026"], (4.0, 3.9, 4.4))
+
+    def test_a_meeting_whose_newer_copy_cannot_be_read_keeps_its_saved_figures(self):
+        hold(self.db)
+        fed_projections.save(self.db)
+        rows = "SELECT * FROM yearly_forecasts ORDER BY 1, 2, 3, 4, 5"
+        before = self.db.execute(rows).fetchall()
+        store_article(self.db, {**held("20260617"), "tables": []}, b"<a newer copy>")
+        changed, problems = fed_projections.save(self.db)
+        self.assertEqual((changed, len(problems)), (0, 1))
+        self.assertEqual(self.db.execute(rows).fetchall(), before)
+
+    def test_more_figures_than_the_held_meetings_can_give_are_refused_and_the_saved_ones_stay(self):
+        hold(self.db, meetings=MEETINGS[:6])
+        fed_projections.save(self.db)
+        hold(self.db)
+        with patch.object(fed_projections, "MAX_FIGURES", 143), self.assertRaisesRegex(ValueError, "144 figures, over 143"):
+            fed_projections.save(self.db)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM yearly_forecasts").fetchone(), (120,))
 
     def test_other_sources_rows_are_left_alone(self):
         self.db.execute("INSERT INTO yearly_forecasts VALUES ('hmt_forecasts', 'HMT_BANK_RATE_Q4', '2026-11', '2026-Q4', "

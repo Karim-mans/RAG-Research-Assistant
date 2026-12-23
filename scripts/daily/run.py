@@ -4,7 +4,7 @@
 2. collect: each daily source from its resume checkpoint (`source_refresh_state`) through today, through the licence
    gate, as `python -m scripts.ingestion SOURCE --server` does; a missed day is caught up by the next run, and a
    failed collection does not advance its checkpoint. A source that fails is recorded and the others carry on; the
-   step fails only if every source does;
+   step fails only if every source does. The Fed's projections are read here too, from the pages its collector saved;
 3. headlines: the feeds of the outlets Karim switched on, for the topic pages' strip (`scripts/headlines`). They are kept
    apart from the archive and published at once. A feed that fails is a notice;
 3b. news_attention: GDELT's daily files still needed for the weekly news history (`scripts/news_attention`), off
@@ -83,6 +83,7 @@ from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, 
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
 from scripts.deploy.publish import FORECASTS, pointed, publish, publish_lock
+from scripts.economy import fed_projections
 from scripts.headlines import feeds, strip
 from scripts.indexing.cli import build_public, embed_corpus
 from scripts.indexing.embeddings import MODEL
@@ -104,11 +105,13 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
                  "desnz", "eia_api", "eia_weekly",
+                 # Figures for the Economy pages, no documents. The projections come after "fed", which saves their pages.
+                 "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
                  "clew")  # an outlet, so never in the official news lists (scripts/briefing/outlets.py)
 # Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
 # EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages.
-PAUSED_SOURCES = ("bls", "desnz", "eia_weekly")
+PAUSED_SOURCES = ("bls", "desnz", "eia_weekly", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
@@ -233,6 +236,11 @@ class Steps:
         """Collect each source on its own: one that fails keeps its checkpoint and is retried by the next run."""
         failed = {}
         for source in self.sources:
+            if source == sections.FED_PROJECTIONS:
+                self.added[source] = self.read_projections()
+                if "error" in self.added[source]:
+                    failed[source] = self.added[source]["error"]
+                continue
             try:
                 run = refresh(source, None, self.today, self.paths.archive, server=True, registry=self.registry)
             except Exception as error:
@@ -248,9 +256,22 @@ class Steps:
         if not failed:
             return self.added
         reason = "; ".join(f"Collecting {source} failed: {error}" for source, error in failed.items())
-        if len(failed) == len(self.sources):
+        # Reading pages already held says nothing about whether any publisher could be reached.
+        publishers = set(self.sources) - {sections.FED_PROJECTIONS} or set(self.sources)
+        if publishers <= failed.keys():
             raise RuntimeError(reason)
         return Partial(self.added, reason)
+
+    def read_projections(self):
+        """Read the Fed's projections from the pages held, tonight's included. A page that cannot be read is an error,
+        though the other meetings' figures are saved."""
+        try:
+            with closing(sqlite3.connect(self.paths.archive, timeout=30)) as db:
+                changed, problems = fed_projections.save(db)
+        except Exception as error:
+            return {"error": f"{type(error).__name__}: {error}"}
+        return {"documents": 0, **({"observations": changed} if changed else {}),
+                **({"error": " ".join(problems)} if problems else {})}
 
     def headlines(self):
         """Read the outlets Karim switched on and publish their headlines. They rest on no later step, so a night that
@@ -343,7 +364,8 @@ class Steps:
             served = bundle.served(self.paths.bundle_root)
         found = check_index(self.built(), served and served.corpus, registry=self.registry,
                             searches=self.sanity_searches, restored=(self.paths.bundle_root / RESTORED).exists(),
-                            unread=[source for source, added in self.added.items() if "error" in added])
+                            unread=[source for source, added in self.added.items()
+                                    if "error" in added and source not in sections.WITHOUT_DOCUMENTS])
         if gone := found.get("restored_archive", {}).get("gone"):
             found["notice"] = (f"The archive was restored, and {gone:,} passages of the index served until now are not in "
                                "the new one: their publishers have replaced or removed those texts since.")

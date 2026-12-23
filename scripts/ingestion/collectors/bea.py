@@ -34,6 +34,7 @@ YEARS_BEFORE = 2
 MONTH = re.compile(r"(\d{4})M(\d{2})")
 NUMBER = re.compile(r"\d+(\.\d+)?")
 HIDDEN = "[key]"
+MAX_BYTES = 1_500_000  # about four times the reply of December 2026, which grows by some 90 KB a year
 
 
 def api_request(first_year, last_year):
@@ -72,6 +73,8 @@ def without_key(raw, key):
 
 def parse(raw):
     """{series code: {YYYY-MM: index}} for the kept series, refusing a reply without them."""
+    if len(raw) > MAX_BYTES:
+        raise ValueError(f"BEA's data API gave {len(raw):,} bytes, over {MAX_BYTES:,}.")
     if not raw.strip():
         raise ValueError("BEA's data API gave an empty reply, as it does when the key is missing or not activated.")
     try:

@@ -181,6 +181,11 @@ class HmtForecastsTest(unittest.TestCase):
                 read()
         self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(0,)])
 
+    def test_a_file_with_far_more_figures_than_the_real_one_is_refused(self):
+        with patch.object(hmt_forecasts, "MAX_FIGURES", 40), self.assertRaisesRegex(ValueError, "figures, over 40"):
+            self.collect()
+        self.assertEqual(self.query("SELECT count(*) FROM yearly_forecasts"), [(0,)])
+
     def test_the_dry_run_lists_the_files_and_editions_and_saves_nothing(self):
         said = io.StringIO()
         with redirect_stdout(said):
