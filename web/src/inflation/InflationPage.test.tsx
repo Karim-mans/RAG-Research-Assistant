@@ -3,7 +3,8 @@ import file from "../forecast/fixtures/inflation.json";
 import { InflationPage } from "./InflationPage";
 import type { InflationFile, UkPart, UsPart } from "./types";
 
-// Made-up values, written by the site's own builder (tests/forecast_fixtures.py).
+// Written by the site's own builder (tests/forecast_fixtures.py): made-up values, but for the Fed's projections, which are
+// those of its real projection pages to March 2026.
 const INFLATION = file as InflationFile;
 const [UK, US] = INFLATION.parts as [UkPart, UsPart];
 const NOTICES = [
@@ -11,7 +12,17 @@ const NOTICES = [
   { id: "HMT_CPI_Q4", label: "Independent forecasts of UK inflation", shown: true, credit: "Source: HM Treasury, March 2026 edition." },
   { id: "CUUR0000SA0", label: "US consumer price inflation", shown: true, credit: "Source: BLS, values through February 2026." },
   { id: "CICPIUS", label: "EIA’s forecast of US consumer prices", shown: true, credit: "Source: EIA, Short-Term Energy Outlook (7 April 2026)" },
+  {
+    id: "DPCERG", label: "US PCE inflation", shown: true,
+    credit: "Source: BEA, values through February 2026. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+  },
+  { id: "FED_PCE_Q4", label: "Fed officials' projections of PCE inflation", shown: true, credit: "Source: Federal Reserve, to the meeting of 18 March 2026." },
+  {
+    id: "DPCCRG", label: "US PCE inflation excluding food and energy", shown: true,
+    credit: "Source: BEA, excluding food and energy, values through February 2026. This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.",
+  },
 ];
+const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
 function openWith(parts: unknown[], off: string[] = []) {
   const files: Record<string, unknown> = {
@@ -96,7 +107,8 @@ test("a forecast whose range is missing shows its average and says so", async ()
 });
 
 test.each([
-  ["D7G7", { figures: null }, "UK consumer price inflation is not shown on this site at present."],
+  // Publishing drops the forecasts' accuracy with D7G7: it would show what the ONS figures were.
+  ["D7G7", { figures: null, forecasts: { ...UK.forecasts!, accuracy: null } }, "UK consumer price inflation is not shown on this site at present."],
   ["HMT_CPI_Q4", { forecasts: null }, "Independent forecasts of UK inflation is not shown on this site at present."],
 ])("%s taken off the site is named, and the other stays", async (id, part, text) => {
   const uk = await open(part, [id]);
@@ -137,7 +149,7 @@ test("the page says which US measure this is and that it is not the Federal Rese
 test("each country has a chart of its own, and the US one draws EIA's edition alone", async () => {
   const us = await openUs();
   const chart = within(us).getByRole("group", { name: "April 2026 edition, yearly change in US consumer prices, per cent" });
-  expect(within(us).getAllByRole("group", { name: /per cent/ })).toHaveLength(1);
+  expect(within(us).getAllByRole("group", { name: /consumer prices, per cent/ })).toHaveLength(1);
   expect(within(chart).getByRole("button", { name: "February 2026: 3.3%, history" })).toBeInTheDocument();
   expect(within(chart).getByRole("button", { name: "December 2026: 3.6%, forecast" })).toBeInTheDocument();
   expect(within(chart).queryByRole("button", { name: /UK|October 2025|October 2026/ })).toBeNull();
@@ -176,7 +188,8 @@ test("an edition with its own estimate of October 2025 has it labelled, not used
     ? { ...v, kind: "estimate" as const, index: { value: 3.2612345678, cell: "X6" } } : v);
   const us = await openUs({ outlook: { ...US.outlook!, values } });
   expect(us).toHaveTextContent(/No rate is shown for October 2025:.*EIA’s own estimate of the index for October 2025, 3\.2612345678 \(X6\), which is not a published figure/);
-  expect(within(us).queryByRole("button", { name: /October 2025/ })).toBeNull();
+  const chart = within(us).getByRole("group", { name: /April 2026 edition/ });
+  expect(within(chart).queryByRole("button", { name: /October 2025/ })).toBeNull();
 });
 
 test("without EIA's forecast the official rates are drawn alone", async () => {
@@ -210,4 +223,186 @@ test("a country the file lacks says so and leaves the other alone", async () => 
   expect(uk).toHaveTextContent("The official UK figures have not been collected yet.");
   expect(screen.getByRole("region", { name: "United States" })).toHaveTextContent("rose 3.3%");
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("PCE inflation has a chart of its own, apart from consumer prices, saying what it is", async () => {
+  const us = await openUs();
+  const chart = within(us).getByRole("group", { name: "US PCE inflation, yearly change in US PCE prices, per cent" });
+  // BEA published October 2025, so PCE has a rate for it where the consumer price index has none.
+  expect(within(chart).getByRole("button", { name: "October 2025: 2.7%, history" })).toBeInTheDocument();
+  expect(within(chart).getByRole("button", { name: "February 2026: 2.8%, history" })).toBeInTheDocument();
+  const prices = within(us).getByRole("group", { name: /April 2026 edition, yearly change in US consumer prices/ });
+  expect(within(prices).queryByRole("button", { name: /2\.8%/ })).toBeNull();
+  expect(us).toHaveTextContent("PCE prices rose 2.8% in the year to February 2026.");
+  expect(us).toHaveTextContent(/measure that the Federal Reserve’s 2% target and its projections refer to/);
+  expect(us).toHaveTextContent(/not always what was known at the time/);
+});
+
+test("each year's fourth quarter on the fourth quarter before is given with the day it was first held", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices in the fourth quarter.*Fed’s projections/ });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Year", "Latest", "First held by this site"],
+    ["October to December 2024", "2.5% (held since 27 February 2026)", "the same"],
+    ["October to December 2025", "2.7% (held since 27 February 2026)", "the same"],
+    ["October to December 2026", "none: the site holds no figure for October 2026", "the same"],
+  ]);
+});
+
+test("a month BEA revised shows the figure first held beside the latest, each with its day", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: /^PCE price index \(2017 = 100\): the figure first held and the latest/, hidden: true });
+  expect(within(table).getAllByRole("row", { hidden: true }).map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Month", "First held", "Latest"],
+    ["January 2026", "126.3 (held since 27 February 2026)", "128.845 (held since 27 March 2026)"],
+  ]);
+});
+
+test("BEA's notice stands right under the PCE chart", async () => {
+  const us = await openUs();
+  expect(us).toHaveTextContent(`Source: BEA, values through February 2026. ${BEA_NOTICE} BEA’s PCE price index`);
+  const chart = within(us).getByRole("group", { name: /^US PCE inflation, / });
+  const notice = within(us).getAllByText((_, element) => element?.className === "credit" && element.textContent!.includes(BEA_NOTICE))[0];
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices in the fourth quarter/ });
+  expect(chart.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("BEA's notice stays when no credit is given", async () => {
+  render(<InflationPage load={(name) => Promise.resolve(name === "series.json" ? { series: [] } : { ...INFLATION, parts: [UK, US] })} />);
+  expect(await screen.findByRole("region", { name: "United States" })).toHaveTextContent(`${BEA_NOTICE} BEA’s PCE price index`);
+});
+
+test("PCE without food and energy has a chart of its own under the all-items one, with its own fourth-quarter rates", async () => {
+  const us = await openUs();
+  const all = within(us).getByRole("group", { name: "US PCE inflation, yearly change in US PCE prices, per cent" });
+  const core = within(us).getByRole("group", {
+    name: "US PCE inflation excluding food and energy, yearly change in US PCE prices excluding food and energy, per cent",
+  });
+  expect(all.compareDocumentPosition(core) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(core).getByRole("button", { name: "February 2026: 3.0%, history" })).toBeInTheDocument();
+  expect(us).toHaveTextContent("PCE prices excluding food and energy rose 3.0% in the year to February 2026.");
+  expect(us).toHaveTextContent(`Source: BEA, excluding food and energy, values through February 2026. ${BEA_NOTICE}`);
+  const table = within(us).getByRole("table", { name: /^Rise in PCE prices excluding food and energy in the fourth quarter/ });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Year", "Latest", "First held by this site"],
+    ["October to December 2024", "2.9% (held since 27 February 2026)", "the same"],
+    ["October to December 2025", "2.8% (held since 27 February 2026)", "the same"],
+    ["October to December 2026", "none: the site holds no figure for October 2026", "the same"],
+  ]);
+  const revised = within(us).getByRole("table", { name: /^PCE price index excluding food and energy/, hidden: true });
+  expect(within(revised).getAllByRole("row", { hidden: true })[1]).toHaveTextContent(
+    "January 2026128.1 (held since 27 February 2026)128.27 (held since 27 March 2026)");
+});
+
+test("each PCE measure is taken off alone", async () => {
+  const us = await openUs({ pce_core: null }, ["DPCCRG"]);
+  expect(within(us).getByRole("status")).toHaveTextContent("US PCE inflation excluding food and energy is not shown on this site at present.");
+  expect(within(us).queryByRole("group", { name: /excluding food and energy/ })).toBeNull();
+  expect(within(us).getByRole("group", { name: /^US PCE inflation, / })).toBeInTheDocument();
+});
+
+test("PCE taken off the site is named, and consumer prices stay", async () => {
+  const us = await openUs({ pce: null, pce_core: null }, ["DPCERG", "DPCCRG"]);
+  expect(within(us).getAllByRole("status")[0]).toHaveTextContent("US PCE inflation is not shown on this site at present.");
+  expect(within(us).queryByRole("group", { name: /PCE/ })).toBeNull();
+  expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
+  expect(us).not.toHaveTextContent(BEA_NOTICE);
+});
+
+test("before PCE is collected the page says so", async () => {
+  const us = await openUs({ pce: null, pce_core: null });
+  expect(us).toHaveTextContent("The PCE figures have not been collected yet.");
+  expect(us).toHaveTextContent("The PCE figures excluding food and energy have not been collected yet.");
+});
+
+test("the Fed's PCE projections are a table of their own, by meeting, with each meeting's page", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "Median projection of PCE inflation, fourth quarter on fourth quarter" });
+  expect(within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent))).toEqual([
+    ["Meeting", "Q4 2025", "Q4 2026", "Q4 2027", "Q4 2028", "Source"],
+    ["19 March 2025", "2.7%", "2.2%", "2.0%", "not given", "Table 1, 19 March 2025"],
+    ["18 June 2025", "3.0%", "2.4%", "2.1%", "not given", "Table 1, 18 June 2025"],
+    ["17 September 2025", "3.0%", "2.6%", "2.1%", "2.0%", "Table 1, 17 September 2025"],
+    ["10 December 2025", "2.9%", "2.4%", "2.1%", "2.0%", "Table 1, 10 December 2025"],
+    ["18 March 2026", "not given", "2.7%", "2.2%", "2.0%", "Table 1, 18 March 2026"],
+  ]);
+  expect(within(table).getByRole("link", { name: "Table 1, 18 March 2026" }))
+    .toHaveAttribute("href", "https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20260318.htm");
+  expect(us).toHaveTextContent(/PCE is a different measure from the consumer price index \(CPI\) above, so the two are never drawn together/);
+  expect(us).toHaveTextContent("Source: Federal Reserve, to the meeting of 18 March 2026.");
+});
+
+test("PCE is never drawn on the consumer price chart", async () => {
+  const us = await openUs();
+  const charts = within(us).getAllByRole("group", { name: /consumer prices, per cent/ });
+  expect(charts).toHaveLength(1);
+  expect(charts[0].getAttribute("aria-label")).toMatch(/US consumer prices/);
+  // None of the projections' figures or years is a mark on it: its marks are months of the CPI rate alone.
+  expect(within(charts[0]).queryAllByRole("img", { name: /Forecast for/ })).toHaveLength(0);
+  expect(within(charts[0]).queryByText(/PCE|Q4/)).toBeNull();
+  const marks = within(charts[0]).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+  expect(marks.every((name) => /^[A-Z][a-z]+ \d{4}: /.test(name ?? ""))).toBe(true);
+});
+
+test("without published PCE figures the projections come without outcomes or accuracy, and the page says so", async () => {
+  const why = "This site holds no published PCE figures, so the projections cannot be compared with what followed.";
+  const accuracy = { ...US.projections!.accuracy!, scored: false, why_not_scored: why, bands: [] };
+  const us = await openUs({ pce: null, projections: { ...US.projections!, accuracy } });
+  expect(us).toHaveTextContent(`How past Fed PCE inflation projections didNo accuracy figure is given. ${why}`);
+  expect(us).toHaveTextContent(/defines the figure as “PCE inflation; projections for both measures of inflation are percent changes from the fourth quarter/);
+  expect(us).toHaveTextContent(/compared with published PCE inflation on the same basis, fourth quarter on fourth quarter, in percentage points\./);
+  const table = within(us).getByRole("table", { name: "Median projection of PCE inflation, fourth quarter on fourth quarter" });
+  expect(within(table).queryByRole("row", { name: /Middle|outcome|published/i })).toBeNull();
+  expect(within(us).queryByRole("table", { name: /How past Fed PCE/ })).toBeNull();
+});
+
+test("a file from before the projections, or with them taken off, says so and keeps the CPI figures", async () => {
+  const { projections: _, ...before } = US;
+  openWith([UK, before]);
+  let us = await screen.findByRole("region", { name: "United States" });
+  expect(us).toHaveTextContent("The Fed’s projections have not been collected yet.");
+  expect(us).toHaveTextContent("rose 3.3%");
+  document.body.innerHTML = "";
+  us = await openUs({ projections: null }, ["FED_PCE_Q4"]);
+  expect(within(us).getByRole("status")).toHaveTextContent("Fed officials' projections of PCE inflation is not shown on this site at present.");
+  expect(within(us).getByRole("group", { name: /US consumer prices/ })).toBeInTheDocument();
+});
+
+test("the Fed's PCE projections are scored against BEA's latest figures and the first this site held, side by side", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "How past Fed PCE inflation projections did, by lead time" });
+  expect(Array.from(within(table).getAllByRole("row")[0].children, (c) => c.textContent)).toEqual([
+    "Lead time", "Forecasts", "Target periods", "Years", "Bias against BEA's latest figures",
+    "Average size of error against BEA's latest figures", "Bias against the first figures this site held",
+    "Average size of error against the first figures this site held",
+  ]);
+  expect(us).toHaveTextContent(/compared with published PCE inflation on the same basis, fourth quarter on fourth quarter\. Its error is the forecast minus that outcome, in percentage points/);
+});
+
+test("EIA's monthly forecasts are scored by months ahead, and those needing October 2025 are counted missing", async () => {
+  const us = await openUs();
+  const table = within(us).getByRole("table", { name: "How past EIA forecasts of US consumer price inflation did, by lead time" });
+  const rows = within(table).getAllByRole("row").map((row) => Array.from(row.children, (c) => c.textContent));
+  expect(rows.map((r) => r[0])).toEqual(["Lead time", "0 to 3 months", "4 to 6 months", "7 to 12 months", "13 months or more"]);
+  expect(rows[1].slice(1, 4)).toEqual(["3", "2", "1 (2026), few"]);
+  // Monthly targets keep the energy pages' limit: few, but the average is still shown.
+  expect(rows[1][4]).toMatch(/^[−+]?\d\.\d\d$/);
+  expect(us).toHaveTextContent("A band resting on fewer than 12 target months is marked as few.");
+  expect(us).toHaveTextContent(/4 to 6 months: 1 target period was left out and counted as missing, as it compares prices with October 2025, and the Bureau of Labor Statistics published no figure for October 2025/);
+});
+
+test("the Treasury's inflation forecasts are compared with the ONS's official fourth-quarter figure", async () => {
+  const uk = await open();
+  expect(uk).toHaveTextContent(
+    "Each forecast is compared with the ONS's official figure for UK consumer price inflation in the fourth quarter, as series D7G7 gives it");
+  expect(within(uk).getByRole("table", { name: "How past independent forecasts of UK inflation did, by lead time" })).toBeInTheDocument();
+  expect(uk).not.toHaveTextContent(/to be settled/);
+});
+
+test("without a reading the Treasury's inflation forecasts say why they have no accuracy figure", async () => {
+  const why = "Whether the outcome is the quarter's index against a year earlier or the average of the quarter's three monthly rates is to be settled before any comparison.";
+  const accuracy = { ...UK.forecasts!.accuracy!, scored: false, why_not_scored: why, bands: [] };
+  const uk = await open({ forecasts: { ...UK.forecasts!, accuracy } });
+  expect(uk).toHaveTextContent(`How past independent forecasts of UK inflation didNo accuracy figure is given. ${why}`);
 });

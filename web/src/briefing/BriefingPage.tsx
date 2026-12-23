@@ -66,6 +66,7 @@ export function BriefingPage({ day, version, leave }: { day: string; version?: n
   if (!briefing) return (
     <RecordPage title="No briefing for this day" intro="No briefing has been published at this address.">
       <p><a href="/briefings">All briefings</a></p>
+      <NothingYet />
     </RecordPage>
   );
   const link = `${window.location.origin}${briefingPath(briefing.date)}`;
@@ -93,6 +94,11 @@ export function BriefingPage({ day, version, leave }: { day: string; version?: n
   );
 }
 
+/** Where a visitor goes on from a briefing that is not there: the newest forecast changes, which need no briefing. */
+function NothingYet() {
+  return <p><a href="/latest">See the latest changes</a> in the newest outlook meanwhile.</p>;
+}
+
 export function BriefingsPage() {
   const loaded = useLoaded<Listed[]>(readList, "list");
   const intro = "One short account a day of what is new in energy and why it matters, written by AI from checked sources.";
@@ -102,7 +108,7 @@ export function BriefingsPage() {
       <AboutBriefing />
       {loaded.status === "failed"
         ? <LoadProblem error={loaded.error} otherwise="The list of briefings could not be loaded. Please try again later." />
-        : loaded.data.length === 0 ? <p>No briefing has been published yet.</p> : (
+        : loaded.data.length === 0 ? <><p>No briefing has been published yet.</p><NothingYet /></> : (
           <ul className="briefing-list">
             {loaded.data.map(entry => (
               <li key={entry.date}>

@@ -1,12 +1,18 @@
 """Clean Energy Wire articles and newsroom roundups."""
 
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import urljoin, urlsplit
+
+from scripts.sources.roundups import is_roundup
 
 from ..common import clean_text, document, endpoints, extract_body, parse_html
 
 
 REQUEST_INTERVAL = 1  # A small newsroom's site: stay gentle.
+# What one unattended night may ask for. Thirty days were 70 requests and 72 seconds (22 December 2026).
+SERVER_CATCH_UP = timedelta(days=60)
+MAX_REQUESTS = 250
+MAX_SECONDS = 900
 # The publisher has used two Drupal templates in the collection period.
 FIELDS = ("field--name-field-global-teaser", "field--name-field-global-text",
           "field-name-field-global-text", "field--name-field-title", "field-name-field-title")
@@ -39,7 +45,8 @@ def collect(run):
             raw = run.read(article_url)
             article = parse_html(raw).xpath("//article")[0]
             title = clean_text(link)
-            doc = document("clew", article_url, title, day, "news_article")
+            doc = document("clew", article_url, title, day,
+                           "news_roundup" if is_roundup("clew", article_url) else "news_article")
             fields = article.xpath(FIELD_SELECTOR)
             extract_body(doc, fields)
             doc["source_labels"] = [clean_text(f) for f in fields if
@@ -50,7 +57,8 @@ def collect(run):
                                    published_at_source="publisher_archive", publisher_document_type="News",
                                    publisher_tags=[clean_text(a) for a in article.find_class("clewTag")],
                                    license_url="https://creativecommons.org/licenses/by/4.0/")
-            run.save(doc, raw)
+            # Articles saved before the server collected this source may hold another label for the same text.
+            run.save(doc, raw, unrevised=("metadata.document_type",))
         if min(dates) < run.since:
             break
         following = page.xpath('//a[@rel="next" or @title="Go to next page" or contains(@class,"pager-next")]/@href'
