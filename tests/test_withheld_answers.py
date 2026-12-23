@@ -34,13 +34,14 @@ from scripts.rag_assistant.investigator_agent.utils.tools import TOOLS
 from scripts.retrieval import refs
 from scripts.retrieval.keyword import keyword_index_path
 from scripts.sources.permissions import DECISIONS, TakenOff, WithheldText, switch
-from scripts.sources.registry import REGISTRY
+from scripts.sources.registry import REGISTRY, public_publishers
 from tests.offline_search import PretendReranker
 from tests.test_api import ApiCase, FakeAssistant, in_scope, read_events, refusal_run
 from tests.test_reader import archive_with_a_table
 from tests.test_withheld_text import EIA, OFGEM, PRICE, VALUE, OfflineCase
 
 NOT_AVAILABLE = "not available"
+PUBLIC = public_publishers()
 
 
 def shown_run(run_id, *passages, cites=None, **fields):
@@ -88,14 +89,32 @@ class MayShowTests(unittest.TestCase):
 
 
     def test_a_run_given_text_of_a_publisher_the_index_no_longer_serves_may_not_be_shown(self):
-        without_ofgem = frozenset({"eia_news", "ons"})
+        without_ofgem = PUBLIC - {"ofgem"}
         for run in (without_eia(), shown_but_not_cited(), shown_run("other-cited", EIA_PASSAGE, OFGEM_PASSAGE)):
             self.assertFalse(may_show(run, frozenset(), without_ofgem), run.run_id)
             self.assertTrue(may_show(run, frozenset(), without_ofgem | {"ofgem"}), run.run_id)
             self.assertTrue(may_show(run, frozenset(), None), run.run_id)  # the full index, on a developer's machine
-        self.assertFalse(may_show(replace(without_eia(), model_contexts=None), frozenset(), without_ofgem))
         self.assertTrue(may_show(citing_eia(), frozenset(), without_ofgem))
-        self.assertTrue(may_show(replace(refusal_run(), model_contexts=None), frozenset(), without_ofgem))
+        self.assertTrue(may_show(replace(refusal_run(), model_contexts={}), frozenset(), without_ofgem))
+
+    def test_once_a_publisher_is_no_longer_public_a_retry_is_shown_only_if_its_investigator_could_not_read_it(self):
+        retry = citing_eia(retry_hint="Look at the cap.")
+        self.assertTrue(may_show(retry, frozenset(), PUBLIC))
+        self.assertFalse(may_show(retry, frozenset(), PUBLIC - {"ofgem"}))
+        # A run records which publishers it could read, so a retry made since the change is shown.
+        since = replace(retry, publishers=sorted(PUBLIC - {"ofgem"}))
+        self.assertTrue(may_show(since, frozenset(), PUBLIC - {"ofgem"}))
+        self.assertFalse(may_show(since, frozenset(), PUBLIC - {"ofgem", "ons"}))
+
+    def test_once_a_publisher_is_no_longer_public_a_run_given_a_passage_that_names_none_may_not_be_shown(self):
+        unnamed = shown_run("no-publisher", ("P1.1", None, PRICE))
+        self.assertTrue(may_show(unnamed, frozenset(), PUBLIC))
+        self.assertFalse(may_show(unnamed, frozenset(), PUBLIC - {"ofgem"}))
+
+    def test_once_a_publisher_is_no_longer_public_a_run_that_lacks_a_passage_it_was_given_may_not_be_shown(self):
+        for run in (replace(citing_eia(), context=[]), replace(citing_eia(), model_contexts=None)):
+            self.assertTrue(may_show(run, frozenset(), PUBLIC))
+            self.assertFalse(may_show(run, frozenset(), PUBLIC - {"ofgem"}))
 
 
 class SwitchableApi(ApiCase):
