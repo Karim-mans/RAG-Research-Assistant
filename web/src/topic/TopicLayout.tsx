@@ -5,14 +5,16 @@ import "../forecast/explorer.css";
 import "./topic.css";
 
 /** The one order every topic page has. A part with nothing to show takes no room. */
-export function TopicLayout({ topic, charts, briefing, news, accuracy, headlines }: {
-  topic: Topic;
+export function TopicLayout({ topic, charts, briefing, news, accuracy, related, headlines }: {
+  topic: Pick<Topic, "title" | "opening" | "note">;
   charts: ReactNode;
   /** The briefing's items about this topic. */
   briefing?: ReactNode;
   /** What official publishers put out. */
   news?: ReactNode;
   accuracy?: ReactNode;
+  /** Links to the site's pages on related subjects. */
+  related?: ReactNode;
   /** Other outlets' headlines: never the site's own checked content. */
   headlines?: ReactNode;
 }) {
@@ -28,6 +30,7 @@ export function TopicLayout({ topic, charts, briefing, news, accuracy, headlines
         {briefing}
         {news}
         {accuracy}
+        {related}
         {headlines}
       </div>
     </main>

@@ -9,6 +9,7 @@ import sqlite3
 import tiktoken
 
 from scripts.daily.spend import MeteredEmbeddings
+from scripts.economy import inflation, rates
 from scripts.forecasts import SERIES, build_forecast_values, passages
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import dump
@@ -73,6 +74,38 @@ def build(steps, out):
                     passages=passages.edition_passages(cache), reports=passages.report_links(cache), texts=texts)
         write_cards(out, steps.served_files)
         return {"editions": len(editions), "rows": result["rows"], "missing": result["missing"], "searches": count}
+
+
+# The Economy pages, by section name (scripts/daily/sections.py): their title, file and writer.
+ECONOMY_PAGES = {"inflation": ("Inflation", inflation.FILE, inflation.write_inflation),
+                 "rates": ("Interest rates", rates.FILE, rates.write_rates)}
+
+
+def served_parts(path):
+    """The content of an Economy page's file being served, or None when there is none or it cannot be read. It is only
+    a fallback, so a damaged one must not stop the next from being built."""
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+        return content if all(isinstance(part["country"], str) for part in content["parts"]) else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def build_economy(steps, out, section):
+    """Stage an Economy page's file, whatever became of the Explorer's. A country that cannot be built keeps the part
+    being served, and the whole file is kept if the archive cannot be read; returns what went wrong, or None."""
+    title, name, write = ECONOMY_PAGES[section]
+    out.mkdir(exist_ok=True)
+    path = steps.served_files / name
+    served = served_parts(path)
+    try:
+        with closing(sqlite3.connect(steps.paths.archive)) as db:
+            problems = write(db, out, served)
+    except Exception as error:
+        if served:
+            shutil.copyfile(path, out / name)
+        problems = [f"{type(error).__name__}: {error}"]
+    return f"{title} page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
 
 
 def keep_previous(current, out):

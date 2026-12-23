@@ -23,6 +23,7 @@ from scripts.dated_events.review import REVIEWED, approve, decline, read_reviewe
 from scripts.deploy.permitted import permitted
 from scripts.deploy.publish import is_public
 from scripts.sources.permissions import Permissions, series_terms
+from scripts.sources.registry import publishers_besides_eia
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.index import public_corpus_path
@@ -422,8 +423,9 @@ def invented_file():
     return INVENTED.read_bytes()
 
 
-def allowed(off=(), not_eia=()):
-    return Permissions(series_terms(), frozenset(off), frozenset(not_eia))
+def allowed(off=(), not_eia=None):
+    """The registry's terms; by default the registry's other publishers too, as on the server."""
+    return Permissions(series_terms(), frozenset(off), publishers_besides_eia() if not_eia is None else frozenset(not_eia))
 
 
 class EventsFilePermissionsTests(unittest.TestCase):

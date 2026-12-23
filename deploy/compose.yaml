@@ -40,8 +40,9 @@ services:
       # Passed through from the environment, never given a value here.
       OPENAI_API_KEY:
       COHERE_API_KEY:
-      # EIA's data API, read only by the daily run in this image (scripts.daily).
+      # EIA's and BEA's data APIs, read only by the daily run in this image (scripts.daily).
       EIA_API_KEY:
+      BEA_API_KEY:
       # The model gateway (dashboard 06): unset, the API calls OpenAI and Cohere itself with the keys above. Set
       # RAG_GATEWAY_URL=http://gateway:4000 and start the "gateway" profile to send every call through it; the API
       # then authenticates with RAG_GATEWAY_KEY and needs no provider key (docs/gateway.md).

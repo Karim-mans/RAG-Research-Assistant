@@ -98,16 +98,17 @@ from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
 # The server saves STEO and Ofgem workbooks and report text. The Mac adds PDF tables.
-# A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does: for the
+# A source with no checkpoint yet starts at the registry's coverage start (2025-01-01), as `refresh` does (Clean Energy
+# Wire at the newest article held, two months back at most: ingestion/cli.py, server_start): for the
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "desnz", "eia_api", "eia_weekly", "clew")
+                 "desnz", "eia_api", "eia_weekly",
+                 "clew")  # an outlet, so never in the official news lists (scripts/briefing/outlets.py)
 # Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
-# EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages. Clean Energy Wire
-# is an outlet: only the briefing and the search index use it, never the official news (scripts/briefing/outlets.py).
-PAUSED_SOURCES = ("bls", "desnz", "eia_weekly", "clew")
+# EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages.
+PAUSED_SOURCES = ("bls", "desnz", "eia_weekly")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
@@ -206,8 +207,8 @@ class Steps:
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
         # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
-        # own process, metered against the night's spend (scripts/briefing/night.py, money.py); None, as until Karim
-        # switches them on, calls no model.
+        # own process, metered against the night's spend (scripts/briefing/models.py: make_models); None, as until
+        # Karim switches them on, calls no model.
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
         self.briefing_models = None
         self.briefing_next = None
@@ -240,6 +241,8 @@ class Steps:
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.not_collected:
+                self.added[source]["not_collected"] = run.not_collected
             if run.observations:
                 self.added[source]["observations"] = run.observations
         if not failed:
@@ -380,6 +383,10 @@ class Steps:
                 details = {"kept_previous": forecasts.keep_previous(self.paths.bundle_root / "current", out)}
                 self.not_rebuilt = {"explorer", "forecast_changes"}
             shutil.rmtree(out.with_name(out.name + ".partial"), ignore_errors=True)
+            for section in forecasts.ECONOMY_PAGES:
+                if economy_problem := forecasts.build_economy(self, out, section):
+                    problem = "; ".join(filter(None, (problem, economy_problem)))
+                    self.not_rebuilt = self.not_rebuilt | {section}
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
             if news_problem := self.write_news(out, details):

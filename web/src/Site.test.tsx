@@ -1,6 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Site } from "./Site";
+import { RelatedForecasts } from "./economy/Economy";
+import { openPublication } from "./publication";
 
 
 // The pages fetch their data when they open; these tests look only at the layout around them.
@@ -33,6 +35,7 @@ test("the navigation groups the energy pages under Energy and the site's own pag
   expect(await openBar()).toEqual([
     ["Home", "/"],
     ["Energy", [["Oil", "/oil"], ["Gas", "/gas"], ["Electricity", "/electricity"], ["Renewables", "/renewables"]]],
+    ["Economy", [["Inflation", "/inflation"], ["Interest rates", "/interest-rates"]]],
     ["Forecast Explorer", "/forecasts"],
     ["Latest changes", "/latest"],
     ["Research Assistant", "/ask"],
@@ -80,7 +83,7 @@ test("a menu opens from the keyboard, and Escape closes it and puts focus back o
   await userEvent.tab();
   expect(energy).toHaveAttribute("aria-expanded", "true");
   await userEvent.tab();
-  expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toHaveFocus();
+  expect(within(navigation()).getByRole("button", { name: "Economy" })).toHaveFocus();
   expect(energy).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -216,4 +219,79 @@ test("documents alone enable Latest changes without enabling an empty Explorer",
   expect(await within(navigation()).findByRole("link", { name: "Latest changes" })).toHaveAttribute("aria-current", "page");
   expect(within(navigation()).queryByRole("link", { name: "Forecast Explorer" })).toBeNull();
   expect(await screen.findByText(/No new documents/)).toBeVisible();
+});
+
+describe("when a look for a published file fails", () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); openPublication(); });
+  afterEach(() => vi.useRealTimers());
+
+  /** A publication whose looks for any file get this answer, a status or none at all, until it is changed. */
+  const answering = (answer: number | "lost") => {
+    const server = { answer, looks: 0 };
+    vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+      if (url === "/api/forecasts/current.json") return Response.json({ version: "one" });
+      if (options?.method !== "HEAD") return new Promise(() => {});
+      server.looks++;
+      if (server.answer === "lost") throw new TypeError("Failed to fetch");
+      return new Response(null, { status: server.answer });
+    });
+    return server;
+  };
+  const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const menus = () => ["Energy", "Economy"].map((name) => within(navigation()).queryByRole("button", { name }) !== null);
+
+  test.each([502, "lost"] as const)("the menus stay, and it is asked again until the file is found (%s)", async (fault) => {
+    const server = answering(fault);
+    render(<Site path="/" />);
+    await settle();
+    expect(menus()).toEqual([true, true]);
+    expect(within(navigation()).getByRole("link", { name: "Forecast Explorer" })).toBeVisible();
+    server.answer = 200;
+    await settle(60_000);
+    expect(menus()).toEqual([true, true]);
+    const asked = server.looks;
+    await settle(600_000);
+    expect(server.looks).toBe(asked);  // found, so not asked again
+  });
+
+  test("a file the server then says is missing takes its links away", async () => {
+    const server = answering(502);
+    render(<Site path="/" />);
+    await settle();
+    expect(menus()).toEqual([true, true]);
+    server.answer = 404;
+    await settle(60_000);
+    expect(menus()).toEqual([false, false]);
+    expect(within(navigation()).queryByRole("link", { name: "Forecast Explorer" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Forecast pages" })).toBeNull();
+  });
+
+  test("a file that is missing at the first look never shows its links and is not asked for again", async () => {
+    const server = answering(404);
+    render(<Site path="/" />);
+    await settle();
+    expect(menus()).toEqual([false, false]);
+    const asked = server.looks;
+    await settle(600_000);
+    expect(menus()).toEqual([false, false]);
+    expect(server.looks).toBe(asked);
+  });
+
+  test("a fault that lasts is not asked about for ever, and the links stay", async () => {
+    const server = answering(503);
+    render(<Site path="/" />);
+    await settle(600_000);
+    const asked = server.looks;
+    await settle(3_600_000);
+    expect(server.looks).toBe(asked);
+    expect(menus()).toEqual([true, true]);
+    expect(screen.getByRole("navigation", { name: "Forecast pages" })).toBeVisible();
+  });
+
+  test("an Economy page keeps its links to the energy pages", async () => {
+    answering(502);
+    render(<RelatedForecasts />);
+    await settle();
+    expect(screen.getByRole("heading", { name: "Related energy forecasts" })).toBeVisible();
+  });
 });

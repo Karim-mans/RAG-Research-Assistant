@@ -2,14 +2,15 @@
 
 A forecast error is a forecast minus its target period's outcome, so a positive error means the forecast was too
 high. The horizon is the target month minus the edition's reference month. Only STEO outcomes are used: a month no edition has
-recorded as history has no outcome and so no error, and latest observations from EIA's data API never count.
+recorded as history has no outcome and so no error, and latest observations from EIA's data API never count. Only the
+energy series are scored here: an economy series' forecast is judged by the yearly rate worked out from it, not by its index.
 Plain arithmetic, no model.
 """
 
 from math import fsum
 
 from .outcomes import outcomes
-from .series import SERIES
+from .series import ECONOMY, SERIES
 
 # The two outcomes a forecast is scored against; the latest is the default.
 OUTCOMES = ("latest", "first_reported")
@@ -42,7 +43,7 @@ def scored(forecast, outcome):
 def forecast_errors(db):
     """Every forecast whose target period has an outcome: its horizon, the cell it came from, and its error against
     the latest outcome and against the first-reported one, each with the outcome's edition and cell."""
-    units = {series.code: series.unit for series in SERIES}
+    units, economy = {series.code: series.unit for series in SERIES}, {series.code for series in ECONOMY}
     estimated = {series.code for series in SERIES if series.estimated_months}
     known = {(o["series_id"], o["target_period"]): o for o in outcomes(db)}
     errors = []
@@ -50,10 +51,10 @@ def forecast_errors(db):
             "SELECT series_id, edition, target_period, value, snapshot_id, file_name, sheet, cell "
             "FROM forecast_values WHERE kind = 'forecast' ORDER BY series_id, edition, target_period"):
         outcome = known.get((series_id, period))
-        if outcome is None:
+        if outcome is None or series_id in economy:
             continue
         if series_id not in units:
-            raise ValueError(f"forecast_values holds {series_id}, which is not a tracked series: rebuild the table")
+            raise ValueError(f"forecast_values holds {series_id}, which is not an energy series: rebuild the table")
         horizon = months_between(edition, period)
         if horizon < 0 and series_id in estimated:
             continue  # an estimate of a month already over is no forecast, and scoring it would flatter the rest

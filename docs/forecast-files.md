@@ -46,6 +46,15 @@ Format name: `steo-forecast-files/1`, in the `format` field of the index and the
 
 Every accuracy figure must be shown with its forecast count, distinct target months and evaluation period. A band covering fewer than 12 target months is `thin`: shown and flagged, never hidden. Twelve is a practical coverage threshold (a year of months), not a statistical confidence guarantee. When `periods_differ_between_bands`, the bands were scored on different months and are not like for like.
 
+## The US price index
+
+EIA's US consumer price index (`CICPIUS`, sheet `9atab`) is read from the same workbooks into the same table, with its outcomes and changes, but it is not an Explorer series: `scripts/forecasts/series.py` keeps it in `ECONOMY`, apart from `SERIES`. It has no file here, no index entry, no card and no investigation, and no accuracy figure here: the Inflation page scores its yearly rate instead ([how past forecasts did](#how-past-forecasts-did)). Only the Inflation page shows it ([below](#the-inflation-pages-file)).
+
+Its registry entry states two rules of its own:
+
+- **An EIA estimate is not an outcome.** The outlook comes out before the Bureau of Labor Statistics (BLS) publishes its last "historical" month, so EIA fills that month in itself, sometimes the last two. BLS publishes three decimals on 1982-84=100, so a published value has at most five on EIA's scale; the estimates have more. A month with more is recorded as a forecast, and so is an earlier edition's value for a month a later edition still estimates (an estimate can have few decimals by chance). The realisation is then the change to the first edition that holds the published figure.
+- **October 2025 was never published.** Any value for it is an estimate, whatever its decimals, so it never has an outcome. From the February 2026 edition on the cell holds `-`, which is read as no figure for this series; any other text still fails the build.
+
 ## Daily and weekly values (`RNGWHHD.json`, `RBRTE.json`, `RWTC.json`, `NW2_EPG0_SWO_R48_BCF.json`)
 
 The whole daily or weekly history of a series, for the topic pages' charts, in a file named after EIA's data API series. The Explorer's files never name them, so one can be taken off the site alone. A value reaches an Explorer file only as one of its `latest_observations`, for a month after the series' last outcome (for storage that includes the months EIA has only estimated), and publishing leaves those out too when the daily or weekly series is off. The values are never outcomes and never enter an error or accuracy figure. A series with no values in the archive has no file, and neither has one that no page draws (`DRAWN` in `scripts/forecasts/file_format.py`). `RWTC`, daily WTI, has no file until it is collected ([what is missing](ingestion.md#collect-latest-observations)); every step works without it.
@@ -63,7 +72,7 @@ A file may be at most 96 KB and 16 KB gzipped; a year of daily prices adds about
 
 ## Report passages
 
-`python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The build reads the matching keyword catalog (override with `--index-archive`) and saves screened text keyed by selected ref in `report_YYYY_MM.json` per edition with selections. Serve these files beside the series under `/api/forecasts/`. The viewer requests one file on demand and retains the original link if text is unavailable.
+`python -m scripts.forecasts --find-passages CACHE` searches each edition's report once per series with the Explorer's own selection (`scripts/forecasts/passages.py`), which leaves the research agent's search policy unchanged. It takes hybrid candidates (keyword and vector) limited to the publisher and to that edition's report snapshots: its PDF and notices, never its workbook or another edition. Table passages, and passages that never use the series' words (a regular expression per series, beside its query), are dropped before ranking; the rest are ranked by the reranker on the series' query and the best five kept. An edition whose report has nothing about the series keeps no passage rather than an unrelated one. The results go into the cache file and are reused until the edition's report passages (their IDs and text) or the selection settings (a series' query or words, the pool, models, counts) change; a changed series' settings search that series again and no other, and a rerun with unchanged inputs makes no paid call. `--series CODE` searches one series alone; the price index (`CICPIUS`) has a query and words of its own and is searched only that way, never by the nightly run, and its passages are not published. Without `--paid` the command only prints what the searches still to make would cost at most: one rerank search and one query embedding each, about $0.0025 per search. After a paid run it prints the spend, keeping what the gateway reported, what was priced from usage Cohere and OpenAI reported, and calls that reported nothing apart. `--files DIR --passages CACHE` then lists them in the files, with no search. Passage refs are the archive's own (`P<snapshot>.<position>`). The build reads the matching keyword catalog (override with `--index-archive`) and saves screened text keyed by selected ref in `report_YYYY_MM.json` per edition with selections. Serve these files beside the series under `/api/forecasts/`. The viewer requests one file on demand and retains the original link if text is unavailable.
 
 **WTI is on hold.** Its past searches, one for each of the 23 editions, are not approved: at most 23 x $0.0025 = $0.0575, plus a fraction of a cent for the query embeddings. While `searches_on_hold=True` stands on its line in `scripts/forecasts/series.py`, the nightly build makes none of them. WTI's file then lists no passages, as for any report not searched yet, and everything else is built. The rest is done with the command above, which covers every series whatever is on hold:
 
@@ -85,7 +94,7 @@ The Forecast Explorer (`/forecasts`, `web/src/forecast/ForecastExplorerPage.tsx`
 
 ## Permissions and the off switch
 
-`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it.
+`sources.json` lists each data series under its source's `series`: an ID, a name, the credit line to show beside its values (`{date}` is how far they go), and whether it may be shown, downloaded, quoted or given to the model. A series with no entry, or with a field missing, is not published (`scripts/sources/permissions.py`). EIA's daily prices have entries of their own (`RNGWHHD`, `RBRTE`, `RWTC`, `NW2_EPG0_SWO_R48_BCF`), with `explorer_series` naming the Explorer file that carries their values, so they can be taken off while the monthly outlook stays. EIA names Refinitiv as the source of its daily spot prices; the entries note it. The Inflation page's seven series, `D7G7` (ONS), `HMT_CPI_Q4` (HM Treasury), `CUUR0000SA0` (BLS), `CICPIUS` (EIA), `DPCERG` and `DPCCRG` (BEA, whose credits carry the notice BEA's terms require) and `FED_PCE_Q4` (the Federal Reserve), each take only their own block out of `inflation.json`; `CICPIUS` is one of EIA's, so with it off the report text is withheld too. The Interest rates page's US series, `FED_TARGET_RANGE` and `FED_RATE_YEAR_END`, do the same in `rates.json`; Fed publications are US government works, credited to the Board.
 
 ```bash
 uv run python -m scripts.deploy series off RNGWHHD --root INDEX --public PUBLIC
@@ -131,7 +140,7 @@ The topic pages end with a strip of other outlets' headlines (`web/src/topic/Hea
 
 There is no one "updated" date for the site: each section gives its own (`web/src/SectionDate.tsx`), from two small files that `scripts/daily/sections.py` writes.
 
-- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "news": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents or no news. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
+- `sections.json` is one of the publication's files: `{"format": "section-dates/1", "changed": {"explorer": ..., "forecast_changes": ..., "new_documents": ..., "news": ..., "inflation": ...}}`, when each section's content last changed, or null where nothing says. Each nightly run compares what it built with what is served and keeps the date of a section that is the same; build times, the new today badge and an explanation added later are not changes, and neither is a night with no new documents or no news. The dates are part of the bundle, so after a rollback the pages show those of the data served. For a bundle from before this file a section counts from its own file's build date.
 - `/api/status.json` sits beside the publications, so no switch or rollback moves it: `{"format": "section-status/1", "sections": {"explorer": {"state", "checked_at", "changed_at"}, ...}}`. Every run writes it as it ends, whatever its result. It also names `briefing`, the published briefings kept beside the bundles (`scripts/briefing/published.py`), whose `changed_at` is always null since a briefing shows its own day (its files are `/api/briefings/index.json`, `DAY.json` and, once corrected, each earlier version as `DAY.vN.json`; a correction, withdrawal or restore writes them at once, and an item resting on a switched-off series is a notice in every version until the series is on again): `updated` when the night published one, `nothing_new` when nothing was picked or none was left after checking, `failed` when the night failed or was capped, and `held` (with the run's `checked_at`) when no models are switched on or publishing briefings is off, so a page says only that no new briefing was written that night and never tells a trial's outcome.
 
 | `state` | Meaning |
@@ -142,11 +151,94 @@ There is no one "updated" date for the site: each section gives its own (`web/sr
 | `partly_checked` | Nothing new in the sources that could be read; one of its sources could not be. |
 | `failed` | None of its sources could be read, its files could not be built, or the run did not serve its index or publish its files (until a start publishes them, the dates are those of the files the pages still read). The last good content stays. |
 
-`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, and the news on those whose publishers date their documents (not the Bank of England Database). A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+`checked_at` moves only when one of the section's sources was read, so a publisher that refuses the collector does not count as checked. A run that is killed writes nothing. The page works out two more states itself: a section last checked more than 36 hours ago is late, whatever its state, and one whose data is older than `changed_at` shows an earlier version, as after a rollback. Without a status file it shows the date alone. The Explorer rests on the outlook and EIA's data API, the forecast changes on the outlook, the new documents on every other daily source, the news on those whose publishers date their documents (not the Bank of England Database), the Inflation page on the ONS, the outlook, the Federal Reserve and, once they are collected nightly, the Treasury, BLS and BEA, and the Interest rates page (`rates`) on the Bank of England Database, the Federal Reserve and, once it is collected nightly, the Treasury. A new section is one more entry in `SECTIONS`; the formats stay as they are and pages ignore names they do not know.
+
+## The Inflation page's file
+
+The nightly run writes `inflation.json` beside the Explorer's files (`scripts/economy/inflation.py`), whatever becomes of those. A country whose part cannot be built keeps the part being served, the other is rebuilt, and the run is partial. A served file that cannot be read counts as none. A country without figures has no part and does not hold up the other; with neither there is no file, and the page stays out of the navigation. It is a file of its own because `index.json` refuses fields it does not know.
+
+`{"format": "inflation/1", "parts": [...]}` has one part per country. `uk` has `figures` and `forecasts`, `us` has `figures`, `outlook`, `pce`, `pce_core` and `projections`. Any block is null when the archive lacks it or it may not be shown; `series.json` tells which. Publishing passes on only these fields.
+
+| Field | Meaning |
+|---|---|
+| `figures` | The official series: `series_id`, `unit`, `url` (the publisher's page) and `values` from January 2010, `{period, value, released_on, url}`. The last two are the release that gave the month, null for a month whose release the archive does not hold. They are read from the newest saved copy of the ONS series D7G7 and from its bulletins. |
+| `forecasts` | The newest edition held: `series_id`, `unit`, `edition` (YYYY-MM), `url` (the file read), `accuracy` ([below](#how-past-forecasts-did)) and `targets`. Each target has its `period` (`YYYY-Q4`) and an `average`, `lowest` and `highest`, each `{value, read_from}` or null. `read_from` is the row in that file. |
+
+The US sources publish a price index, so the yearly rates are worked out when the file is written: a month's index divided by the same index twelve months earlier, less one, in per cent with ten significant digits. Both months always come from one source and one edition.
+
+| Field (`us`) | Meaning |
+|---|---|
+| `figures` | The official rates: `series_id`, `unit`, `url` and `values` `{period, value, released_on, url, missing}`, from every saved copy of the BLS index `CUUR0000SA0` (not seasonally adjusted), joined with the newer winning. The release is the archived BLS one, or null. |
+| `outlook` | EIA's newest edition holding the index, with the release and link of the workbook its values were read from: `series_id`, `unit`, `edition`, `released_on`, `file_name`, `sheet`, `url` and `values` `{period, value, kind, index, year_before, missing}`. `index` and `year_before` are the two values the rate is worked out from, each `{value, cell}` or null. `kind` is that of the month's own index: `history`, `forecast`, `estimate` (EIA's, for a month already over when the outlook came out) or null for no figure. |
+
+| `pce` | PCE prices from BEA (`DPCERG`, seasonally adjusted), the measure of the Fed's inflation projections, from every saved copy of BEA's Table 2.8.4: `series_id`, `unit`, `url`, `values` `{period, value, missing, index, first}` and `years` `{year, value, seen_on, missing, first}`. `index` is the latest index held and `first` the first, each `{value, seen_on}` with the day the site first saw it; `first` is null when the two are the same. A year's `value` is its fourth quarter on the fourth quarter before: the average index of October to December against the same average a year earlier. Rates use the latest figures; a year's `first` is the rate the earliest copy able to work it out gave. |
+| `pce_core` | PCE prices excluding food and energy (`DPCCRG`), from the same copies and in the same shape as `pce`. The page draws it in a chart of its own under the all-items one: the chart draws one line per edition with no legend for two measures, and each series is switched off alone. |
+| `projections` | The Federal Reserve's projections of PCE inflation (`FED_PCE_Q4`), fourth quarter on fourth quarter: `series_id`, `unit`, `url` (the newest meeting's page), `rule` ([below](#forecast-rules)) and `meetings`, oldest first, each `{edition, meeting, url, targets}`. `meeting` is the meeting's last day and `url` its projection page. Each target has its `period` (`YYYY-Q4`) and a `median`, `lowest` and `highest` (the range), each `{value, read_from}` or null. Absent from files built before the projections were read, and null until they are read into the archive by hand ([ingestion.md](ingestion.md#the-federal-reserves-projections)). |
+
+`missing` is null for a month with a rate, and otherwise says why there is none (`value` is then null). The consumer price rates for October 2025 and October 2026 are always missing, even in an edition with an estimate for October 2025. BEA published October 2025, so the PCE rates have it.
+
+PCE inflation is another measure than the consumer price index, so its projections are a table of their own and never drawn on the consumer price chart. BEA's PCE figures (`pce`) are the outcomes they are measured against.
+
+The Treasury's forecasts are averages and ranges of independent ones. They come from the archive's `yearly_forecasts` table, which can hold no single forecaster's figure ([ingestion.md](ingestion.md#collect-the-treasurys-forecasts)).
+
+## The Interest rates page's file
+
+`rates.json` is written the same way as `inflation.json`, by the same nightly step (`scripts/economy/rates.py`, `build_economy` in `scripts/daily/forecasts.py`): a part that cannot be built keeps the one served, with neither Bank Rate nor its forecasts there is no file, and the page stays out of the navigation. `{"format": "rates/1", "parts": [...]}` has a `uk` and a `us` part, which share no chart. Publishing passes on only these fields, and refuses a file with any other part.
+
+| Field (`uk`) | Meaning |
+|---|---|
+| `rate` | Bank Rate from the Bank of England Database (`IUDBEDR`, Open Government Licence): `series_id`, `unit`, `url` (the Database's download of the newest year held), `read_on` and `values` `{day, value, url, changed}`, oldest first. `read_on` is the last day the Database was read: the newest day any of its series was saved, since every run reads Bank Rate first and stops at a failure, while Bank Rate's own year is saved again only when the rate changes. The first is the first day held, with `changed` false, since nobody can say when that rate was set; each later one is a day the rate changed, with `changed` true. `url` is the Database's download of that year. The collector saves each year as its first business day and its changes, so a year's first day is a change only when it differs from the year before and that year is held. The newest copy of each year is read. |
+| `forecasts` | The Treasury's newest edition of its Bank Rate figures (`HMT_BANK_RATE_Q4`), with the same fields as on the Inflation page, and `rule`: what the figure is by the publisher's own words ([below](#forecast-rules)). |
+
+| Field (`us`) | Meaning |
+|---|---|
+| `rate` | The Federal Reserve's target range for the federal funds rate (`FED_TARGET_RANGE`), from the newest saved copy of every policy statement held: `series_id`, `unit`, `url` (the newest statement), `values` `{day, decision, low, high, middle, url}`, oldest first, and `year_ends`. `decision` is the statement's own word (`maintain`, `lower`, `raise`), `low` and `high` the range it sets ("3-1/2 to 3-3/4 percent" is 3.5 and 3.75), `middle` their middle (3.625), and `url` the statement. A statement without exactly one such decision stops the part. `year_ends` `{year, middle, day, url}` is the middle at the end of each year with a statement held, once a statement of a later year is held, with the statement that set it. |
+| `projections` | The Federal Reserve's projections of the federal funds rate at the end of each year (`FED_RATE_YEAR_END`), with the fields of the Inflation page's `projections`; each target's `period` is a year (`YYYY`). |
+
+The US part is headed "Fed projections and the rate that followed" and says that the projections are what Fed officials thought appropriate policy, not a promise or a prediction. It shows the range and its middle with the day it last changed and the statements, a chart of the middle in force at the end of each month that had ended by the newest statement, every decision in a table, and each meeting's medians in a table with the middle at each year end known, followed by how past projections did ([below](#how-past-forecasts-did)).
+
+The UK part shows the rate with the day it last changed and the day it was read, a table of every change with its source, and a chart of the rate in force at the end of each month that had ended by `read_on`, running into each fourth-quarter forecast with its range: a collection that stops draws no month it did not see. The credit names `read_on`.
+
+**No Bank of England minutes or forecasts.** The Bank's minutes, summaries and Monetary Policy Reports are the source `boe`, whose reuse needs the Bank's permission. It is outside the public index, so it is in no news list, and `rates.py` reads only `boe_database` snapshots of `IUDBEDR`; a test puts minutes and a report in the archive and finds nothing of them in the file. Both Economy pages link to the Bank's own report instead.
+
+## Forecast rules
+
+`scripts/economy/forecast_rules.py` writes down, for each economy forecast, what it measures, the publisher's own words for it and where they were read, what it is compared with and in what unit an error is given. It is written before any comparison: while `outcome` is null nobody may work out an error, and `why_not_scored` says why. The pages' files carry the rule with the forecasts.
+
+| Series | The publisher's words | Outcome |
+|---|---|---|
+| `HMT_CPI_Q4` | "CPI (Q4 on Q4 year ago, %)", Table 2; Annex 2 names "CPI (Q4) Consumer Price Indices release, Table 2, Code D7G7" | The ONS's official fourth-quarter figure (`TREASURY_CPI_READING = "quarter_index"`, chosen by Karim on 2026-12-22): UK consumer price inflation for the quarter as the saved copy of D7G7 gives it, the quarter against the same quarter a year earlier, in percentage points. The other reading, `monthly_average` (the average of the October, November and December rates), stays available; with the setting at None nothing is compared and the page gives `TREASURY_CPI_UNSETTLED` as the reason. |
+| `FED_RATE_YEAR_END` | "The projections for the federal funds rate are the value of the midpoint of the projected appropriate target range for the federal funds rate or the projected appropriate target level for the federal funds rate at the end of the specified calendar year", the note to Table 1 | The middle of the target range at the end of the year, as set by the last policy statement of that year; the error in hundredths of a percentage point. |
+| `FED_PCE_Q4` | "PCE inflation"; "projections for both measures of inflation are percent changes from the fourth quarter of the previous year to the fourth quarter of the year indicated", the note to Table 1 | Published PCE inflation on the same basis, in percentage points: BEA's fourth quarter on the fourth quarter before (`pce`). |
+| `HMT_BANK_RATE_Q4` | "Official Bank rate (level in Q4, %)", Table 2; Annex 2: "Official Bank Rate (Q4) (Previously Bank of England repo rate (Q4)), Code BEDR" | Not settled: neither says whether the level is the rate at the end of the fourth quarter or its average over the quarter, and the forecasters collected may differ (Annex 3 has a mark, "g: end period", for a forecaster's figure given at the end of a period). `TREASURY_BANK_RATE_READING` is None until decided: `quarter_end`, the rate in force on 31 December, or `quarter_average`, its average over every day of October to December. No error is worked out and the page says so. |
+| `CICPIUS` | "Consumer Price Index (all urban consumers) (index, 1982-1984=1.00)", STEO Table 9a | The yearly rate in the newest outlook that records the month as history, worked out within that outlook, as for the energy series; the error in percentage points of the yearly rate. |
+
+The Treasury's two were read in HM Treasury, Forecasts for the UK economy, December 2026 (No. 473): Table 2, its accompanying data tables and Annex 2 (Data definitions), as GOV.UK served them on 2026-12-18. The publication's collection page and the database page give no other definition. The Fed's were read in the note to Table 1 on each meeting's projection page, March 2025 to September 2026. Errors, when a rule allows them, are forecast minus outcome, in percentage points for inflation and hundredths of a percentage point for policy rates.
+
+Each Treasury setting is one constant in `forecast_rules.py`. Setting it to one of its two readings fills the rule's `outcome`, clears `why_not_scored` and scores the series on the next build; anything else is refused. The inflation setting is `quarter_index`; the Bank Rate setting is still None, so the Treasury's Bank Rate forecasts are not scored and the Interest rates page says why.
+
+## How past forecasts did
+
+Every block of forecasts the Economy pages show carries `accuracy` (`scripts/economy/accuracy.py`): the Treasury's `forecasts` on both pages, EIA's `outlook` and the Fed's `projections`. It is absent from files built before it was worked out, and null when the series it is compared with may not be shown, since it would reveal what that series turned out to be.
+
+| Field | Meaning |
+|---|---|
+| `outcome_series` | The series the forecasts are compared with: `D7G7`, `IUDBEDR`, `CICPIUS` (EIA's own later outlooks), `FED_TARGET_RANGE` or `DPCERG`. |
+| `outcome`, `error_in` | From the rule. |
+| `lead_time` | How lead time is counted: months from the edition to the target month for EIA's months, from publication to December of the target year for year ends and fourth quarters. A forecast published after its target period ended is left out. |
+| `outcomes` | The outcomes scored, each with its label: `latest` always; `first` beside it where the source gives both (EIA's first outlook to record a month, the first PCE figures this site held). |
+| `few_below`, `few_in`, `no_average_below` | A band resting on fewer than 5 years (12 target months for EIA's months) is `few`; below 3 years no average is given (null for months, which keep the energy pages' limit). |
+| `scored`, `why_not_scored` | Whether any error may be worked out; if not, why: the rule's own reason, or that the outcomes are not collected (no PCE figures, no statements, no Bank Rate). `bands` is then empty. |
+| `bands` | `{band, forecasts, target_periods, years, few, missing, missing_why, latest, first}` for `0-3`, `4-6`, `7-12`, `13+` (months) or `0-5`, `6-11`, `12-23`, `24+` (year ends). `latest` and `first` are `{bias, size}` or null. `missing` counts target periods left out because the publisher never gave a figure for them, as BLS for October 2025, with `missing_why`. |
+| `years_differ` | Whether the bands with forecasts rest on different years. |
+
+An error is forecast minus outcome. The `bias` is the average error with its sign, the `size` the average of its absolute value; within a band each target period's errors are averaged first, then the periods, so ten editions for one year weigh as one. Nothing is pooled across countries, measures or sources. Only counts and averages are published, never the outcomes themselves.
 
 ## Fixtures
 
-`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026 and one Table 2 figure. The values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
+## Fixtures
+
+`web/src/forecast/fixtures/` holds the files the builder writes from a small made-up archive (`tests/forecast_fixtures.py`): four editions, January to April 2026, three years of months, a corrected history month, WTI moving as Brent does but by less, no passages yet for April's oil prices, renewable generation missing from February's workbook, daily and weekly values from January 2025 into April 2026, one Table 2 figure, UK inflation with collected forecasts, US consumer prices from both sources, US PCE prices, all items and excluding food and energy, from two copies of BEA's real table, the second revising January 2026 of each, UK Bank Rate with its forecasts, and the Federal Reserve's real statements and projection pages to March 2026 (`tests/fixtures/collectors/fed/held/`). The other values are invented. A test fails when they differ from what the builder writes; rewrite them with `python -m tests.forecast_fixtures`.
 
 ## Latest changes number cards
 
@@ -205,6 +297,17 @@ beside `documents.json`, from the archive and limited to what the public index h
 `documents.json`, and is not listed here; neither is a publisher without the field. An older bundle has no such file
 (404), and then the pages show no news section. Home lists items on every subject and a topic
 page only its own (see [topics and region](#topics-and-region)).
+
+**Economy topics.** `scripts/sources/economy_news.py` decides whether an item is about inflation or interest rates, by the
+same principle as the energy topics: from the title, and only when the title names no subject at all
+from the opening words, and then only for publishers whose opening is the news (EIA's articles and weekly reports, and
+GOV.UK announcements). Statistics offices, central banks and Ofgem are read by title alone. So an ONS inflation bulletin
+or a Fed statement counts, and an EIA article on oil companies whose first sentence mentions interest rates, or an Ofgem
+price cap announcement that explains itself with inflation, does not. Its switch `SHOW_ECONOMY_TOPICS` is off until the
+rules have been checked by hand on real items. With it on, the file says `"economy_topics": true`, each item has
+`economy_topics` (a list of `inflation` and `interest_rates`), and `recent` also holds the ten newest of each topic, among
+all publishers and among those besides EIA. The Inflation and Interest rates pages then list their own items; until then
+they show the shared list, as Home does.
 
 `{"format": "news/1", "built_at", "labels": true, "new": [...], "recent": [...]}`. Each item has `source_id`, `publisher`, `title`, `url`,
 `published_on` (the publisher's own date, never null), `class`, `collected_on` (UTC day the archive first held it, or the
@@ -296,6 +399,18 @@ Explanations have their own cap of $0.25 per edition, apart from ingestion's dai
 A visitor may send six investigation or follow-up requests a minute; the seventh is refused (429, with
 Retry-After) before the archive is read. Saved explanations and unknown changes use no daily question, so this
 limit is what bounds them.
+
+## The list on Sources
+
+`GET /api/sources` lists every publisher whose documents, figures or headlines the site shows, with the licence, credit and terms in `sources.json` (`api/sources.py`). One that has nothing yet is left out. Each entry says:
+
+| Field | Meaning |
+|---|---|
+| `search` | `yes` if the Research Assistant can search its documents, `paused` while they are withheld because one of EIA's series is off, `no` if the index holds none. |
+| `shown` | `figures` where a page shows one of its data series (or, for GDELT, the news meter, also while it waits for more weeks), `headlines` where the headline strip shows it. |
+| `not_shown` | What the site has of it but does not show at the moment, by name: a series switched off, headlines withheld with it or last read more than three days ago, the news meter without its price. The publisher stays listed. |
+
+An outlet or the news meter that is switched off is the same as one never switched on, so it is not listed for that. Which series have values is read once, from the served bundle's files, as the dates below are; what is switched off is read on every request. Without published pages (the full index, used locally) only the index's publishers are listed.
 
 ## Forecast dates on Sources
 
