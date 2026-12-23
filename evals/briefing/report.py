@@ -140,6 +140,8 @@ def coverage_lines(run):
 def reranking_line(found):
     """How many of the run's searches failed reranking: their results kept the fused order, so the recall above is
     weaker than a ranked search would give, through no fault of the briefing."""
+    if not found.get("scored_runs", 1):  # the pass stopped before any run of this kind (older scores lack the count)
+        return "- Reranking (Cohere): no run scored."
     if not found["recorded"]:
         return "- Reranking (Cohere): not watched (only a paid pass watches reranking)."
     if not found["failed"]:

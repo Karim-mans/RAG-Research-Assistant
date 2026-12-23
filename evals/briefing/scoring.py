@@ -71,7 +71,8 @@ RULES = {
               "the item was not published, so it is neither a factual error nor a fidelity error.",
     "reranking": "A search whose reranking failed keeps the fused order, as a real night does; in a scored "
                  "pass the searches and the failed ones are counted beside each run's figures. A pass stops after a "
-                 f"run whose every search failed reranking, or after {RERANK_STOP} runs in a row with a failed one.",
+                 f"run whose every search (two at least) failed reranking, or after {RERANK_STOP} runs in a row with "
+                 "a failed one.",
     "keys": "A refused key (OpenAI's or Cohere's) stops the pass at once, whichever stage meets it; that run is not "
             "scored and nothing more is sent.",
     "provider": "What the provider lost (a timeout, outage or failed call stopped the night, failed a question's "
@@ -241,9 +242,11 @@ def run_scores(kind, results):
 
 def reranking(results):
     """The run's searches and those whose reranking failed (they kept the fused order), counted only where the scorer
-    watched Cohere (a paid pass); `recorded` False otherwise."""
+    watched Cohere (a paid pass); `recorded` False otherwise. `scored_runs` 0 means the pass stopped before any run
+    of this kind was scored."""
     watched = [result for result in results if result.get("reranking")]
-    return {"recorded": bool(watched), "searches": sum(each["reranking"]["searches"] for each in watched),
+    return {"recorded": bool(watched), "scored_runs": len(results),
+            "searches": sum(each["reranking"]["searches"] for each in watched),
             "failed": sum(each["reranking"]["failed"] for each in watched),
             "days": [f"{each['day']}: {each['reranking']['failed']} of {each['reranking']['searches']}"
                      + (f" ({each['reranking']['errors'][0]})" if each["reranking"]["errors"] else "")

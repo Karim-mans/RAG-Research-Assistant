@@ -20,6 +20,7 @@ import httpx
 import openai
 
 from evals.briefing import causes, judge, leakage, paid, replay, scoring
+from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
@@ -1823,15 +1824,17 @@ class PaidPassTests(unittest.TestCase):
         self.assertEqual((scores["reranking"]["searches"], scores["reranking"]["failed"]), (1, 0))
         self.assertIn("- Reranking (Cohere): none of 1 searches failed.", (result / "report.md").read_text())
 
-    def test_a_run_whose_every_search_failed_reranking_stops_the_pass_after_it(self):
+    def test_two_runs_in_a_row_with_a_failed_rerank_stop_the_pass_after_the_second(self):
+        # Each run here makes one search: a single failed search does not stop the pass, the second run's does.
         self.rerank_error = cohere.errors.ServiceUnavailableError(body=None)
         result = self.score_paid()
         manifest = json.loads((result / "result.json").read_text())
-        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("archive", "reranking"))
-        self.assertIn("every one of its 1 searches failed reranking", manifest["stopped"]["why"])
-        self.assertEqual(manifest["reranking"]["archive"]["failed"], 1)
+        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("production", "reranking"))
+        self.assertIn("reranking failed in 2 runs in a row", manifest["stopped"]["why"])
+        self.assertEqual((manifest["reranking"]["archive"]["failed"], manifest["reranking"]["production"]["failed"]),
+                         (1, 1))
         report = (result / "report.md").read_text()
-        self.assertIn("Stopped after reranking failed in the 2026-06-16 archive run", report)
+        self.assertIn("Stopped after reranking failed in the 2026-06-16 production run", report)
         self.assertIn("- Reranking (Cohere): 1 of 1 searches failed and kept the fused order", report)
 
     def test_a_refused_cohere_key_stops_the_pass_at_once_and_sends_nothing_more(self):
@@ -1844,6 +1847,8 @@ class PaidPassTests(unittest.TestCase):
         self.assertEqual(manifest["runs"]["scored"], 0)
         self.assertEqual(len(self.reranks), 1)
         self.assertEqual(self.stages, ["research"])  # the question that met it, and no writing or checking after
+        self.assertIn("- Reranking (Cohere): no run scored.", (result / "report.md").read_text())
+        self.assertNotIn("not watched", (result / "report.md").read_text())
 
     def test_a_pass_without_a_cohere_key_is_refused_before_anything_runs(self):
         def missing():
@@ -2025,10 +2030,17 @@ class RerankWatchTests(unittest.TestCase):
         self.assertEqual(self.watch.counts["failed"], 2)
         self.assertRegex(self.watch.refused[0], "^the Cohere key was refused in reranking: UnauthorizedError")
 
+    def test_a_kind_with_no_scored_run_says_so_rather_than_unwatched(self):
+        self.assertEqual(reranking_line(scoring.reranking([])), "- Reranking (Cohere): no run scored.")
+        self.assertIn("not watched", reranking_line(scoring.reranking([{"reranking": None}])))
+
     def test_the_pass_stops_when_every_search_failed_or_after_two_searching_runs_in_a_row_with_a_failure(self):
         def ran(searches, failed):
             return {"reranking": {"searches": searches, "failed": failed, "errors": ["e"] * bool(failed)}}
         self.assertIsNone(reranking_stop([ran(4, 1)]))
+        # One search that timed out once is not an outage: a day may offer a single document.
+        self.assertIsNone(reranking_stop([ran(1, 1)]))
+        self.assertIn("every one of its 2 searches", reranking_stop([ran(2, 2)]))
         self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)]))
         self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)]))
         # A quiet day or a night with no search neither stops the pass nor breaks a streak.

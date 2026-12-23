@@ -90,7 +90,8 @@ class KeyRefused(PassStopped):
 # A refused key: never the provider's passing fault, so the pass stops at once rather than paying for runs that fail.
 KEY_REFUSALS = {"OpenAI": (openai.AuthenticationError, openai.PermissionDeniedError, ModelAuthenticationError,
                            ModelPermissionDeniedError),
-                "Cohere": (cohere.errors.UnauthorizedError, cohere.errors.ForbiddenError, cohere.errors.InvalidTokenError)}
+                "Cohere": (cohere.errors.UnauthorizedError, cohere.errors.ForbiddenError,
+                           cohere.errors.InvalidTokenError)}
 
 
 def key_refused(error, where):
@@ -371,14 +372,15 @@ def night_stopped(draft):
 
 
 def reranking_stop(results):
-    """Why the pass must stop after its latest run for reranking, or None: every search of that run failed reranking,
-    or scoring.RERANK_STOP runs in a row each had a failed one. A real night keeps the fused order then, which is
-    right for it; in a pass, results without ranking would be blamed on the briefing."""
+    """Why the pass must stop after its latest run for reranking, or None: every search of that run failed reranking
+    (two at least: a day may offer a single document, and one timed-out search is no outage), or scoring.RERANK_STOP
+    runs in a row that searched each had a failed one (a day's two runs count as two). A real night keeps the fused
+    order then, which is right for it; in a pass, results without ranking would be blamed on the briefing."""
     last = results[-1].get("reranking") or {}
     if not last.get("searches"):  # a quiet day, or a night that searched nothing, says nothing about Cohere
         return None
     first = (last["errors"] or ["no error kept"])[0]
-    if last["failed"] == last["searches"]:
+    if last["failed"] == last["searches"] >= 2:
         return f"every one of its {last['searches']} searches failed reranking (first: {first})"
     searched = [each["reranking"] for each in results if (each.get("reranking") or {}).get("searches")]
     latest = searched[-scoring.RERANK_STOP:]
