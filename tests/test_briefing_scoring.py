@@ -38,6 +38,10 @@ from scripts.retrieval.keyword import keyword_index_path
 DAY = date(2026, 6, 16)
 
 # The request a fake provider error is about.
+# The nightly sources these tests score against, fixed here so no test depends on which sources are paused now.
+# Clean Energy Wire is left out: the tests need a publisher the archive holds and the nightly run does not collect.
+NIGHTLY_IN_TESTS = frozenset({"boe_database", "commons_library", "eia_api", "eia_news", "eia_steo", "fed", "ofgem",
+                              "ons"})
 REQUEST = httpx.Request("POST", "https://example.org")
 
 
@@ -942,7 +946,7 @@ class RunnerTests(unittest.TestCase):
     def score(self, part="development", **changed):
         options = {"folder": self.days, "archive": self.archive, "corpus": self.corpus, "models_for": self.models,
                    "judge": ScriptedJudge(), "out": self.out, "repo": self.repo, "model_name": "fake-model",
-                   **changed}
+                   "nightly": NIGHTLY_IN_TESTS, **changed}
         return score_part(part, **options)
 
     def scores(self, result):
@@ -1802,7 +1806,8 @@ class PaidPassTests(unittest.TestCase):
 
     def score_paid(self, **changed):
         options = {"judge_model": "gpt-6-luna", "most": 1.0, "out": self.out, "repo": self.repo, "folder": self.days,
-                   "archive": self.archive, "corpus": self.corpus, "transport": FakeProvider().transport(), **changed}
+                   "archive": self.archive, "corpus": self.corpus, "transport": FakeProvider().transport(),
+                   "nightly": NIGHTLY_IN_TESTS, **changed}
         return paid.score_paid("development", **options)
 
     def cohere(self):

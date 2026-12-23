@@ -46,7 +46,7 @@ from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
 from .reference import HERE
-from .run import (JUDGE_SPEND, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
+from .run import (JUDGE_SPEND, NIGHTLY, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
                   score_part)
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
@@ -374,12 +374,14 @@ def most_it_could_spend(part, *, judge_model, folder=HERE, repo):
             "total": total, "lowest": lowest}
 
 
-def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None):
+def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None,
+               nightly=NIGHTLY):
     """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
     (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
     nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. The judge's share of
     `most` is the most it could spend. The whole pass holds the archive's writer lock and raises Busy at once, before
-    anything is made or called, if another run holds it. Tests pass a mock `transport` for the judge's provider."""
+    anything is made or called, if another run holds it. Tests pass a mock `transport` for the judge's provider and
+    their own `nightly` sources, so they do not depend on which sources are paused now."""
     archive = Path(archive)
     with archive_lock(archive):
         versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
@@ -393,4 +395,4 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
         return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
                           models_for=models_for(indexes, seen=versions.briefing),
                           judge=make_judge(judge_model, guard.judge, transport=transport, seen=versions.judge),
-                          out=out, repo=repo, model_name=ANSWER_MODEL, guard=guard)
+                          out=out, repo=repo, model_name=ANSWER_MODEL, guard=guard, nightly=nightly)
