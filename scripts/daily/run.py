@@ -95,7 +95,7 @@ from scripts.ingestion.cli import refresh
 from scripts.news_attention import collect as news_collect, history as news_history, meter as news_meter
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
-from scripts.retrieval.keyword import build_keyword_index, keyword_index_path
+from scripts.retrieval.keyword import build_keyword_index_apart, keyword_index_path
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -211,8 +211,8 @@ class Steps:
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
         # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
-        # own process, metered against the night's spend (scripts/briefing/night.py, money.py); None, as until Karim
-        # switches them on, calls no model.
+        # own process, metered against the night's spend (scripts/briefing/models.py: make_models); None, as until
+        # Karim switches them on, calls no model.
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
         self.briefing_models = None
         self.briefing_next = None
@@ -337,7 +337,7 @@ class Steps:
         return {**detail, "notice": notice} if notice else detail
 
     def keywords(self):
-        return {"passages": build_keyword_index(keyword_index_path(self.paths.archive), self.corpus,
+        return {"passages": build_keyword_index_apart(keyword_index_path(self.paths.archive), self.corpus,
                                                 unless_unchanged=True)}
 
     def embed(self):

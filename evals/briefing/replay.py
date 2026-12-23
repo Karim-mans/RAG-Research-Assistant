@@ -1,0 +1,191 @@
+"""A test day's list, in the night's format (scripts/briefing/what_is_new.py), as the nightly run would have had it at
+the day's cutoff. Plain rules, no model.
+
+`what_is_new` lists what arrived since the last briefing, from the nights' own records, so it cannot replay a past day.
+This lists instead, for the run's sources:
+
+    documents  every document its publisher dated on the day, as the copy available by the end of the day
+               (scripts/ingestion/availability.py: document_at)
+    figures    each daily or weekly value of the week up to the day whose version was first seen on the day
+               (observations_at); one first seen on an earlier day was news then, not now
+
+A day runs from midnight to midnight UTC, so the cutoff is the day's last second and searches stop at the day itself.
+
+Every offered entry carries its availability level (confirmed or estimated) in `levels`, by its list id. The level is
+kept beside the entry and not in it, because a figure entry is read back into a checked figure field by field
+(picking.figure_of). Unknown material is never offered: it is left out with the rule `availability_unknown`, as is a
+document of a publisher that is not a source of the run, an earlier ONS edition, or a document with no searchable
+passages. `limitations` names what the replay cannot build, so a miss it causes is a coverage gap.
+
+A bulletin corrected after the day is offered as the edition readers had on the day: when document_at finds that the
+current copy changed later (a correction notice dated after the day) and the replaced edition, which the ONS keeps at
+/previous/vN and the archive saves as a document of its own, was available, that edition is offered under the
+bulletin's own document id. The replaced edition's own document is then left out as superseded: its text is already
+on the list, or it was not the edition of the day. A copy document_at names but the archive cannot find is left out
+(`copy_missing`) instead of stopping the replay. The list's `stand_ins` pair each other searchable copy of an offered
+document with the copy offered, so the night's research reads the edition of the day, never a later one (run.py).
+"""
+
+from contextlib import closing
+from datetime import timedelta
+import json
+import sqlite3
+
+from scripts.briefing.what_is_new import entry
+from scripts.ingestion.collectors.eia_api import FEEDS
+from scripts.ingestion.availability import (CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies,
+                                            observations_at, superseded_editions)
+from scripts.rag_assistant.research_agent.utils.figures import ObservedFigure
+from scripts.sources.cpi import is_superseded
+
+FORMAT = "briefing-night/1"
+VALUES_OF = timedelta(days=7)  # a value of the week up to the day is still news on the day
+# Rules that leave a kind of document out of every list, whoever collects it: a miss they cause is a coverage gap.
+KIND_RULES = {"superseded": "an earlier edition of a corrected ONS bulletin"}
+LIMITATIONS = {
+    "outlook_changes": "the replay builds no outlook changes (the Latest changes cards exist only for the nights "
+                       "they were staged), so an outlook change is never on a replayed list",
+    "moves": "the replay lists values but not the day's and week's moves the nightly list works out from them",
+    "list_rules": "the nightly list's own rules on official publishers and on documents collected late are not "
+                  "applied: every document a run source dated on the day is offered",
+    "later_copies": "only documents dated on the day are searched as they were that day: an older document corrected "
+                    "after the day is read at its later copy",
+    "value_labels": "values come from the nightly run's own feeds (those on hold left out) and are named by their API "
+                    "series with the feed's unit; the off switch's labels and permissions are not applied",
+}
+
+
+# A figure kind the replay never builds, and the limitation that says so.
+UNBUILT_KINDS = {"move": "moves", "outlook_change": "outlook_changes"}
+
+
+def feed_named(series):
+    """The nightly feed of an EIA series, named as the list names it (its API series) or as the archive does; None
+    for a series no feed collects."""
+    return next((feed for feed in FEEDS if series in (feed.api_series, feed.series_id)), None)
+
+
+def value_seen(db, feed, observed_on, day):
+    """Whether a version of the feed's value for `observed_on` was seen by the end of `day`."""
+    return any(value["date"] == observed_on and value["availability"] != UNKNOWN
+               for value in observations_at(db, feed.series_id, day))
+
+
+def cutoff_of(day):
+    return f"{day.isoformat()}T23:59:59+00:00"
+
+
+def replay_list(db, corpus, day, sources, *, version):
+    """The list of `day` for a run that collects `sources` (eia_api for the values), from an open archive and the path
+    of the passage corpus."""
+    searchable = searchable_snapshots(corpus)
+    documents, figures, left, levels = [], [], [], {}
+    for item, level, rule in day_documents(db, day, sources, searchable):
+        if rule:
+            left.append({**item, "rule": rule})
+        else:
+            documents.append(item)
+            levels[item["id"]] = level
+    if "eia_api" in sources:
+        for item, level in day_values(db, day):
+            if level == UNKNOWN:
+                left.append({"id": item["id"], "kind": "observed", "series_id": item["series_id"],
+                             "day": item["day"], "rule": "availability_unknown"})
+            else:
+                figures.append(item)
+                levels[item["id"]] = level
+    return {"format": FORMAT, "version": version, "publishing": "off", "day": day.isoformat(),
+            "stand_ins": stand_ins(db, documents, searchable),
+            "cutoff": cutoff_of(day), "since": f"{day.isoformat()}T00:00:00+00:00", "newest_edition": None,
+            "state": "listed" if documents or figures else "quiet", "documents": documents, "figures": figures,
+            "outlook_changes": [], "left_out": left, "levels": levels, "sources": sorted(sources),
+            "limitations": LIMITATIONS}
+
+
+def copies_of(db, document_id):
+    """Every saved copy of a document and the first copy of each edition a corrected bulletin replaced."""
+    return [*document_copies(db, document_id), *superseded_editions(db, document_id)]
+
+
+def stand_ins(db, documents, searchable):
+    """[replaced, offered] snapshot pairs: every other searchable copy of an offered document, and of the editions a
+    corrected bulletin replaced, none of which a reader had on the day, so the day's research must not read it; the
+    search reads the offered copy there instead (SearchFilters.stand_ins). Only a searchable offered copy stands in,
+    and the search ignores a pair whose offered copy its own index lacks, so a document is never lost to it."""
+    pairs = []
+    for item in documents:
+        if item["snapshot_id"] not in searchable:
+            continue
+        others = [copy["id"] for copy in copies_of(db, item["document_id"])]
+        pairs += [[other, item["snapshot_id"]] for other in dict.fromkeys(others)
+                  if other != item["snapshot_id"] and other in searchable]
+    return pairs
+
+
+def unlevelled(listing):
+    """The ids of offered entries without a confirmed or estimated level. A run with any of them fails."""
+    levels = listing.get("levels") or {}
+    return [item["id"] for part in ("documents", "figures", "outlook_changes") for item in listing.get(part, [])
+            if levels.get(item["id"]) not in (CONFIRMED, ESTIMATED)]
+
+
+def searchable_snapshots(corpus):
+    with closing(sqlite3.connect(f"file:{corpus}?mode=ro", uri=True)) as db:
+        return {snapshot for snapshot, in db.execute("SELECT DISTINCT snapshot_id FROM passages")}
+
+
+def day_documents(db, day, sources, searchable):
+    """(entry, level, rule that leaves it out or None) for each document dated on the day."""
+    found = db.execute("SELECT DISTINCT document_id, source_id FROM document_metadata WHERE published_on = ? "
+                       "ORDER BY document_id", (day.isoformat(),)).fetchall()
+    for document_id, source in found:
+        available = document_at(db, document_id, day)
+        if available is None:
+            continue
+        snapshot = available["snapshot_id"]
+        # The copy may be an edition the bulletin replaced later (document_at offers those too).
+        copy = next((copy for copy in copies_of(db, document_id) if copy["id"] == snapshot), None)
+        if copy is None:
+            yield {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
+                   "document_id": document_id, "publisher": source, "title": None, "url": None,
+                   "published_on": day.isoformat(), "collected_at": None, "class": None}, available["availability"], \
+                "copy_missing"
+            continue
+        doc = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id = ?", (snapshot,)).fetchone()[0])
+        item = {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
+                "document_id": document_id, "publisher": source, "title": doc.get("title"), "url": doc.get("url"),
+                "published_on": doc.get("published_on"), "collected_at": copy["retrieved_at"],
+                "class": "revised" if copy["changed"] else "new"}
+        level = available["availability"]
+        # Superseded by the document's own newest address, not the offered copy's: a replaced edition offered under
+        # the bulletin's id keeps its /previous/vN address, which would leave the bulletin itself out.
+        own_url, = db.execute("SELECT canonical_url FROM document_metadata WHERE document_id = ? ORDER BY snapshot_id "
+                              "DESC LIMIT 1", (document_id,)).fetchone()
+        rule = ("not_a_run_source" if source not in sources
+                else "superseded" if is_superseded(source, own_url or "")
+                else "availability_unknown" if level == UNKNOWN
+                else "not_in_passages" if snapshot not in searchable else None)
+        yield item, level, rule
+
+
+def day_values(db, day):
+    """(figure entry, level) for each value of the week up to the day that is new on the day: its version first seen
+    that day (confirmed), or not known to have been seen by then (unknown, so left out). Only the feeds the nightly
+    run collects, named as its list names them (what_is_new.observed)."""
+    for feed in FEEDS:
+        if feed.on_hold:
+            continue
+        for value in observations_at(db, feed.series_id, day):
+            seen_on = value["first_seen"][:10]
+            if value["date"] <= (day - VALUES_OF).isoformat() or (value["availability"] != UNKNOWN and
+                                                                   seen_on < day.isoformat()):
+                continue
+            number, = db.execute("SELECT count(*) FROM observation_versions WHERE series_id = ? AND frequency = ? "
+                                 "AND observed_on = ? AND first_seen <= ?",
+                                 (feed.series_id, value["frequency"], value["date"], value["first_seen"])).fetchone()
+            figure = ObservedFigure(series_id=feed.api_series, name=feed.api_series, unit=feed.units,
+                                    frequency=value["frequency"],
+                                    day=value["date"], value=value["value"], version=number,
+                                    first_seen=value["first_seen"], request=value["request"])
+            yield entry(f"observed-{feed.api_series}-{value['date']}-v{number}", figure, new=True, replaces=None), \
+                value["availability"]

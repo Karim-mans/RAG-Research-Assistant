@@ -166,6 +166,41 @@ class RetentionTests(PublishTest):
         self.publish()
         self.assertEqual(self.versions(), {one, two})
 
+    def registry_with(self, label):
+        """The registry of a release that names a series differently, so its publications hold another series.json."""
+        sources = json.loads(REGISTRY.read_text())
+        next(s for s in sources["sources"] if s["id"] == "eia_steo")["series"][0]["label"] = label
+        registry = self.root / "sources.json"
+        registry.write_text(json.dumps(sources))
+        return "--registry", str(registry)
+
+    def test_a_release_that_publishes_the_same_bundle_differently_leaves_open_pages_their_version_for_48_hours(self):
+        two = self.publish_in_turn("one", "two")[1]
+        self.superseded(two, 500)  # served for weeks
+        files = self.files(two)
+        release = self.registry_with("Another name")
+        renamed = self.publish(*release)
+        self.assertNotEqual(renamed, two)
+        self.assertEqual(self.files(two), files)
+        self.superseded(two, 47)
+        self.assertEqual(self.publish(*release), renamed)
+        self.assertIn(two, self.versions())
+        self.superseded(two, 2)
+        self.publish(*release)
+        self.assertNotIn(two, self.versions())
+
+    def test_going_back_to_the_release_before_leaves_the_version_in_between_for_48_hours(self):
+        one, = self.publish_in_turn("one")
+        between = self.publish(*self.registry_with("Another name"))
+        self.superseded(between, 500)
+        self.assertEqual(self.publish(), one)
+        self.assertEqual(self.versions(), {one, between})
+
+    def test_releases_in_a_row_leave_no_copy_that_no_page_can_have_opened(self):
+        one, two, three = self.publish_in_turn("one", "two", "three")
+        self.publish(*self.registry_with("Another name"))
+        self.assertEqual(len(self.versions() - {one, two, three}), 2)  # the current and the previous one, made again
+
     def test_the_files_of_a_release_that_had_no_versions_are_cleared_like_an_old_publication(self):
         self.forecasts.mkdir(parents=True)
         old = self.forecasts / "index.json"
