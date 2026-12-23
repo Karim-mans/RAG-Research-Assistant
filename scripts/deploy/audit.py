@@ -28,7 +28,7 @@ from scripts.ingestion.collectors import hmt_forecasts
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.news_attention import meter
 from scripts.sources.permissions import permissions
-from scripts.sources.registry import REGISTRY, public_publishers
+from scripts.sources.registry import REGISTRY, public_publishers, sources
 
 from . import bundle
 from .permitted import ECONOMY, EVENT_FIELDS, NOTICES
@@ -71,11 +71,12 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     approved = {e["id"]: e for e in (read_reviewed()["approved"] if approved is None else approved)}
     trials = _trial_texts(root, private)
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
+    name = lambda text: _named(text, secrets)  # noqa: E731
     found = []
     for path in sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public))):
         where = path.relative_to(public).as_posix()
         if _feature(where) is None:
-            found.append(f"{where}: belongs to no listed feature")
+            found.append(f"{'/'.join(map(name, where.split('/')))}: belongs to no listed feature")
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
         try:
@@ -83,11 +84,32 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
         except ValueError:
             found.append(f"{where}: cannot be read")
             continue
-        file_problems = _series_problems(where, path, content, allowed)
-        file_problems += _private(where, raw if content is None else content, approved, trials, registry)
-        file_problems += _keys(raw, content, secrets)
+        file_problems = _series_problems(where, path, content, allowed, name)
+        file_problems += _private(where, raw if content is None else content, approved, trials, registry, name)
+        file_problems += _keys(raw, content, secrets, name)
         found += [f"{where}: {problem}" for problem in file_problems]
-    return found
+    # A known name can still hold a key: no line is printed with one.
+    return [_hide_keys(line, secrets) for line in found]
+
+
+# A briefing's figure id as scripts/briefing/what_is_new.py makes it, printed whole: its kind, a series and a day.
+FIGURE_ID = re.compile(r"(observed|change|outlook)(-[A-Za-z0-9_]+)*-[0-9]{4}-[0-9]{2}(-[A-Za-z0-9_]+)*")
+SHORT = 20  # an unknown name longer than this is cut, as it may be private text or a key of a form not known
+
+
+def _named(text, secrets):
+    """A name the check did not expect (a file, publisher, series, event, row or field), safe to print: a key in it
+    replaced, else cut when long. Known names are printed whole by the callers."""
+    hidden = _hide_keys(text, secrets)
+    if hidden != text or len(text) <= SHORT:
+        return hidden
+    return f"{text[:8]}… ({len(text)} characters)"
+
+
+def _hide_keys(text, secrets):
+    for key, value in sorted(secrets.items()):
+        text = text.replace(value, f"[the value of {key}]")
+    return KEY_FORMS.sub("[a key]", text)
 
 
 def _wrong_folders(public, root, private):
@@ -124,7 +146,7 @@ def _feature(where):
     return None
 
 
-def _series_problems(where, path, content, allowed):
+def _series_problems(where, path, content, allowed, name):
     held = _series_in(where, content, allowed)
     if not held:
         return []
@@ -143,9 +165,11 @@ def _series_problems(where, path, content, allowed):
     found = []
     for series in sorted(held):
         if series.startswith("unknown:"):  # published.series_of: a figure whose id names no known series
-            found.append(f"holds a figure, {series.removeprefix('unknown:')}, of no registered series")
+            figure = series.removeprefix("unknown:")
+            figure = figure if FIGURE_ID.fullmatch(figure) else name(figure)
+            found.append(f"holds a figure, {figure}, of no registered series")
         elif series not in allowed.terms:
-            found.append(f"holds {series}, which has no entry in the registry")
+            found.append(f"holds {name(series)}, which has no entry in the registry")
         elif not allowed.may("show", series):
             found.append(f"holds {series}, which may not be shown now")
         elif not credits.get(series):
@@ -239,7 +263,7 @@ def _strings(value):
             yield from _strings(inner)
 
 
-def _private(where, content, approved, trials, registry):
+def _private(where, content, approved, trials, registry, name):
     found = []
     if isinstance(content, dict) and (str(content.get("format", "")).startswith("briefing-draft")
                                       or {"picking", "checking", *published.PRIVATE} & set(content)):
@@ -248,13 +272,16 @@ def _private(where, content, approved, trials, registry):
         # Compared with the parsed texts: in the raw file a quotation mark, backslash or tab is escaped.
         found.append("holds a sentence or claim of a trial briefing that was never published")
     if where.endswith(f"/{EVENTS}") and isinstance(content, dict):
-        found += [f"event {event.get('id')} is not as Karim approved it" for event in content.get("events", ())
+        found += [f"event {event.get('id') if event.get('id') in approved else name(str(event.get('id')))} is not as "
+                  "Karim approved it" for event in content.get("events", ())
                   if not _as_approved(event, approved.get(event.get("id")))]
     named = sorted({key for target in _targets(content) for key in target if key not in HMT_ROWS})
     if named:
-        found.append(f"holds a forecast row other than the average, highest and lowest ({', '.join(named)})")
+        found.append(f"holds a forecast row other than the average, highest and lowest ({', '.join(map(name, named))})")
+    registered = {entry["id"] for entry in sources(registry)}
     kept_off = sorted(_sources(content) - public_publishers(registry))
-    found += [f"holds a document of {source}, which is kept off the public index" for source in kept_off]
+    found += [f"holds a document of {source if source in registered else name(source)}, which is kept off the public "
+              "index" for source in kept_off]
     return found
 
 
@@ -285,9 +312,9 @@ def _sources(content):
     return found | {each["id"] for each in publishers or () if isinstance(each, dict) and isinstance(each.get("id"), str)}
 
 
-def _keys(raw, content, secrets):
+def _keys(raw, content, secrets, name):
     found = ["holds what looks like a key"] if KEY_FORMS.search(raw) else []
     named = {key for key, inner in _fields(content) if KEY_FIELD.search(key) and isinstance(inner, str) and inner}
-    found += [f"holds a field named {name}" for name in sorted(named)]
-    found += [f"holds the value of {name}" for name, value in sorted(secrets.items()) if value in raw]
+    found += [f"holds a field named {name(field)}" for field in sorted(named)]
+    found += [f"holds the value of {key}" for key, value in sorted(secrets.items()) if value in raw]
     return found

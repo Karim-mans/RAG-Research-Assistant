@@ -219,6 +219,25 @@ class PrivateTests(AuditCase):
         self.assertNotIn("hunter2", " ".join(found))
 
 
+    def test_no_key_and_no_long_unknown_name_is_printed_wherever_it_sits(self):
+        key, made_up = "sk-proj-" + "a1B2" * 8, "cohere-made-up-value-123"
+        unknown = "a-private-note-from-the-desk-of-someone"
+        (self.public / f"{key}.json").write_text("{}")
+        (self.public / f"{made_up}.json").write_text("{}")
+        self.current(f"{unknown}.json").write_text("{}")
+        self.change(self.current(NEWS), lambda data: data["new"][0].update(source_id=made_up))
+        self.change(self.current("cards.json"), lambda data: data.update(series_id=unknown))
+        self.change(self.current("inflation.json"), lambda data: data["parts"][0]["forecasts"]["targets"][0].update(
+            {unknown: {"value": 1.0}}))
+        with patch.dict("os.environ", {"COHERE_API_KEY": made_up}):
+            said = "\n".join(self.found())
+        for secret in (key, made_up, unknown):
+            self.assertNotIn(secret, said)
+        self.assertIn("[a key]", said)
+        self.assertIn("[the value of COHERE_API_KEY]", said)
+        self.assertIn("a-privat… (39 characters)", said)
+
+
 class CommandTests(AuditCase):
     def test_the_command_lists_the_problems_and_fails_or_says_the_folder_passed(self):
         said = io.StringIO()
