@@ -18,6 +18,7 @@ from scripts.deploy.publish import _NAMES, NEWS
 from scripts.news_attention import history, meter
 from tests.fake_site import BRIEFING_FIXTURES, store_trials
 from tests.test_news_attention_meter import NOW, ordinary, weeks
+from tests import test_series_switch
 from tests.test_series_switch import SeriesCase
 
 # Two of Karim's approved events, as the nightly check writes them into a bundle.
@@ -85,9 +86,7 @@ class FilesTests(AuditCase):
 
 
 class SeriesTests(AuditCase):
-    def registry(self, change):
-        from tests.test_series_switch import RegistryTests
-        return RegistryTests.registry(self, change)
+    registry = test_series_switch.RegistryTests.registry
 
     def test_a_series_with_no_entry_in_the_registry_fails_where_it_is_held(self):
         registry = self.registry(lambda e: None if e["id"] == "RNGWHHD" else e)
@@ -100,8 +99,8 @@ class SeriesTests(AuditCase):
     def test_a_series_shown_without_a_credit_fails(self):
         self.change(self.current("series.json"), lambda data: next(
             s for s in data["series"] if s["id"] == "NGHHUUS").update(credit=None))
-        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/{name}: holds NGHHUUS, but series.json "
-                                        "gives it no credit" for name in ("NGHHUUS.json", "cards.json", "events.json")
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/{name}: holds NGHHUUS, with no credit in "
+                                        "series.json" for name in ("NGHHUUS.json", "cards.json", "events.json")
                                         if "NGHHUUS" in self.current(name).read_text()])
 
     def test_a_series_switched_off_but_still_in_a_file_fails(self):
@@ -138,22 +137,35 @@ class PrivateTests(AuditCase):
                          [f"forecasts/{self.pointer()['version']}/events.json: event {event['id']} is not as Karim "
                           "approved it" for event in approved])
 
+    def test_an_approved_event_published_without_a_series_switched_off_passes_and_an_added_one_fails(self):
+        both = next(event for event in read_reviewed()["approved"] if len(event["commodities"]) > 1)
+        event = {**{key: both.get(key) for key in EVENT}, "available_on": both["published_on"], "reasons": []}
+        (self.root / "bundles" / "two" / "forecasts" / EVENTS).write_text(json.dumps(events_file([event])))
+        self.run_command("series", "off", both["commodities"][1])
+        self.assertEqual(json.loads(self.current(EVENTS).read_text())["events"][0]["commodities"], both["commodities"][:1])
+        self.assertEqual(self.found(), [])
+        self.change(self.current(EVENTS), lambda data: data["events"][0].update(commodities=["RNGWHHD"]))
+        self.assertIn(f"forecasts/{self.pointer()['version']}/{EVENTS}: event {both['id']} is not as Karim approved it",
+                      self.found())
+
     def test_a_named_forecasters_figure_fails(self):
         self.change(self.current("inflation.json"), lambda data: data["parts"][0]["forecasts"]["targets"][0].update(
             {"Example Bank": {"value": 98.7654, "read_from": "row 11"}}))
         self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/inflation.json: holds a forecast row "
                                         "other than the average, highest and lowest (Example Bank)"])
 
-    def test_bank_of_england_minutes_or_any_document_kept_off_the_public_index_fail(self):
+    def test_bank_of_england_minutes_or_any_document_kept_off_the_public_index_fail_but_a_link_does_not(self):
         minutes = {"source_id": "boe", "publisher": "boe", "title": "Monetary Policy Summary and minutes",
                    "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026",
                    "published_on": "2026-11-06", "class": "new", "collected_on": "2026-11-07"}
         self.change(self.current(NEWS), lambda data: data["new"].append(minutes))
-        self.change(self.public / "headlines.json", lambda data: data.update(outlets=[{"items": [{"url": minutes["url"]}]}]))
+        # Bank Rate's figures link to the decisions they come from: a link is no document.
+        self.change(self.current("rates.json"), lambda data: data["parts"][0]["rate"].update(url=minutes["url"]))
+        self.change(self.public / "briefings" / "2026-04-01.json", lambda data: next(iter(
+            data["documents"].values())).update(source_id="boe"))
         self.assertEqual(self.found(), [
-            f"forecasts/{self.pointer()['version']}/{NEWS}: holds a document of boe, which is kept off the public index",
-            f"forecasts/{self.pointer()['version']}/{NEWS}: holds the Bank of England's minutes",
-            "headlines.json: holds the Bank of England's minutes"])
+            "briefings/2026-04-01.json: holds a document of boe, which is kept off the public index",
+            f"forecasts/{self.pointer()['version']}/{NEWS}: holds a document of boe, which is kept off the public index"])
 
     def test_a_key_fails_by_its_form_its_name_or_its_value_and_the_value_is_never_said(self):
         self.change(self.current("cards.json"), lambda data: data.update(note="sk-proj-" + "a1B2" * 8))
