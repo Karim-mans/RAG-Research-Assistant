@@ -6,7 +6,8 @@ previous run (STEO, Ofgem), since those are first served by the latest run; the 
 only what it collected itself, not the archive it started from. Documents a failed run collected are
 first served by the next successful run, so they appear with it and never with the failed run. A revised snapshot
 of an older document is not new. Each card has the title, publication date and link, plus the stored summary for
-EIA news; publishers left out of the public index never appear, since the file is public.
+EIA news; publishers left out of the public index never appear, since the file is public, and nor do sources the
+registry marks "searched": false (BEA's PCE table), whose saved files are figures for the pages, not documents.
 """
 
 from contextlib import closing
@@ -16,7 +17,7 @@ from pathlib import Path
 import sqlite3
 
 from scripts.indexing.summaries import current_summaries
-from scripts.sources.registry import REGISTRY, public_publishers, sources
+from scripts.sources.registry import REGISTRY, public_publishers, sources, unsearched_publishers
 
 SUMMARIZED = ("eia_news",)
 
@@ -50,7 +51,7 @@ def new_today_cards(archive, records, *, registry=REGISTRY):
     latest = runs[-1]
     after = datetime.fromisoformat(runs[-2]["ended_at"] if len(runs) > 1 else latest["started_at"])
     entries = {entry["id"]: entry for entry in sources(registry)}
-    public = public_publishers(registry)
+    public = public_publishers(registry) - unsearched_publishers(registry)
     with closing(sqlite3.connect(f"file:{Path(archive).resolve()}?mode=ro", uri=True)) as db:  # never creates or writes
         db.row_factory = sqlite3.Row
         rows = new_documents(db, after, datetime.fromisoformat(latest["ended_at"]))

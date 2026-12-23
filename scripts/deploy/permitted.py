@@ -18,6 +18,8 @@ NOTICES = "series.json"
 INFLATION = "inflation.json"
 RATES = "rates.json"
 ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
+# The US part's PCE blocks: all items (DPCERG) and excluding food and energy (DPCCRG).
+PCE_BLOCKS = ("pce", "pce_core")
 # The files that list what publishers put out: the field that names an item's source, and the lists.
 EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError)
@@ -151,12 +153,30 @@ def _uk_part(part, allowed):
 
 
 def _forecasts(held, allowed, *fields):
-    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from."""
+    """The Treasury's newest edition: each target's average, lowest and highest with the row it was read from, and how
+    its past forecasts did."""
     if forecasts := _block(held, allowed, "edition", "targets", *fields):
         forecasts["targets"] = [{"period": target["period"],
                                  **{each: _only(target[each], "value", "read_from") for each in ("average", "lowest", "highest")}}
                                 for target in forecasts["targets"]]
+        forecasts["accuracy"] = _accuracy(held.get("accuracy"), allowed)
     return forecasts
+
+
+ACCURACY = ("outcome_series", "outcome", "error_in", "lead_time", "outcomes", "few_below", "few_in", "no_average_below",
+            "scored", "why_not_scored", "years_differ")
+BAND = ("band", "forecasts", "target_periods", "years", "few", "missing", "missing_why")
+
+
+def _accuracy(held, allowed):
+    """How a series' past forecasts did: counts and averages by lead time, never the outcomes themselves. It goes with
+    the series it compares with: while that may not be shown, neither may the comparison. A file from before accuracy
+    was worked out has none."""
+    if not held or not allowed.may("show", held["outcome_series"]):
+        return None
+    return {**_only(held, *ACCURACY), "outcomes": {name: str(held["outcomes"][name]) for name in ("latest", "first") if name in held["outcomes"]},
+            "bands": [{**_only(band, *BAND), **{each: _only(band[each], "bias", "size") for each in ("latest", "first")}}
+                      for band in held["bands"]]}
 
 
 RULE = ("measures", "stated", "read_in", "outcome", "error_in", "why_not_scored")
@@ -195,6 +215,7 @@ def _projections(held, allowed):
                                             for each in ("median", "lowest", "highest")}}
             for target in meeting["targets"]]} for meeting in projections["meetings"]]
         projections["rule"] = _only(projections["rule"], *RULE)
+        projections["accuracy"] = _accuracy(held.get("accuracy"), allowed)
     return projections
 
 
@@ -205,9 +226,22 @@ def _us_part(part, allowed):
         outlook["values"] = [{**_only(month, "period", "value", "kind", "missing"),
                               **{each: _only(month[each], "value", "cell") for each in ("index", "year_before")}}
                              for month in outlook["values"]]
-    # A file built before the Fed's projections were read has no such block.
+        outlook["accuracy"] = _accuracy(part["outlook"].get("accuracy"), allowed)
+    # A file built before PCE was collected, or before the Fed's projections were read, has no such block.
     return {"country": "us", "figures": figures, "outlook": outlook,
+            **{name: _pce(part.get(name), allowed) for name in PCE_BLOCKS},
             "projections": _projections(part.get("projections"), allowed)}
+
+
+def _pce(held, allowed):
+    """A PCE block (all items or excluding food and energy), each a series of its own that is switched off alone."""
+    if pce := _block(held, allowed, "values", "years"):
+        pce["values"] = [{**_only(month, "period", "value", "missing"),
+                          **{each: _only(month[each], "value", "seen_on") for each in ("index", "first")}}
+                         for month in pce["values"]]
+        pce["years"] = [{**_only(year, "year", "value", "seen_on", "missing"), "first": _only(year["first"], "value", "seen_on")}
+                        for year in pce["years"]]
+    return pce
 
 
 def _block(held, allowed, *fields):
@@ -253,6 +287,8 @@ def _notices(index, allowed, observed, economy):
             reached[forecasts["series_id"]] = _month(forecasts["edition"])
         if outlook := part.get("outlook"):
             reached[outlook["series_id"]] = _day(outlook["released_on"])
+        for pce in filter(None, (part.get(name) for name in PCE_BLOCKS)):
+            reached[pce["series_id"]] = _month([m["period"] for m in pce["values"] if m["index"]][-1])
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []

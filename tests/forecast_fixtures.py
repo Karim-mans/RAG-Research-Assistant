@@ -3,13 +3,13 @@
 The values are invented but shaped like STEO's: three years of months, history up to the month before each edition,
 forecasts after it (for electricity and storage, estimates of the last two months before them), a corrected history
 month, a series one edition lacks, daily and weekly values from January 2025 into April 2026, one reported Table 2
-figure, and for the Inflation page UK inflation with the Treasury's collected forecasts and US consumer prices as the
-statistics office and EIA give them, without October 2025, and for the Interest rates page UK Bank Rate as the Bank of
-England Database collector saves it, with the Treasury's collected forecasts, and the Federal Reserve's real statements
-and projection pages to March 2026 (tests/fixtures/collectors/fed/held/). WTI moves as Brent does, by a little less, so
-the two share a card. Some editions list invented report passages (refs, page locators and links shaped like the real
-ones); April's lists none for Brent and WTI, as before a report is searched. Rewrite the files after a format change
-with
+figure, and for the Inflation page UK inflation with the Treasury's collected forecasts, US consumer prices as the
+statistics office and EIA give them, without October 2025, and US PCE prices from two saved copies of BEA's table, the
+second revising January 2026, and for the Interest rates page UK Bank Rate as the Bank of England Database collector
+saves it, with the Treasury's collected forecasts, and the Federal Reserve's real statements and projection pages to
+March 2026 (tests/fixtures/collectors/fed/held/). WTI moves as Brent does, by a little less, so the two share a card.
+Some editions list invented report passages (refs, page locators and links shaped like the real ones); April's lists
+none for Brent and WTI, as before a report is searched. Rewrite the files after a format change with
 `python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
 """
 
@@ -220,6 +220,23 @@ def us_inflation(db):
                            "metadata": {"document_id": f"bls:{name}", "document_type": "cpi_release"}}, b"")
 
 
+def us_pce(db):
+    """BEA's monthly PCE price index to February 2026, from the real reply cut to its two kept series: a copy of
+    27 February 2026 to January, and one of 27 March to February that revises January of each series."""
+    real = json.loads((Path(__file__).parent / "fixtures/collectors/bea/T20804_M_2023-2026.json").read_text())
+    rows = [row for row in real["BEAAPI"]["Results"]["Data"]
+            if row["SeriesCode"] in ("DPCERG", "DPCCRG") and row["TimePeriod"] <= "2026M02"]
+    first_january = {"DPCERG": "126.300", "DPCCRG": "128.100"}
+    for day, last, january in (("2026-02-27", "2026M01", first_january), ("2026-03-27", "2026M02", {})):
+        kept = [{**row, "DataValue": january[row["SeriesCode"]]} if january and row["TimePeriod"] == "2026M01" else row
+                for row in rows if row["TimePeriod"] <= last]
+        reply = {"BEAAPI": {**real["BEAAPI"], "Results": {**real["BEAAPI"]["Results"], "Data": kept}}}
+        store_article(db, {"source": "bea", "title": "T20804", "published_on": None,
+                           "url": "https://apps.bea.gov/api/data?method=GetData&DataSetName=NIPA&TableName=T20804",
+                           "metadata": {"document_id": f"file:bea:{day}", "document_type": "source_file"}},
+                      json.dumps(reply).encode(), retrieved_at=f"{day}T21:00:00+00:00")
+
+
 def federal_reserve(db):
     """The statements and projection pages the archive holds, to the meeting of March 2026: real ones, not made up."""
     hold(db, ("20250319", "20250618", "20250917", "20251210", "20260318"), statements_too=False)
@@ -236,6 +253,7 @@ def write_fixtures(out):
         uk_inflation(db)
         treasury_forecasts(db)
         us_inflation(db)
+        us_pce(db)
         bank_rate(db)
         federal_reserve(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),

@@ -6,6 +6,7 @@ import { ChartKey, type Mark } from "../chart/ChartKey";
 import { ForecastChart } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Economy";
+import { Accuracy } from "../economy/Accuracy";
 import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
 import { useNotices, type SeriesNotice } from "../forecast/notices";
 import { News } from "../news/News";
@@ -13,7 +14,8 @@ import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
 import type {
-  FedProjections, ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, UkPart, UsFigures, UsMonth, UsOutlook, UsPart,
+  FedProjections, ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, Seen, UkPart, UsFigures,
+  UsMonth, UsOutlook, UsPart, UsPce,
 } from "./types";
 import "./inflation.css";
 
@@ -21,6 +23,8 @@ const PAGE = {
   title: "Inflation",
   opening: "How fast consumer prices are rising in the UK and the US, and what forecasters expected.",
 };
+// The notice BEA's API terms require of every service that uses it, shown beside its figures.
+const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
 const percent = (value: number) => `${value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}%`;
 
@@ -139,6 +143,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
       <p className="credit">
         {credit} The rows are those of <a href={forecasts.url}>the Treasury’s file of averages</a>.
       </p>
+      {forecasts.accuracy && <Accuracy accuracy={forecasts.accuracy} name="independent forecasts of UK inflation" />}
     </>
   );
 }
@@ -146,7 +151,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: InflationForecasts; cre
 type Rated = { value: number };
 const hasRate = <T extends UsMonth>(month: T): month is T & Rated => month.value !== null;
 
-function UnitedStates({ part: { figures, outlook, projections }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
+function UnitedStates({ part: { figures, outlook, pce, pce_core, projections }, notices }: { part: UsPart; notices: SeriesNotice[] }) {
   const credit = (id: string) => notices.find((n) => n.id === id)?.credit;
   const official = figures?.values.filter(hasRate) ?? [];
   return (
@@ -167,16 +172,22 @@ function UnitedStates({ part: { figures, outlook, projections }, notices }: { pa
       {outlook && <UsForecast outlook={outlook} credit={credit(outlook.series_id)} />}
       {!outlook && figures && <UsOfficialChart figures={figures} />}
       {!outlook && <Absent id="CICPIUS" notices={notices}>EIA’s forecast has not been collected yet.</Absent>}
+      <h3>PCE inflation, the Federal Reserve’s measure</h3>
+      {pce ? <UsPceFigures pce={pce} measure={PCE.all} credit={credit(pce.series_id)} />
+        : <Absent id={PCE.all.id} notices={notices}>{PCE.all.absent}</Absent>}
       <h3>Fed officials’ projections of PCE inflation</h3>
       {projections ? <PceProjections projections={projections} credit={credit(projections.series_id)} />
         : <Absent id="FED_PCE_Q4" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
+      <h3>PCE inflation excluding food and energy</h3>
+      {pce_core ? <UsPceFigures pce={pce_core} measure={PCE.core} credit={credit(pce_core.series_id)} />
+        : <Absent id={PCE.core.id} notices={notices}>{PCE.core.absent}</Absent>}
     </section>
   );
 }
 
 /** One source's US rates in one line, from January of the year before `from`. It breaks at a month without a rate. */
-function UsChart({ edition, values, from, name, marks }: {
-  edition: { id: string; lastHistory: string | null }; values: UsMonth[]; from: string; name?: string; marks: Mark[];
+function UsChart({ edition, values, from, name, marks, unit = "yearly change in US consumer prices, per cent" }: {
+  edition: { id: string; lastHistory: string | null }; values: UsMonth[]; from: string; name?: string; marks: Mark[]; unit?: string;
 }) {
   const [month, setMonth] = useState<string | null>(null);
   const points = values.filter(hasRate).map((v) => ({ month: v.period, value: v.value, cell: "" }));
@@ -188,7 +199,7 @@ function UsChart({ edition, values, from, name, marks }: {
         overlays={[]}
         showOutcome={false}
         name={name}
-        unit="yearly change in US consumer prices, per cent"
+        unit={unit}
         selected={month}
         onSelect={setMonth}
         format={percent}
@@ -252,6 +263,7 @@ function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string |
       <p className="credit">
         {credit && `${credit}. `}The cells are in sheet {outlook.sheet} of <a href={outlook.url}>{outlook.file_name}</a>.
       </p>
+      {outlook.accuracy && <Accuracy accuracy={outlook.accuracy} name="EIA forecasts of US consumer price inflation" />}
     </>
   );
 }
@@ -268,8 +280,7 @@ function PceProjections({ projections, credit }: { projections: FedProjections; 
       </p>
       <p>
         The projections page defines the figure as “{projections.rule.stated}”. Each projection is to be compared
-        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}. This site holds no published PCE figures
-        yet, so the projections are shown without the figures that followed and without how far off they were.
+        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.
       </p>
       <FedProjectionsTable
         projections={projections}
@@ -277,6 +288,7 @@ function PceProjections({ projections, credit }: { projections: FedProjections; 
         column={(period) => `Q4 ${period.slice(0, 4)}`}
       />
       <p className="credit">{credit} <a href={projections.url}>The newest projections page</a></p>
+      {projections.accuracy && <Accuracy accuracy={projections.accuracy} name="Fed PCE inflation projections" />}
     </>
   );
 }
@@ -310,5 +322,94 @@ function UsCells({ months }: { months: UsOutlook["values"] }) {
         </table>
       </div>
     </details>
+  );
+}
+
+/** "2.7% (held since 27 March 2026)" */
+const seenText = ({ value, seen_on }: Seen, format: (v: number) => string) => `${format(value)} (held since ${dayName(seen_on)})`;
+
+/** BEA's two PCE measures. Each has a chart of its own: the chart draws one line, and each is switched off alone. */
+const PCE = {
+  all: {
+    id: "DPCERG", prices: "PCE prices", name: "US PCE inflation", absent: "The PCE figures have not been collected yet.",
+    about: "This is the price index for personal consumption expenditures (PCE) from the Bureau of Economic Analysis (BEA), seasonally "
+      + "adjusted: each month’s prices compared with the same month a year earlier. It is the measure that the Federal Reserve’s 2% "
+      + "target and its projections refer to, and it is drawn apart from the consumer prices above. BEA revises earlier months, so the "
+      + "figures are the latest this site holds, not always what was known at the time.",
+  },
+  core: {
+    id: "DPCCRG", prices: "PCE prices excluding food and energy", name: "US PCE inflation excluding food and energy",
+    absent: "The PCE figures excluding food and energy have not been collected yet.",
+    about: "The same BEA index without food and energy, whose prices swing most from month to month. The Federal Reserve projects "
+      + "it too. Its figures are also the latest this site holds.",
+  },
+};
+type PceMeasure = (typeof PCE)["all"];
+
+/** PCE prices in a chart of their own, never on the consumer price chart, with each year's fourth-quarter rate. Every
+ * rate rests on the latest figures held; what the site held first is shown beside a figure BEA has revised since. */
+function UsPceFigures({ pce, measure, credit }: { pce: UsPce; measure: PceMeasure; credit?: string | null }) {
+  const rated = pce.values.filter(hasRate);
+  const latest = rated.length ? rated[rated.length - 1] : null;
+  const last = pce.values[pce.values.length - 1].period;
+  const revised = pce.values.filter((v) => v.first && v.index);
+  return (
+    <>
+      {latest && (
+        <p className="latest-figure">
+          {measure.prices} {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in
+          the year to {monthName(latest.period)}.
+        </p>
+      )}
+      <p>{measure.about}</p>
+      <UsChart
+        edition={{ id: last, lastHistory: last }} values={pce.values} from={last} name={measure.name} marks={["history"]}
+        unit={`yearly change in US ${measure.prices}, per cent`}
+      />
+      {/* BEA's terms want the notice prominent, so it sits right under the chart. */}
+      <p className="credit">
+        {credit?.includes(BEA_NOTICE) ? credit : [credit, BEA_NOTICE].filter(Boolean).join(" ")} <a href={pce.url}>BEA’s PCE price index</a>
+      </p>
+      {pce.values.filter((v) => !hasRate(v) && v.period >= firstShown(last)).map((v) => <NoRate key={v.period} month={v} />)}
+      <div className="forecast-table">
+        <table>
+          <caption>Rise in {measure.prices} in the fourth quarter, compared with the fourth quarter a year earlier, as the Fed’s projections measure it</caption>
+          <thead>
+            <tr>{["Year", "Latest", "First held by this site"].map((name) => <th key={name} scope="col">{name}</th>)}</tr>
+          </thead>
+          <tbody>
+            {pce.years.map((year) => (
+              <tr key={year.year}>
+                <th scope="row">October to December {year.year}</th>
+                <td>{year.value === null || year.seen_on === null ? `none: ${year.missing}` : seenText({ value: year.value, seen_on: year.seen_on }, percent)}</td>
+                <td>{year.first ? seenText(year.first, percent) : "the same"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {revised.length > 0 && (
+        <details>
+          <summary>Months BEA revised after this site first held them{measure === PCE.core ? ", excluding food and energy" : ""}</summary>
+          <div className="forecast-table">
+            <table>
+              <caption>{measure.prices.replace("prices", "price index")} (2017 = 100): the figure first held and the latest</caption>
+              <thead>
+                <tr>{["Month", "First held", "Latest"].map((name) => <th key={name} scope="col">{name}</th>)}</tr>
+              </thead>
+              <tbody>
+                {revised.map((v) => (
+                  <tr key={v.period}>
+                    <th scope="row">{monthName(v.period)}</th>
+                    <td>{seenText(v.first!, String)}</td>
+                    <td>{seenText(v.index!, String)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </>
   );
 }

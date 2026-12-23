@@ -22,7 +22,7 @@ from scripts.daily.news import listed_publishers
 from scripts.deploy.permitted import INFLATION, RATES
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
-from scripts.sources.registry import REGISTRY
+from scripts.sources.registry import REGISTRY, unsearched_publishers
 
 
 def _read(path):
@@ -63,7 +63,7 @@ def _economy(name):
     return lambda folder: _read(folder / name) or None
 
 
-WITHOUT_DOCUMENTS = frozenset({"eia_api", "hmt_forecasts"})  # sources that save figures, not documents
+WITHOUT_DOCUMENTS = unsearched_publishers()  # their files are figures for the pages, which the list never shows
 
 
 @dataclass(frozen=True)
@@ -81,12 +81,12 @@ class Section:
 SECTIONS = {
     "explorer": Section(_explorer, lambda names: names & {"eia_steo", "eia_api"}, ("index.json", "built_at")),
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
-    # Every source saves documents but EIA's data API, which gives the Explorer its latest observations, and the
-    # Treasury's collected forecasts.
+    # Every source saves documents but the unsearched ones: EIA's data API, which gives the Explorer its latest
+    # observations, the Treasury's collected forecasts and BEA's table.
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
-    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "fed"}),
+    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea", "fed"}),
     "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed"}),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page

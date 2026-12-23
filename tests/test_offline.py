@@ -15,7 +15,7 @@ class OfflineSuiteTest(unittest.TestCase):
         self.assertIn("tests", __name__.split("."),
                       "Run the suite with `uv run python -m unittest discover -s tests -t .` so tests/__init__.py applies.")
         self.assertFalse(tracing_is_enabled())
-        for key in ("LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OPENAI_API_KEY", "COHERE_API_KEY", "EIA_API_KEY"):
+        for key in ("LANGSMITH_API_KEY", "LANGCHAIN_API_KEY", "OPENAI_API_KEY", "COHERE_API_KEY", "EIA_API_KEY", "BEA_API_KEY"):
             self.assertFalse(os.environ.get(key), key)
         self.assertEqual(os.environ.get("RAG_SCOPE_CHECK"), "off")  # the scope check's model call
 
