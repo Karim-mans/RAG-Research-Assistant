@@ -344,13 +344,13 @@ What visitors see in each case, and what to do. Each case was rehearsed on a loc
 | **A publisher objects to a series** | The series as usual, until it is switched off. | `deploy/aws/site.sh series off ID` (see [Taking a data series off the site](#taking-a-data-series-off-the-site)). It takes effect in under a minute, in every kept publication, briefing and meter week. A rollback, a night or a start does not bring it back. |
 | **Something is public that should not be** | Whatever it is, until it is taken down. | Take it down first: `series off`, `headlines off`, `news-off` or `briefings withdraw`, whichever covers it. Then check the folder (below). |
 
-**Checking the public folder.** `python -m scripts.deploy audit --root DIR --public DIR --private DIR` lists every file a visitor can fetch that does not belong to a listed feature, every series held without a registry entry, permission or credit, and any trial briefing, unapproved event, named forecaster's row, Bank of England minutes or key ([what it checks](rehearsal.md#what-may-be-public)). It changes nothing. It exits 1 and prints one line per problem; a key's value is never printed. The command is not wired into `site.sh` yet. On the server it would run as `series.sh` runs its commands, in a container of its own beside the site:
+**Checking the public folder.** `python -m scripts.deploy audit --root DIR --public DIR --private DIR` lists every file a visitor can fetch that does not belong to a listed feature, every series held without a registry entry, permission or credit, and the trial briefings, unapproved events, named forecasters' rows, Bank of England minutes and keys it can find ([what it checks, and what it cannot](rehearsal.md#what-may-be-public)). It changes nothing. It exits 1 and prints one line per problem; a key in a line is replaced and unexpected long names are cut, so no key's value is printed. A wrong folder fails, and without `--private` trial briefings are not looked for. The command is not wired into `site.sh` yet. On the server it would run as `series.sh` runs its commands, in a container of its own beside the site:
 
 ```bash
 docker compose run --rm --no-deps -T api python -m scripts.deploy audit --root /srv/rag/index --public /srv/public --private /srv/rag/archive/briefings
 ```
 
-Check the container's mount of the private briefing store before relying on `--private`. That run, and every failure above on the real server, belong to the final readiness check (ticket I3), which needs your yes.
+Check the container's mount of the private briefing store before relying on `--private`. That container, like `series.sh`'s, starts without the provider keys, so the rule that finds a key by its value finds nothing there: pass the keys into it, or rely on the rules by form and by field name. That run, and every failure above on the real server, belong to the final readiness check (ticket I3), which needs your yes.
 
 ## Going public
 
