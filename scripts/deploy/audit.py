@@ -198,10 +198,12 @@ def _fields(value):
 
 
 def _trial_sentences(root, private):
-    """The sentences of private drafts that no published briefing holds."""
+    """The sentences of private drafts that no published briefing holds. A corrected briefing's earlier versions stay
+    public (published.write_public), so their sentences were published too."""
     if private is None:
         return set()
-    shown = {s["text"] for record in published.stored(root) for item in record["items"] for s in item["sentences"]}
+    versions = [each for record in published.stored(root) for each in (record, *published.earlier_versions(root, record))]
+    shown = {s["text"] for record in versions for item in record["items"] for s in item["sentences"]}
     drafted = set()
     for path in (Path(private) / "drafts").glob("*.json"):
         try:

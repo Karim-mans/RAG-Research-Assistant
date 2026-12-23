@@ -127,6 +127,15 @@ class PrivateTests(AuditCase):
         self.assertEqual(self.found(), ["briefings/2026-04-01.json: holds a sentence of a trial briefing that was never "
                                         "published"])
 
+    def test_a_corrected_briefing_whose_earlier_version_stays_public_passes(self):
+        record = json.loads((self.root / "briefings" / "2026-04-08.json").read_text())
+        record["items"][0]["sentences"][0]["text"] = "The corrected sentence."
+        corrected = self.root.parent / "corrected.json"
+        corrected.write_text(json.dumps(record))
+        self.run_command("briefings", "correct", "2026-04-08", "--file", str(corrected), "--note", "A figure was wrong.")
+        self.assertTrue((self.public / "briefings" / "2026-04-08.v1.json").is_file())
+        self.assertEqual(self.found(), [])
+
     def test_an_event_karim_did_not_approve_or_one_changed_since_fails(self):
         self.assertEqual(len(json.loads(self.current(EVENTS).read_text())["events"]), 2)
         approved = [{**event, "label": "As approved"} for event in APPROVED]
