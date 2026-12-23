@@ -13,6 +13,7 @@ import unittest
 from scripts.briefing import corrections, publishing
 from scripts.deploy import bundle
 from scripts.deploy.audit import problems
+from scripts.deploy.permitted import ECONOMY
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.forecasts.series import SERIES
@@ -22,7 +23,6 @@ from tests.fake_site import BRIEFING_FIXTURES
 from tests.test_news_attention_meter import NOW, ordinary, weeks
 from tests.test_series_switch import FIXTURES, SeriesCase
 
-ECONOMY = ("inflation.json", "rates.json")
 SERIES_IDS = sorted(permissions().terms)
 # A value for each series that no fixture holds, two decimals so no file rounds it.
 VALUES = {series: f"90{n:02d}.37" for n, series in enumerate(SERIES_IDS)}
