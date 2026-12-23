@@ -53,7 +53,7 @@ The check passed on the public folder after every rehearsal step, on the fake si
 - the published briefing and that briefing's earlier version (the daily Henry Hub price);
 - the meter's weeks (the daily Brent and Henry Hub prices).
 
-The value was present in three kept publications (current, previous and an older one). All three bundles hold the same values, so the test shows the value gone from every publication, not from which one it came. After `series off`, it was in no file under the public folder, hidden ones included. A rollback to a bundle that holds the value did not bring it back. After `series on`, every file was as before.
+The value was present in three kept publications (current, previous and an older one). All three bundles hold the same values, so the test shows the value gone from every publication, not from which one it came. After `series off`, it was in no file under the public folder, hidden ones included. A rollback to a bundle that holds the value did not bring it back. After `series on`, the current and the previous publication, the briefings and the meter held it again in the same files as before. An older publication is left without it: only pages already open read it, until its 48 hours are over.
 
 ## Not covered here
 

@@ -14,6 +14,7 @@ from scripts.briefing import corrections, publishing
 from scripts.deploy import bundle
 from scripts.deploy.audit import problems
 from scripts.deploy.permitted import ECONOMY
+from scripts.deploy.publish import pointed
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.forecasts.series import SERIES
@@ -123,6 +124,11 @@ class SweepTests(unittest.TestCase):
         return sorted(str(path.relative_to(self.public)) for path in self.public.rglob("*")
                       if path.is_file() and value in path.read_text(errors="replace"))
 
+    def in_use(self, paths):
+        """Those of these files that are in the current or the previous publication, or in none."""
+        named = {f"forecasts/{version}" for version in pointed(self.public).values()}
+        return [path for path in paths if not path.startswith("forecasts/") or path.rpartition("/")[0] in named]
+
     def test_every_series_has_a_value_planted_in_the_files_that_carry_it(self):
         for series in SERIES_IDS:
             self.assertTrue(self.everywhere(VALUES[series]), series)
@@ -134,7 +140,8 @@ class SweepTests(unittest.TestCase):
     def test_each_series_switched_off_leaves_every_file_and_a_rollback_does_not_bring_it_back(self):
         for series in SERIES_IDS:
             with self.subTest(series=series):
-                value, before = VALUES[series], self.everywhere(VALUES[series])
+                value = VALUES[series]
+                before = self.in_use(self.everywhere(value))
                 self.assertTrue(before)
                 self.run_command("series", "off", series)
                 self.assertEqual(self.everywhere(value), [])
@@ -143,7 +150,8 @@ class SweepTests(unittest.TestCase):
                 self.assertEqual(self.everywhere(value), [])
                 self.run_command("rollback")
                 self.run_command("series", "on", series)
-                self.assertEqual(self.everywhere(value), before)
+                # An older publication stays as it is for the pages still open on it.
+                self.assertEqual(self.in_use(self.everywhere(value)), before)
                 self.assertEqual(problems(self.public, self.root), [])
 
 
