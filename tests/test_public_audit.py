@@ -311,3 +311,19 @@ class FolderTests(AuditCase):
             main(["audit", "--root", str(self.root), "--public", str(self.public)])
         self.assertIn("trial briefings, which were not looked for", said.getvalue())
         self.assertNotIn("nothing private was found", said.getvalue())
+
+    def test_an_empty_public_folder_or_one_without_the_pointer_fails(self):
+        (self.forecasts / "current.json").unlink()
+        self.assertEqual(self.found(), ["forecasts/current.json: is missing, so no publication is served"])
+        empty = self.root.parent / "empty"
+        empty.mkdir()
+        self.assertEqual(problems(empty, self.root, private=self.private),
+                         ["forecasts/current.json: is missing, so no publication is served"])
+
+    def test_the_passing_line_says_how_many_files_were_checked(self):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            main(["audit", "--root", str(self.root), "--public", str(self.public), "--private", str(self.private)])
+        count = sum(1 for path in self.public.rglob("*") if path.is_file() and not any(
+            part.startswith(".") for part in path.relative_to(self.public).parts))
+        self.assertIn(f"passed: {count} files checked", said.getvalue())

@@ -43,7 +43,7 @@ from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
 
 from . import bundle
-from .audit import problems
+from .audit import problems, public_files
 from .publish import publish, publish_lock, withdraw
 
 
@@ -117,8 +117,8 @@ def main(argv=None):
             parser.exit(1, "".join(f"{line}\n" for line in found))
         private = "nothing private was found" if args.private else \
             "no private text was found besides trial briefings, which were not looked for (name --private)"
-        print(f"{public} passed: every file belongs to a listed feature, every series in it is shown with a credit, "
-              f"and {private}.")
+        print(f"{public} passed: {len(public_files(public))} files checked; every file belongs to a listed feature, "
+              f"every series in it is shown with a credit, and {private}.")
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")

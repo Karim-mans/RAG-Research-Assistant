@@ -82,7 +82,10 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
     secrets = {name: value for name, value in os.environ.items() if KEY_NAME.search(name) and len(value) >= 8}
     name = partial(_named, secrets=secrets)
     found = []
-    for path in sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public))):
+    if not (public / FORECASTS / POINTER).is_file():
+        # An empty folder, say the image's own /srv/public in a container started without the mount, finds nothing.
+        found.append(f"{FORECASTS}/{POINTER}: is missing, so no publication is served")
+    for path in public_files(public):
         where = path.relative_to(public).as_posix()
         if _feature(where) is None:
             found.append(f"{_unlisted(where, name)}: belongs to no listed feature")
@@ -97,6 +100,12 @@ def problems(public, root, *, private=None, registry=REGISTRY, approved=None):
                                                                          registry, allowed, secrets, name)]
     # A known name can still hold a key: no line is printed with one.
     return [_hide_keys(line, secrets) for line in found]
+
+
+def public_files(public):
+    """The files a visitor can fetch, in order. Names that begin with a dot are not counted (see the notes above)."""
+    public = Path(public)
+    return sorted(p for p in public.rglob("*") if p.is_file() and not _hidden(p.relative_to(public)))
 
 
 def _file_problems(where, path, raw, content, approved, trials, registry, allowed, secrets, name):
