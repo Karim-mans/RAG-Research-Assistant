@@ -141,7 +141,7 @@ class NewsTest(test_daily_run.DailyRunTest):
 
     def test_a_document_with_no_date_of_its_publishers_is_not_listed(self):
         self.night(13)
-        undated = dated("ons", "D7G7", date(2026, 12, 13))
+        undated = dated("ons", "L55O", date(2026, 12, 13))
         undated["published_on"] = None
         self.archived(undated, 13)
         # The Bank's database gives no date: the collector writes the day it found the values.

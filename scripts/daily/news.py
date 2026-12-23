@@ -37,8 +37,9 @@ from scripts.sources.registry import official_publishers, public_publishers, pub
 from scripts.sources.steo import readable_title
 
 RECENT = 10  # what a quiet night shows, on Home and on each topic's page
-# Sources that give the list nothing: EIA's data API collects figures and no documents, and the others give no dates.
-UNLISTED = DATED_BY_COLLECTION | {"eia_api"}
+# Sources that give the list nothing: EIA's data API and the Treasury's collected forecasts are figures and no
+# documents, and the others give no dates.
+UNLISTED = DATED_BY_COLLECTION | {"eia_api", "hmt_forecasts"}
 # In a night's record when its news list could not be built: the next one takes over what it would have listed.
 FAILED = "news_failed"
 

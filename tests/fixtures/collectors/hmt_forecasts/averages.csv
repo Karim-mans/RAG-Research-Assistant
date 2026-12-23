@@ -1,0 +1,194 @@
+date_forecasted,date_publication,date_submission,forecaster,value,variable,table_number
+2009,40179,40179,City,1.91071312,CPI (Q4),2
+2009,40179,40179,City,-20.92996411,Current account (£bn),3
+2009,40179,40179,City,0.5,Official Bank rate (Q4),2
+2009,40179,40179,Highest,2.3,CPI (Q4),2
+2009,40179,40179,Highest,-12.5,Current account (£bn),3
+2009,40179,40179,Highest,0.5,Official Bank rate (Q4),2
+2009,40179,40179,Independent,1.911586571,CPI (Q4),2
+2009,40179,40179,Independent,-21.6758661,Current account (£bn),3
+2009,40179,40179,Independent,0.5,Official Bank rate (Q4),2
+2009,40179,40179,Lowest,1.2,CPI (Q4),2
+2009,40179,40179,Lowest,-38,Current account (£bn),3
+2009,40179,40179,Lowest,0.5,Official Bank rate (Q4),2
+2009,40179,40179,Median,2,CPI (Q4),2
+2009,40179,40179,Median,-18.368755,Current account (£bn),3
+2009,40179,40179,Median,0.5,Official Bank rate (Q4),2
+2010,40179,40179,City,1.98674615,CPI (Q4),5
+2010,40179,40179,City,-20.30777609,Current account (£bn),6
+2010,40179,40179,City,1.138888889,Official Bank rate (Q4),5
+2010,40179,40179,Highest,3.842046293,CPI (Q4),5
+2010,40179,40179,Highest,-8.5,Current account (£bn),6
+2010,40179,40179,Highest,2,Official Bank rate (Q4),5
+2010,40179,40179,Independent,1.918182856,CPI (Q4),5
+2010,40179,40179,Independent,-22.13449766,Current account (£bn),6
+2010,40179,40179,Independent,1.145833333,Official Bank rate (Q4),5
+2010,40179,40179,Lowest,1.1,CPI (Q4),5
+2010,40179,40179,Lowest,-41.9,Current account (£bn),6
+2010,40179,40179,Lowest,0.5,Official Bank rate (Q4),5
+2010,40179,40179,Median,1.8,CPI (Q4),5
+2010,40179,40179,Median,-20,Current account (£bn),6
+2010,40179,40179,Median,1,Official Bank rate (Q4),5
+2018,43252,43252,City,2.14255446,CPI (Q4),2
+2018,43252,43252,City,-74.04239792,Current account (£bn),3
+2018,43252,43252,City,0.705882353,Official Bank rate (Q4),2
+2018,43252,43252,Highest,3,CPI (Q4),2
+2018,43252,43252,Highest,-50,Current account (£bn),3
+2018,43252,43252,Highest,1,Official Bank rate (Q4),2
+2018,43252,43252,Independent,2.267540547,CPI (Q4),2
+2018,43252,43252,Independent,-71.7920117,Current account (£bn),3
+2018,43252,43252,Independent,0.721317742,Official Bank rate (Q4),2
+2018,43252,43252,Lowest,1.8,CPI (Q4),2
+2018,43252,43252,Lowest,-111.9,Current account (£bn),3
+2018,43252,43252,Lowest,0.5,Official Bank rate (Q4),2
+2018,43252,43252,Median,2.239060893,CPI (Q4),2
+2018,43252,43252,Median,-70.2979,Current account (£bn),3
+2018,43252,43252,Median,0.75,Official Bank rate (Q4),2
+2019,43252,43252,City,1.904001567,CPI (Q4),5
+2019,43252,43252,City,-66.36521092,Current account (£bn),6
+2019,43252,43252,City,0.984375,Official Bank rate (Q4),5
+2019,43252,43252,Highest,3.5,CPI (Q4),5
+2019,43252,43252,Highest,-35,Current account (£bn),6
+2019,43252,43252,Highest,1.5,Official Bank rate (Q4),5
+2019,43252,43252,Independent,2.047810071,CPI (Q4),5
+2019,43252,43252,Independent,-63.0979651,Current account (£bn),6
+2019,43252,43252,Independent,1.092245556,Official Bank rate (Q4),5
+2019,43252,43252,Lowest,1.438143029,CPI (Q4),5
+2019,43252,43252,Lowest,-96.3,Current account (£bn),6
+2019,43252,43252,Lowest,0.5,Official Bank rate (Q4),5
+2019,43252,43252,Median,2,CPI (Q4),5
+2019,43252,43252,Median,-62.7,Current account (£bn),6
+2019,43252,43252,Median,1.25,Official Bank rate (Q4),5
+2018,43466,43466,City,2.35854596,CPI (Q4),2
+2018,43466,43466,City,-76.50416975,Current account (£bn),3
+2018,43466,43466,City,0.75,Official Bank rate (Q4),2
+2018,43466,43466,Highest,2.5,CPI (Q4),2
+2018,43466,43466,Highest,0,Current account (£bn),3
+2018,43466,43466,Highest,0,Official Bank rate (Q4),2
+2018,43466,43466,Independent,2.323334125,CPI (Q4),2
+2018,43466,43466,Independent,-76.98871006,Current account (£bn),3
+2018,43466,43466,Independent,0.768518519,Official Bank rate (Q4),2
+2018,43466,43466,Lowest,2.5,CPI (Q4),2
+2018,43466,43466,Lowest,0,Current account (£bn),3
+2018,43466,43466,Lowest,0,Official Bank rate (Q4),2
+2018,43466,43466,Median,2.5,CPI (Q4),2
+2019,43466,43466,City,1.940839835,CPI (Q4),5
+2019,43466,43466,City,-74.2673087,Current account (£bn),6
+2019,43466,43466,City,1.107142857,Official Bank rate (Q4),5
+2019,43466,43466,Highest,2.3,CPI (Q4),5
+2019,43466,43466,Highest,-110.8010498,Current account (£bn),6
+2019,43466,43466,Highest,1.25,Official Bank rate (Q4),5
+2019,43466,43466,Independent,2.3,CPI (Q4),5
+2019,43466,43466,Independent,-74.93803712,Current account (£bn),6
+2019,43466,43466,Independent,1.25,Official Bank rate (Q4),5
+2019,43466,43466,Lowest,2.3,CPI (Q4),5
+2019,43466,43466,Lowest,-110.8010498,Current account (£bn),6
+2019,43466,43466,Lowest,1.25,Official Bank rate (Q4),5
+2019,43466,43466,Median,2.3,CPI (Q4),5
+2019,43466,43466,Median,-110.8010498,Current account (£bn),6
+2019,43466,43466,Median,1.25,Official Bank rate (Q4),5
+2026,46296,46296,City,3.567537544,CPI (Q4),2
+2026,46296,46296,City,-91.78416825,Current account (£bn),3
+2026,46296,46296,City,3.895833333,Official Bank rate (Q4),2
+2026,46296,46296,Highest,3.9,CPI (Q4),2
+2026,46296,46296,Highest,-74,Current account (£bn),3
+2026,46296,46296,Highest,4,Official Bank rate (Q4),2
+2026,46296,46296,Independent,3.598180781,CPI (Q4),2
+2026,46296,46296,Independent,-92.3789315,Current account (£bn),3
+2026,46296,46296,Independent,3.875,Official Bank rate (Q4),2
+2026,46296,46296,Lowest,3.257749461,CPI (Q4),2
+2026,46296,46296,Lowest,-117.3990156,Current account (£bn),3
+2026,46296,46296,Lowest,3.75,Official Bank rate (Q4),2
+2026,46296,46296,Median,3.609779531,CPI (Q4),2
+2026,46296,46296,Median,-90.8112302,Current account (£bn),3
+2026,46296,46296,Median,3.875,Official Bank rate (Q4),2
+2027,46296,46296,City,2.222390733,CPI (Q4),5
+2027,46296,46296,City,-93.73846138,Current account (£bn),6
+2027,46296,46296,City,3.770833333,Official Bank rate (Q4),5
+2027,46296,46296,Highest,3.6,CPI (Q4),5
+2027,46296,46296,Highest,-74.8,Current account (£bn),6
+2027,46296,46296,Highest,4.25,Official Bank rate (Q4),5
+2027,46296,46296,Independent,2.453832214,CPI (Q4),5
+2027,46296,46296,Independent,-97.34585616,Current account (£bn),6
+2027,46296,46296,Independent,3.75,Official Bank rate (Q4),5
+2027,46296,46296,Lowest,1.557178409,CPI (Q4),5
+2027,46296,46296,Lowest,-128.0193764,Current account (£bn),6
+2027,46296,46296,Lowest,3.25,Official Bank rate (Q4),5
+2027,46296,46296,Median,2.4,CPI (Q4),5
+2027,46296,46296,Median,-99.62406596,Current account (£bn),6
+2027,46296,46296,Median,3.75,Official Bank rate (Q4),5
+2026,46327,46327,City,3.72998881,CPI (Q4),2
+2026,46327,46327,City,-80.11126861,Current account (£bn),3
+2026,46327,46327,City,3.969690909,Official Bank rate (Q4),2
+2026,46327,46327,Highest,3.954158,CPI (annual),M3 & M4
+2026,46327,46327,Highest,4,CPI (Q4),2
+2026,46327,46327,Highest,-1.7,Current account (% of nominal GDP),M7 & M8
+2026,46327,46327,Highest,-74,Current account (£bn),3
+2026,46327,46327,Highest,-74.74450709,Current account (£bn),M7 & M8
+2026,46327,46327,Highest,4,Official Bank rate (Q4),2
+2026,46327,46327,Independent,2.947020595,CPI (annual),M3 & M4
+2026,46327,46327,Independent,3.691560592,CPI (Q4),2
+2026,46327,46327,Independent,-2.618661241,Current account (% of nominal GDP),M7 & M8
+2026,46327,46327,Independent,-84.11748254,Current account (£bn),3
+2026,46327,46327,Independent,-86.1992908,Current account (£bn),M7 & M8
+2026,46327,46327,Independent,3.939163333,Official Bank rate (Q4),2
+2026,46327,46327,Lowest,2.1,CPI (annual),M3 & M4
+2026,46327,46327,Lowest,3.3,CPI (Q4),2
+2026,46327,46327,Lowest,-3.235139834,Current account (% of nominal GDP),M7 & M8
+2026,46327,46327,Lowest,-101.8914578,Current account (£bn),3
+2026,46327,46327,Lowest,-101.8914578,Current account (£bn),M7 & M8
+2026,46327,46327,Lowest,3.75,Official Bank rate (Q4),2
+2026,46327,46327,Median,3.711949026,CPI (Q4),2
+2026,46327,46327,Median,-81.80182112,Current account (£bn),3
+2026,46327,46327,Median,4,Official Bank rate (Q4),2
+2027,46327,46327,City,2.634056637,CPI (Q4),5
+2027,46327,46327,City,-76.64814867,Current account (£bn),6
+2027,46327,46327,City,4.053027273,Official Bank rate (Q4),5
+2027,46327,46327,Highest,4.2,CPI (annual),M3 & M4
+2027,46327,46327,Highest,4,CPI (Q4),5
+2027,46327,46327,Highest,-1.5,Current account (% of nominal GDP),M7 & M8
+2027,46327,46327,Highest,-55.22139584,Current account (£bn),6
+2027,46327,46327,Highest,-55.22139584,Current account (£bn),M7 & M8
+2027,46327,46327,Highest,4.5,Official Bank rate (Q4),5
+2027,46327,46327,Independent,2.897106923,CPI (annual),M3 & M4
+2027,46327,46327,Independent,2.7676049,CPI (Q4),5
+2027,46327,46327,Independent,-2.50859839,Current account (% of nominal GDP),M7 & M8
+2027,46327,46327,Independent,-84.34534609,Current account (£bn),6
+2027,46327,46327,Independent,-85.1143927,Current account (£bn),M7 & M8
+2027,46327,46327,Independent,4.064165,Official Bank rate (Q4),5
+2027,46327,46327,Lowest,2,CPI (annual),M3 & M4
+2027,46327,46327,Lowest,1.795188564,CPI (Q4),5
+2027,46327,46327,Lowest,-3.4,Current account (% of nominal GDP),M7 & M8
+2027,46327,46327,Lowest,-115.6,Current account (£bn),6
+2027,46327,46327,Lowest,-115.6,Current account (£bn),M7 & M8
+2027,46327,46327,Lowest,3.75,Official Bank rate (Q4),5
+2027,46327,46327,Median,2.65,CPI (Q4),5
+2027,46327,46327,Median,-87.10586646,Current account (£bn),6
+2027,46327,46327,Median,4.04165,Official Bank rate (Q4),5
+2028,46327,46327,Highest,3.7,CPI (annual),M3 & M4
+2028,46327,46327,Highest,-1.4,Current account (% of nominal GDP),M7 & M8
+2028,46327,46327,Highest,-54.88478248,Current account (£bn),M7 & M8
+2028,46327,46327,Independent,2.097697097,CPI (annual),M3 & M4
+2028,46327,46327,Independent,-2.29199162,Current account (% of nominal GDP),M7 & M8
+2028,46327,46327,Independent,-83.74650958,Current account (£bn),M7 & M8
+2028,46327,46327,Lowest,1.392063372,CPI (annual),M3 & M4
+2028,46327,46327,Lowest,-3.5,Current account (% of nominal GDP),M7 & M8
+2028,46327,46327,Lowest,-127.9,Current account (£bn),M7 & M8
+2029,46327,46327,Highest,3.1,CPI (annual),M3 & M4
+2029,46327,46327,Highest,-1.4,Current account (% of nominal GDP),M7 & M8
+2029,46327,46327,Highest,-84.36314,Current account (£bn),M7 & M8
+2029,46327,46327,Independent,2.073704294,CPI (annual),M3 & M4
+2029,46327,46327,Independent,-2.614120444,Current account (% of nominal GDP),M7 & M8
+2029,46327,46327,Independent,-104.1382274,Current account (£bn),M7 & M8
+2029,46327,46327,Lowest,1.69677533,CPI (annual),M3 & M4
+2029,46327,46327,Lowest,-3.198553954,Current account (% of nominal GDP),M7 & M8
+2029,46327,46327,Lowest,-111.9113732,Current account (£bn),M7 & M8
+2030,46327,46327,Highest,2.5,CPI (annual),M3 & M4
+2030,46327,46327,Highest,-1.4,Current account (% of nominal GDP),M7 & M8
+2030,46327,46327,Highest,-84.2,Current account (£bn),M7 & M8
+2030,46327,46327,Independent,2.058269042,CPI (annual),M3 & M4
+2030,46327,46327,Independent,-2.444404226,Current account (% of nominal GDP),M7 & M8
+2030,46327,46327,Independent,-100.210272,Current account (£bn),M7 & M8
+2030,46327,46327,Lowest,1.894865,CPI (annual),M3 & M4
+2030,46327,46327,Lowest,-3.159208154,Current account (% of nominal GDP),M7 & M8
+2030,46327,46327,Lowest,-114.6026444,Current account (£bn),M7 & M8

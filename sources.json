@@ -242,6 +242,15 @@
           "download": true,
           "quote": true,
           "model": true
+        },
+        {
+          "id": "CICPIUS",
+          "label": "EIA’s forecast of US consumer prices",
+          "credit": "Source: U.S. Energy Information Administration (EIA), Short-Term Energy Outlook ({date})",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
         }
       ],
       "access": [
@@ -414,6 +423,17 @@
       "publication_and_updates": "Bulletin release date differs from the reference month. Keep revision notices and the annual CPI series identity.",
       "public_use": "Most ONS content is OGL v3.0. Credit ONS and check for exemptions and third-party copyright.",
       "terms_url": "https://www.ons.gov.uk/help/terms-conditions",
+      "series": [
+        {
+          "id": "D7G7",
+          "label": "UK consumer price inflation",
+          "credit": "Source: Office for National Statistics, CPI annual rate (D7G7), values through {date}. Contains public sector information licensed under the Open Government Licence v3.0.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "Discover and backfill",
@@ -480,6 +500,43 @@
       ]
     },
     {
+      "id": "hmt_forecasts",
+      "public_index": true,
+      "official": true,
+      "licence": "HM Treasury permission to reproduce the averages and ranges",
+      "credit": "Source: HM Treasury, Forecasts for the UK economy. Averages and ranges of independent forecasts; the underlying data remain the copyright of the organisations providing them.",
+      "publisher": "HM Treasury · Forecasts for the UK economy",
+      "source_type": "Collected independent forecasts",
+      "coverage": "Average, highest and lowest independent forecast of UK consumer price inflation in the fourth quarter.",
+      "pilot_use": "Inflation page only; not indexed or searched.",
+      "archive_coverage": "The file holds 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019); 198 of them forecast the fourth quarter's inflation.",
+      "publication_and_updates": "Monthly, on the third Wednesday. The file of averages can trail the newest edition, and earlier editions can be corrected in it.",
+      "public_use": "The publication (November 2026, page 2) lets its averages and ranges be reproduced free of charge, accurately and not in a misleading context. One forecaster's figures need permission from HM Treasury and that forecaster: they are dropped while reading, and the file that holds them is never downloaded. Do not use the Treasury crest.",
+      "terms_url": "https://www.gov.uk/government/collections/data-forecasts",
+      "series": [
+        {
+          "id": "HMT_CPI_Q4",
+          "label": "Independent forecasts of UK inflation",
+          "credit": "Source: HM Treasury, Forecasts for the UK economy, {date} edition. Averages and ranges of independent forecasts.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The permission covers averages and ranges, not the publication's text."
+        }
+      ],
+      "access": [
+        {
+          "role": "Listing",
+          "format": "JSON",
+          "url": "https://www.gov.uk/api/content/government/statistics/database-of-forecasts-for-the-uk-economy",
+          "authentication": "No key",
+          "verification": "Direct GET 200, parsed (2026-12-20); robots.txt allows it",
+          "usage": "Read only the attachment titled Database of Average Forecasts for the UK Economy. Its address changes with each edition."
+        }
+      ]
+    },
+    {
       "id": "boe_database",
       "public_index": true,
       "official": true,
@@ -519,6 +576,17 @@
       "publication_and_updates": "Keep the release timestamp and reference month separate. The series API returns current observations. Retain missing observations as missing.",
       "public_use": "BLS material is in the public domain. Credit BLS and keep applicable third-party notices. The API terms require the statement in the credit line.",
       "terms_url": "https://www.bls.gov/opub/copyright-information.htm",
+      "series": [
+        {
+          "id": "CUUR0000SA0",
+          "label": "US consumer price inflation",
+          "credit": "Source: U.S. Bureau of Labor Statistics, Consumer Price Index (CUUR0000SA0), values through {date}. BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
+          "show": true,
+          "download": true,
+          "quote": true,
+          "model": true
+        }
+      ],
       "access": [
         {
           "role": "Discover",

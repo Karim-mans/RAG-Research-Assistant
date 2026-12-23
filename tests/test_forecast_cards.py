@@ -8,6 +8,7 @@ from scripts.deploy.permitted import permitted
 from scripts.forecasts.cards import investigation_key, link_explanations, write_cards
 from scripts.forecasts.investigation import Change, prepare
 from scripts.sources.permissions import Permissions, series_terms
+from scripts.sources.registry import publishers_besides_eia
 from tests import test_forecast_files as fixtures
 from tests.test_forecast_changes import values
 from tests.test_forecast_values import steo_workbook
@@ -64,7 +65,7 @@ class CardTests(unittest.TestCase):
 
     def published(self, *off):
         """The cards.json a visitor gets with these series switched off."""
-        files = permitted({"cards.json": (self.out / "cards.json").read_bytes()}, Permissions(series_terms(), frozenset(off)))
+        files = permitted({"cards.json": (self.out / "cards.json").read_bytes()}, Permissions(series_terms(), frozenset(off), publishers_besides_eia()))
         return json.loads(files["cards.json"])
 
     def oil(self, brent, wti):
@@ -130,7 +131,7 @@ class CardTests(unittest.TestCase):
         self.oil(brent=(110., 110.), wti=(100., 100.))
         before = (self.out / "cards.json").read_bytes()
         self.assertNotIn(b"pair", before)
-        self.assertEqual(permitted({"cards.json": before}, Permissions(series_terms(), frozenset()))["cards.json"], before)
+        self.assertEqual(permitted({"cards.json": before}, Permissions(series_terms(), frozenset(), publishers_besides_eia()))["cards.json"], before)
 
     def test_an_explanation_is_linked_only_to_the_month_and_cells_it_explains(self):
         self.add("2026-01", "2026-01-10")

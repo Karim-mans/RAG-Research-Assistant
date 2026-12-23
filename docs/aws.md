@@ -127,6 +127,8 @@ The server has room for only one copy of the API, so a deploy replaces the runni
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
 
+**Rolling back past an archive upgrade.** A rollback changes the images, not the archive. A release that only knows schema version 7 keeps the site up on an archive at version 8, but its nightly run refuses that archive. So before going back to such a release, take the archive back to version 7 with the newer release's code ([command](ingestion.md#take-back-the-yearly-forecasts-table)), with a backup made and no nightly run under way. That release also does not know EIA's price index series (`CICPIUS`): if it is [switched off](forecast-files.md#permissions-and-the-off-switch), EIA's report text, withheld because of it, is published again after the rollback.
+
 Once a new publisher's documents are in the index, a release from before that publisher was allowed in the public index refuses to start on it, so going back that far means first rolling the index back to a bundle without them ([below](#switching-the-live-index)).
 
 Your steps, once:
