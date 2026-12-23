@@ -24,7 +24,6 @@ from scripts.dated_events.events_file import FILE as EVENTS
 from scripts.dated_events.review import read_reviewed
 from scripts.forecasts import SERIES
 from scripts.forecasts.file_format import OBSERVATION_FILES
-from scripts.headlines import strip
 from scripts.ingestion.collectors import hmt_forecasts
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.news_attention import meter
@@ -32,7 +31,7 @@ from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
 from .permitted import ECONOMY, EVENT_FIELDS, NOTICES
-from .publish import DATES, FORECASTS, NEWS, POINTER, STATUS
+from .publish import DATES, FORECASTS, HEADLINES, NEWS, POINTER, STATUS
 
 PAUSED = "paused"  # left by deploy/aws/server/daily.sh while the run has stopped the API
 REPORT = re.compile(r"report_[0-9]{4}_(0[1-9]|1[0-2])\.json")
@@ -47,7 +46,7 @@ FEATURES = {
     "Section dates and credits": {"names": {DATES, NOTICES}},
     "The pointer to the current publication": {"paths": {f"{FORECASTS}/{POINTER}"}},
     "Section status": {"paths": {STATUS}},
-    "Headlines from other outlets": {"paths": {strip.HEADLINES}},
+    "Headlines from other outlets": {"paths": {HEADLINES}},
     "News meter": {"paths": {meter.FILE}},
     "Paused notice": {"paths": {PAUSED}},
     "Daily briefings": {"paths": {f"{published.STORE}/{published.LIST}"},
