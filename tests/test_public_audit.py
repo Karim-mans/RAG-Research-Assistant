@@ -243,6 +243,10 @@ class PrivateTests(AuditCase):
         self.assertNotIn("hunter2", " ".join(found))
 
 
+    def test_a_google_style_key_fails_by_its_form(self):
+        self.change(self.current("cards.json"), lambda data: data.update(note="AIza" + "Sy0-b_C" * 5))
+        self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/cards.json: holds what looks like a key"])
+
     def test_no_key_and_no_long_unknown_name_is_printed_wherever_it_sits(self):
         key, made_up = "sk-proj-" + "a1B2" * 8, "cohere-made-up-value-123"
         unknown = "a-private-note-from-the-desk-of-someone"

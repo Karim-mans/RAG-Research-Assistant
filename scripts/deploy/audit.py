@@ -57,7 +57,7 @@ FEATURES = {
 PUBLICATION = re.compile(r"[A-Za-z0-9-]+-[0-9a-f]{12}")
 HMT_ROWS = {"period", *hmt_forecasts.STATISTICS.values()}  # all a forecasts target may hold
 KEY_FORMS = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-                       r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
+                       r"|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}")
 KEY_FIELD = re.compile(r"(api_?key|secret|password|token|credential)", re.IGNORECASE)
 KEY_NAME = re.compile(r"(KEY|PASSWORD|TOKEN|SECRET)$")
 
