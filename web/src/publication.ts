@@ -107,9 +107,39 @@ function publication(): Publication {
     status: beside(STATUS),
     headlines: beside(HEADLINES),
     meter: beside(METER),
-    has: async name => (await read(name, { method: "HEAD" }))?.ok ?? false,
+    async has(name) {
+      const response = await read(name, { method: "HEAD" });
+      if (response && !response.ok) throw new Error(`${name}: ${response.status}`);
+      return response !== null;
+    },
   };
   return self;
+}
+
+// After a failed look for a file, how long to wait before each further one.
+const LOOK_AGAIN_MS = [1_000, 5_000, 30_000];
+
+/** Whether the publication has a file, for the links to pages that need it; undefined until the first answer. Only the
+ * server's word that there is no such file is a no: a look that fails says nothing about the file, so it counts as there
+ * and is looked for again. */
+export function useHas(name: string): boolean | undefined {
+  const { has } = usePublication();
+  const [found, setFound] = useState<boolean>();
+  useEffect(() => {
+    let wanted = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = (failures: number) => has(name).then(
+      answer => { if (wanted) setFound(answer); },
+      () => {
+        if (!wanted) return;
+        setFound(true);
+        if (failures < LOOK_AGAIN_MS.length) timer = setTimeout(look, LOOK_AGAIN_MS[failures], failures + 1);
+      },
+    );
+    look(0);
+    return () => { wanted = false; clearTimeout(timer); };
+  }, [has, name]);
+  return found;
 }
 
 /** One data file: its data or its error, and neither while it loads. What was read with another `load` (so from
