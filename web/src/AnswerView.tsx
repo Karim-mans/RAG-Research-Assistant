@@ -8,7 +8,7 @@ import type { Answer, Citation } from "./types";
 // Headings for the runs that end without claims, so a visitor can tell a refusal from a failed check.
 const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   refusal: "No verified answer in the archive",
-  citation_failure: "The answer's quotes could not be checked, so it is not shown",
+  citation_failure: "The answer did not match its sources, so it is not shown",
   out_of_scope: "Outside what this assistant does",
   declined: "This question was not answered",
   clarify: "One more detail is needed",
@@ -19,6 +19,12 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
 function figure(value: number, unit: string) {
   const { format, priceUnit } = unitFormat(unit);
   return priceUnit ? `${format(value)} ${priceUnit}` : format(value);
+}
+
+/** Says how many statements the check of figures and dates took out, so a shorter answer does not look complete. */
+function leftOut(count: number) {
+  return count === 1 ? "1 statement was left out because a figure or date in it is not in the source it cites."
+    : `${count} statements were left out because a figure or date in each is not in the source it cites.`;
 }
 
 export function AnswerView({ askId, answer }: { askId: string; answer: Answer }) {
@@ -51,6 +57,7 @@ export function AnswerView({ askId, answer }: { askId: string; answer: Answer })
           <p>{answer.message}</p>
         </section>
       )}
+      {answer.kind === "answer" && !!answer.left_out && <p className="left-out">{leftOut(answer.left_out)}</p>}
       {answer.gap && (
         <aside className="gap">
           <h3>Evidence gap</h3>

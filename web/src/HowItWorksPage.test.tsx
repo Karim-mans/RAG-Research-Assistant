@@ -49,6 +49,12 @@ test("the investigation's date cutoff is explained", () => {
   expect(page.getByText(/follow-up question keeps the original cutoff/)).toBeVisible();
 });
 
+test("says what is checked in an answer and what is not", () => {
+  render(<HowItWorksPage />);
+  expect(screen.getByText(/leaves out a statement that fails\. It cannot tell whether a reason in a statement is the source’s own/)).toBeVisible();
+  expect(screen.getByText(/One that cites the figures only has no source for any reason it gives/)).toBeVisible();
+});
+
 test("the pages added since the assistant are described, each with a way to open it", () => {
   render(<HowItWorksPage />);
   const page = within(screen.getByRole("main"));
