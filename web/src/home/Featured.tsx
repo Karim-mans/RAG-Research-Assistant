@@ -7,6 +7,7 @@ import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Investigations } from "../forecast/investigations";
 import { Explanation } from "../latest/Explanation";
 import { caption, CardChart, CardLinks, Pair, Split, type Card } from "../latest/LatestPage";
+import { known } from "../known";
 
 // What the yearly figure is, by the series' yearly rule.
 const FIGURES = { mean: "on average for", sum: "in total for", december: "at the end of" };
@@ -26,7 +27,7 @@ function biggestMove([older, newer]: Card["chart"]) {
 // The older outlook, the newer one, then the month that moved most.
 function steps(card: Card): Step[] {
   const { format } = unitFormat(card.unit);
-  const yearly = (value: number) => `${format(value)} ${card.yearly_rule ? FIGURES[card.yearly_rule] : "for"} ${card.year}`;
+  const yearly = (value: number) => `${format(value)} ${card.yearly_rule ? known(FIGURES[card.yearly_rule]) : "for"} ${known(card.year)}`;
   const move = biggestMove(card.chart);
   return [
     { title: `${monthName(card.from_edition)} outlook`, text: yearly(card.from_value), focus: 0, point: null },
@@ -57,7 +58,7 @@ export function Featured({ card, investigations, partial }: {
   return (
     <section className="latest featured" aria-labelledby="featured-heading">
       <p className="stamp">Biggest change {partial && "shown here "}in the {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</p>
-      <h2 id="featured-heading">{card.headline}</h2>
+      <h2 id="featured-heading">{known(card.headline)}</h2>
       <Split card={card} />
       <Pair card={card} />
       <ol className="story">

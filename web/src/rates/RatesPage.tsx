@@ -16,6 +16,7 @@ import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
 import type { BankRate, FedRate, RateForecasts, RatesFile, RatesUkPart, RatesUsPart } from "./types";
+import { finite } from "../known";
 import "../inflation/inflation.css";
 
 const PAGE = {
@@ -24,7 +25,7 @@ const PAGE = {
 };
 
 /** Bank Rate moves in quarter points, so two decimals; an average of forecasts can fall between them. */
-const percent = (value: number) => `${value.toFixed(2)}%`;
+const percent = (value: number) => `${finite(value).toFixed(2)}%`;
 const yearOf = (target: ForecastTarget) => target.period.slice(0, 4);
 
 export function RatesPage({ load: given }: { load?: Load }) {
@@ -202,7 +203,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: RateForecasts; credit?:
 }
 
 /** The middle of a US range can fall on an eighth of a point, as 3.625%: three decimals then, else two. */
-const usPercent = (value: number) => `${value.toFixed(Number.isInteger(value * 100) ? 2 : 3)}%`;
+const usPercent = (value: number) => `${finite(value).toFixed(Number.isInteger(value * 100) ? 2 : 3)}%`;
 const DONE = { lower: "lowered", raise: "raised", maintain: "kept" };
 
 function UnitedStates({ part: { rate, projections }, notices }: { part: RatesUsPart; notices: SeriesNotice[] }) {

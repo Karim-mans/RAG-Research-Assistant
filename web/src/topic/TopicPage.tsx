@@ -23,6 +23,7 @@ import { NewsMeter } from "./NewsMeter";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 import { summary } from "./summary";
+import { known } from "../known";
 
 /** Daily or weekly values with the credit they are shown under. */
 type Recent = { file: ObservationFile; credit: string };
@@ -63,6 +64,7 @@ async function readSeries(topic: Topic, load: Load): Promise<Read> {
     const [file, recent] = await Promise.all([
       load(entry.file).catch(() => null) as Promise<ForecastSeriesFile | null>, readRecent(notice, load)]);
     const edition = file?.series.id === id ? file.editions.find((e) => e.edition === file.updated.edition) : undefined;
+    if (file) known(file.series.label);
     return file && edition ? [{ file, edition, recent, withoutRecent: notice && !recent ? missingRecent(notice) : undefined }] : [];
   };
   // A damaged file costs the page its own series, like one that is missing.

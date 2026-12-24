@@ -67,11 +67,18 @@ test.each<[string, string, (file: any) => void, string, string | RegExp]>([
   ["an empty forecast value", "/forecasts", file => { gas(file).editions.at(-1).values.at(-1).value = null; }, "This chart", "April 2026 report"],
   ["an empty rate", "/interest-rates", file => { file["rates.json"].parts[0].rate.values[0].value = null; }, "Bank Rate", "What independent forecasters expected"],
   ["a country without its list of figures", "/inflation", file => { delete file["inflation.json"].parts[0].figures.values; }, "The official UK figures", "United States"],
+  ["a card without the size of one part", "/", file => { delete file["cards.json"].cards[0].parts.revision; }, "The biggest change", "The second"],
+  ["a card without a headline", "/latest", file => { file["cards.json"].cards[1].headline = null; }, "This change", "The biggest"],
+  ["an edition without its month", "/forecasts", file => { file["index.json"].editions[0].edition = null; }, "The choice of edition", "April 2026 report"],
+  ["an accuracy figure without its count", "/gas", file => { delete gas(file).accuracy.latest[0].count; }, "The accuracy of past forecasts", "Working natural gas in storage, end of month"],
+  ["an empty average, which would read as 0.0%", "/inflation", file => { file["inflation.json"].parts[0].forecasts.targets[0].average.value = null; }, "The table of forecasts", "United States"],
+  ["an unreadable meeting day", "/interest-rates", file => { file["rates.json"].parts[1].projections.meetings[0].meeting = "soon"; }, "The Fed’s projections", "United Kingdom"],
   ["sources without a list", "/sources", file => { delete file.sources.sources; }, "The list of sources", /No nightly update recorded/],
 ])("%s on %s breaks only that part", async (_, address, damage, broken, stays) => {
   open(address, damage);
   expect((await screen.findAllByText(`${broken} cannot be shown at the moment. Please try again later.`)).length).toBeGreaterThan(0);
   expect((await screen.findAllByText(stays)).length).toBeGreaterThan(0);
+  expect(screen.getByRole("main")).not.toHaveTextContent(/NaN|Invalid Date|undefined|null/);
   expect(screen.getByRole("link", { name: "Research Assistant" })).toBeInTheDocument();
   expect(screen.getByRole("contentinfo")).toHaveTextContent("Not financial advice.");
   if (address === "/") expect(screen.getByRole("textbox", { name: "Your question" })).toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { monthName } from "../chart/model";
 import type { Edition, Outcome as ChartOutcome } from "../chart/types";
 import type { Outcome, SeriesEdition } from "./types";
+import { finite } from "../known";
 
 export function asChartEdition(edition: Pick<SeriesEdition, "edition" | "history_through" | "values">): Edition {
   return {
@@ -21,15 +22,15 @@ export function unitFormat(unit: string) {
     return { format, axis, mean, priceUnit: unit.startsWith("dollars ") ? unit.slice("dollars ".length) : null };
   }
   if (unit.startsWith("dollars")) {
-    return withMean(v => `$${v.toFixed(2)}`, v => `$${v}`, 0.01);
+    return withMean(v => `$${finite(v).toFixed(2)}`, v => `$${v}`, 0.01);
   }
-  const number = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  const number = (v: number) => finite(v).toLocaleString("en-US", { maximumFractionDigits: 1 });
   return withMean(v => `${number(v)} ${SHORT_UNITS[unit] ?? unit}`, number, 0.1);
 }
 
 /** A workbook number as written, with a true minus sign; `signed` also marks a rise with "+". */
 export function figure(value: number, signed = false) {
-  return value < 0 ? `−${Math.abs(value)}` : `${signed && value > 0 ? "+" : ""}${value}`;
+  return finite(value) < 0 ? `−${Math.abs(value)}` : `${signed && value > 0 ? "+" : ""}${value}`;
 }
 
 // A first-reported outcome counts as different only beyond a rewrite of the same value's last digits (the files' own

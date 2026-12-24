@@ -4,6 +4,7 @@
 import { Part } from "../Part";
 import type { Accuracy as Scored, AccuracyBand } from "../inflation/types";
 import { inSentence } from "./FedProjections";
+import { finite, known } from "../known";
 
 const BANDS: Record<string, string> = {
   "0-3": "0 to 3 months", "4-6": "4 to 6 months", "7-12": "7 to 12 months", "13+": "13 months or more",
@@ -16,11 +17,11 @@ function signed(value: number, hundredths: boolean) {
 }
 
 /** "0.25" in points; "27.5" in hundredths of a point. */
-const unsigned = (value: number, hundredths: boolean) => Math.abs(value).toFixed(hundredths ? 1 : 2);
+const unsigned = (value: number, hundredths: boolean) => Math.abs(finite(value)).toFixed(hundredths ? 1 : 2);
 
 function yearsText(years: string[]) {
   if (!years.length) return "none";
-  return years.length === 1 ? `1 (${years[0]})` : `${years.length} (${years[0]} to ${years[years.length - 1]})`;
+  return years.length === 1 ? `1 (${known(years[0])})` : `${years.length} (${years[0]} to ${years[years.length - 1]})`;
 }
 
 type Props = { accuracy: Scored; name: string };
@@ -44,7 +45,7 @@ function Table({ accuracy, name }: Props) {
   const figures = (band: AccuracyBand, outcome: "latest" | "first") => {
     const scored = band[outcome];
     if (scored) return [<td key="bias">{signed(scored.bias, hundredths)}</td>, <td key="size">{unsigned(scored.size, hundredths)}</td>];
-    const why = !band.forecasts ? "none" : fewest === null ? "no average" : `no average: fewer than ${fewest} years`;
+    const why = !band.forecasts ? "none" : fewest === null ? "no average" : `no average: fewer than ${known(fewest)} years`;
     return [<td key="bias">{why}</td>, <td key="size">{why}</td>];
   };
   return (
