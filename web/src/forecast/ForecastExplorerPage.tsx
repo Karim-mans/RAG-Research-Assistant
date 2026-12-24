@@ -133,6 +133,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                     const scored = file.errors.find((e) => e.edition === edition && e.period === month);
                     return scored ? errorText(scored, file, units.format) : null;
                   }}
+                  monthEnd={file.series.yearly_rule === "december"}
                   unit={`${file.series.label}, ${file.series.unit}`}
                   selected={selected}
                   onSelect={pick}

@@ -180,6 +180,19 @@ test("revealing also draws the latest observations, marked provisional and kept 
   expect(screen.getByText("Latest observed (provisional)")).toBeInTheDocument();
 });
 
+test("weekly storage stands at its own day beside the end-of-month figures", async () => {
+  render(<ForecastExplorerPage load={fromFixtures} />);
+  await chart();
+  await userEvent.selectOptions(screen.getByLabelText("Series"), "Working natural gas in storage, end of month");
+  await screen.findByRole("group", { name: /Working natural gas in storage/ });
+  await userEvent.click(screen.getByRole("checkbox", { name: "Reveal what happened" }));
+  const month = (name: RegExp) => Number(screen.getByRole("button", { name }).getAttribute("cx"));
+  const [january, february] = [month(/^January 2026: /), month(/^February 2026: /)];
+  const week = Number(screen.getByRole("img", { name: /^Latest observation, 27 February 2026/ }).getAttribute("d")!.match(/^M([\d.]+)/)![1]);
+  // Three days before the end of February, so a tenth of a month before its point, not half a month after it.
+  expect((february - week) / (february - january)).toBeCloseTo(0.1);
+});
+
 function errorRows() {
   return screen
     .getAllByRole("row")
