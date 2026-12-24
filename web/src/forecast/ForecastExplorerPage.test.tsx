@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { monthName } from "../chart/model";
 import { ForecastExplorerPage } from "./ForecastExplorerPage";
 import type { ForecastSeriesFile } from "./types";
 
@@ -251,6 +252,26 @@ test("point details show the first-reported working only when that outcome's val
     render(<ForecastExplorerPage load={name => name === "NGHHUUS.json" ? Promise.resolve(file) : fromFixtures(name)} />);
     await chart();
     expect(screen.getByRole("region", { name: "Point details" })).toHaveTextContent("First-reported outcome · February 2026 edition");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("a month that was already over in the edition, which has no error, still leads to its outcome's cell", async () => {
+  // The January edition's storage history ends in October 2025; November and December were over and are never scored.
+  window.history.replaceState(null, "", "/forecasts?series=NGWGPUS&edition=2026-01&point=2025-12&reveal=1");
+  try {
+    render(<ForecastExplorerPage load={fromFixtures} />);
+    await chart();
+    const file = FILES["./fixtures/NGWGPUS.json"] as unknown as ForecastSeriesFile;
+    const [edition, latest] = ["2026-01", file.outcomes.find(o => o.period === "2025-12")!.latest.edition]
+      .map(id => file.editions.find(e => e.edition === id)!);
+    expect(edition.history_through! < "2025-12").toBe(true);
+    const cell = latest.values.find(v => v.period === "2025-12")!.cell;
+    const panel = screen.getByRole("region", { name: "Point details" });
+    expect(panel).toHaveTextContent(`Latest outcome · ${monthName(latest.edition)} edition`);
+    expect(within(panel).getAllByRole("link").map(link => link.textContent)).toContainEqual(
+      expect.stringContaining(`${latest.file_name} · ${latest.sheet}!${cell} · `));
   } finally {
     window.history.replaceState(null, "", "/");
   }

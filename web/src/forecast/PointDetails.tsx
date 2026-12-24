@@ -29,6 +29,8 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, l
   const firstDiffers = outcome && outcomeDiffers(outcome.first_reported.value, outcome.latest.value);
   const latest = outcome && file.editions.find(e => e.edition === outcome.latest.edition);
   const latestCell = latest && latest.values.find(v => v.period === month);
+  // A month that was already over in the focused edition, recorded or estimated, has no error, whose working would show it.
+  const scored = file.errors.some(e => e.edition === focus.edition && e.period === month);
   return (
     <section className="point-details explorer-point" aria-label="Point details">
       {/* Only the heading is announced: the whole panel, links included, is too much to read on every selection. */}
@@ -59,7 +61,7 @@ export function PointDetails({ file, format, month, focus, overlays, revealed, l
           </div>
         );
       })}
-      {latest && latestCell && latest !== focus && focus.history_through && month <= focus.history_through && (
+      {latest && latestCell && latest !== focus && !scored && (
         <div className="point-source">
           <h3>Latest outcome · {monthName(latest.edition)} edition</h3>
           <p>{format(latestCell.value)}</p>
