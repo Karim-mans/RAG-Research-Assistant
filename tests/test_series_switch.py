@@ -463,7 +463,7 @@ class ItHoldsTests(SeriesCase):
         self.run_command("rollback")
         self.assertEqual(json.loads(self.published()["documents.json"])["from"], "one")
         self.assertEqual(self.everywhere(DAILY[0]), [])
-        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_weekly"})  # for the Assistant
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_gas_storage", "eia_petroleum"})  # for the Assistant
 
     def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
         for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
@@ -520,7 +520,7 @@ class ItHoldsTests(SeriesCase):
         shutil.rmtree(self.public)
         self.run_command("publish")  # every start of the server, so every deploy and restart
         self.assertEqual(self.everywhere(DAILY[0]), [])
-        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_weekly"})
+        self.assertEqual(permissions(self.root).withheld_publishers(), {"eia_news", "eia_steo", "eia_gas_storage", "eia_petroleum"})
 
     def test_a_decision_that_cannot_be_read_counts_as_off_for_every_series(self):
         for damaged in ("", "{", "[]", "{}", '{"off": ["RNGWHHD"]}', '{"off": null}'):

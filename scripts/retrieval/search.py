@@ -223,7 +223,7 @@ def _rank(query, found, reranker, run, log, *, groups, per_document):
     if not passages:
         return {}
 
-    # Cohere bills per search, not per result, so ask for the whole order and apply the per-document cap here.
+    # Cohere bills what it reads, not what it returns, so ask for the whole order and apply the per-document cap here.
     limit = len(passages)
     try:
         ranked = _rerank(reranker, query, passages, limit, run)

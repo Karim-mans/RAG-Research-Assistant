@@ -6,8 +6,11 @@ document was corrected or rewritten afterwards, or it is filed under another doc
 copy was not available on a day (scripts/ingestion/availability.py has the levels), and `later_copies` lists the
 copies such a search would still find. DayFilters keeps them out of every search of the day.
 
-Both read `dated_copies`, a small copy of the archive in memory that holds only what those rules read. Two kinds of
-file take another date there than their own copy carries:
+Both read `dated_copies`, a small copy of the archive in memory that holds only what those rules read. An edit counts
+there as the search counts it (scripts/indexing/export.py: edited_on), so by the publisher's own words too: an article
+that says "This article was updated" and gives no day was edited at an unknown time, up to its collection. Without that
+the list would offer an article that no search of its day finds. Two kinds of file take another date there than their
+own copy carries:
 
 - a file its publisher did not date takes the date the export gives it, which is the one searches go by
   (scripts/sources/file_dates.py). Without it every such file, Ofgem's price cap files among them, would count as
@@ -23,6 +26,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from scripts.indexing.export import edited_on
 from scripts.ingestion.availability import (UNKNOWN, _notice_day, changed_text_seen_on, document_at,
                                             snapshot_availability)
 from scripts.ingestion.storage import DOCUMENT_METADATA_SQL
@@ -66,11 +70,14 @@ def saved_copies(path, _written):
         dates = file_dates(db)
         for snapshot, url, retrieved_at, content_hash, read, stated in db.execute(f"""
                 SELECT id, url, retrieved_at, content_hash, json_extract(document_json, {paths}),
-                       CASE WHEN document_json ->> '$.published_on' IS NULL AND document_json ->> '$.source' = 'ofgem'
+                       CASE WHEN document_json ->> '$.source' = 'eia_news' OR document_json ->> '$.source' = 'ofgem'
+                                 AND document_json ->> '$.published_on' IS NULL
                             THEN document_json -> '$.paragraphs' END FROM snapshots"""):
             values = json.loads(read)
             doc = {**dict(zip(FIELDS, values)), "metadata": dict(zip(METADATA, values[len(FIELDS):]))}
-            doc["published_on"] = own_date({**doc, "url": url, "paragraphs": json.loads(stated or "[]")}, dates)
+            whole = {**doc, "url": url, "paragraphs": json.loads(stated or "[]")}
+            doc["metadata"]["updated_at"] = edited_on(whole, retrieved_at)
+            doc["published_on"] = own_date(whole, dates)
             rows.append((snapshot, url, retrieved_at, content_hash, json.dumps(doc)))
     return rows
 

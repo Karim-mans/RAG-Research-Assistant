@@ -76,7 +76,8 @@ class ModelUsage:
 
     calls keeps one record per call (model, seconds, input, output and cached tokens, and the dollars the gateway
     reported) for the saved run; a figure that was not reported stays None. service_calls holds the run's reranks and
-    embeddings with their cost (scripts.gateway.charge), apart from the model calls the counts above describe.
+    embeddings with their cost (scripts.gateway.charge), apart from the model calls the counts above describe, and what a
+    model call that was never answered may have cost.
     """
 
     model_calls: int = 0

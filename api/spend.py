@@ -6,7 +6,8 @@ The spend is read from a meter, anything with `spent(day) -> dollars`:
   feedback's investigations and retries too (docs/gateway.md).
 - Without it (the server today, and local runs), the event store's costs for the day (EventStore.spent): questions,
   feedback's investigations and retries, and MCP calls, each once it has ended, failed ones included. It is the app's
-  own estimate where a provider reports no price, and a call that failed without reporting its tokens is not in it.
+  own estimate where a provider reports no price. A call to the answer model that was sent and never answered counts at
+  the most it can have cost (models.AnswerHttpClient); one the provider refused is not in it.
 
 A spend that cannot be read caps the question (fails closed) and logs the error's type. The visitor limit fails open
 because this cap bounds the day; if this failed open too, an unreadable gateway would leave nothing bounding it. A

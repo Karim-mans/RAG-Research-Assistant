@@ -692,6 +692,20 @@ class CodeCheckTest(unittest.TestCase):
         self.assertEqual(checking.code_problems("There were 12 rigs on December 5.",
                                                 checking.plain("On 2026-12-05 there were 12 rigs.")), [])
 
+    def test_an_amount_after_a_month_is_never_read_as_its_day(self):
+        self.assert_code(True, [
+            ("Stocks were 5% above the five-year average for March.", "Stocks were 5% above the March five-year average."),
+            ("The five-year March average is 1,700 Bcf.", "The March 5-year average is 1,700 Bcf."),
+            ("Exports fell by 6 million barrels in December.", "Exports fell in December six million barrels."),
+            ("In March prices rose 3.5%.", "In March 3.5% was added to prices."),
+            ("In March 12,000 homes switched.", "In March 12,000 homes switched."),
+            ("Day-ahead power cost $60 on December 5.", "On December 5 day-ahead power cost $60."),
+            ("Prices on March 5 were 3% higher than a year earlier.", "On March 5 year-on-year prices were 3% higher.")])
+        self.assert_code(False, [
+            ("Stocks were above the five-year average for March.", "Stocks were above the March three-year average."),
+            ("Stocks were above the five-year average for March.", "On March 5, stocks were above average."),
+            ("Day-ahead power cost $60 on December 5.", "On December 6 day-ahead power cost $60.")])
+
     def assert_code(self, passes, pairs):
         for support, sentence in pairs:
             with self.subTest(sentence, support=support):
