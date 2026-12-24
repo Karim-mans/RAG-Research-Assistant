@@ -242,7 +242,7 @@ class Steps:
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
             if run.notes:
-                self.added[source].update(self.noted(source, run.notes))
+                self.added[source].update(noted(self.paths.records, self.today, source, run.notes))
             if run.not_collected:
                 self.added[source]["not_collected"] = run.not_collected
             if run.observations:
@@ -253,13 +253,6 @@ class Steps:
         if len(failed) == len(self.sources):
             raise RuntimeError(reason)
         return Partial(self.added, reason)
-
-    def noted(self, source, notes):
-        """What a collector wants seen, with the notice for the night's email. A note that stands is told once and then
-        each Monday, so that one that lasts for weeks does not make every night's email look the same."""
-        told = () if self.today.weekday() == 0 else last_notes(self.paths.records, source)
-        new = [note for note in notes if note not in told]
-        return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
 
     def headlines(self):
         """Read the outlets Karim switched on and publish their headlines. They rest on no later step, so a night that
@@ -588,6 +581,14 @@ def ended_runs(records):
 def published_runs(records):
     """The records of the runs that served their index, in no order."""
     return [record for record in ended_runs(records) if record.get("status") in PUBLISHED]
+
+
+def noted(records, today, source, notes):
+    """What a source's collector wants seen, with the notice for the night's email. A note that stands is told once and
+    then each Monday, so that one that lasts for weeks does not make every night's email look the same."""
+    told = () if today.weekday() == 0 else last_notes(records, source)
+    new = [note for note in notes if note not in told]
+    return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
 
 
 def last_notes(records, source):
