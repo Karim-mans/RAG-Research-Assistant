@@ -7,6 +7,7 @@ are taken only from fixed vocabularies (publisher IDs mapped to their names, mon
 query, the passages and the draft answer are model or archive text and are left out.
 """
 
+from collections import deque
 import re
 import threading
 
@@ -17,13 +18,17 @@ from scripts.sources.publishers import PUBLISHERS
 MONTH = re.compile(r"\d{4}-\d{2}")
 # Waits are bounded so a stream can send a keep-alive while the run is still thinking.
 KEEP_ALIVE_SECONDS = 15
+# The streams that may follow one run at once. Each waits on one of the API's 40 worker threads, which every other
+# request needs too, so the runs at work (RAG_API_MAX_RUNS) times this must stay well under 40.
+MAX_STREAMS = 5
 
 
 class Channel:
-    """The progress events of one run, which any number of streams can follow until the run closes it."""
+    """The progress events of one run, which up to MAX_STREAMS streams can follow until the run closes it."""
 
     def __init__(self):
         self.events = []
+        self.streams = deque(maxlen=MAX_STREAMS)  # a new one pushes out the oldest
         self.closed = False
         self.changed = threading.Condition()
 
@@ -38,19 +43,31 @@ class Channel:
             self.changed.notify_all()
 
     def follow(self, timeout=KEEP_ALIVE_SECONDS):
-        """Yield every event from the first, then None after each quiet `timeout`, until the run is closed."""
-        seen = 0
-        while True:
+        """Yield every event from the first, then None after each quiet `timeout`, until the run is closed or
+        MAX_STREAMS newer streams follow it. So a visitor who reloads the page is never refused for the streams the
+        reloads left behind, and one who opens many holds no more threads."""
+        seen, stream = 0, object()
+        with self.changed:
+            self.streams.append(stream)
+            self.changed.notify_all()
+        try:
+            while True:
+                with self.changed:
+                    if stream not in self.streams:
+                        return
+                    if seen == len(self.events) and not self.closed:
+                        self.changed.wait(timeout)
+                    new, closed = self.events[seen:], self.closed
+                seen += len(new)
+                yield from new
+                if closed and not new:
+                    return
+                if not new:
+                    yield None
+        finally:
             with self.changed:
-                if seen == len(self.events) and not self.closed:
-                    self.changed.wait(timeout)
-                new, closed = self.events[seen:], self.closed
-            seen += len(new)
-            yield from new
-            if closed and not new:
-                return
-            if not new:
-                yield None
+                if stream in self.streams:
+                    self.streams.remove(stream)
 
 
 class StopWhenTakenOff(BaseCallbackHandler):

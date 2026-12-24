@@ -13,11 +13,13 @@ RERANK_MODEL = "rerank-v5.0-pro"
 # reranker recover passages that keyword and vector ranks both placed low; Cohere bills by search units,
 # which cover up to 100 documents each.
 RERANK_CANDIDATES = 40
+DOCUMENTS_PER_UNIT = 100
 # Seconds per request. The client already retries 408, 409, 429 and 5xx responses twice with backoff,
 # but its default timeout of 300 seconds lets one stalled request hold up a search for five minutes.
 RERANK_TIMEOUT = 30
-# Without the gateway Cohere bills search units, not dollars, so each unit is priced here. The default is unconfirmed
-# and set high so the spend cap errs on the safe side (docs/gateway.md); set the real rate in this setting.
+# Without the gateway Cohere bills search units, not dollars, so each unit is priced here. The newest rerankers report
+# no units, so a call that reports none is priced as the units its documents fill. The default is unconfirmed and set
+# high so the spend cap errs on the safe side (docs/gateway.md); set the real rate in this setting.
 PRICE_SETTING = "RAG_RERANK_USD_PER_SEARCH"
 DEFAULT_USD_PER_SEARCH = 0.0025
 
@@ -48,7 +50,8 @@ def rerank_passages(query, passages, client=None, *, top_n):
     """Rank a mapping of passage IDs to text for the query.
 
     Return the top_n IDs, best first, and the search units Cohere billed (None if it did not report them). The
-    call's cost goes to the run's meter: the gateway's figure through it, else its search units priced (an estimate).
+    call's cost goes to the run's meter: the gateway's figure through it, else its search units priced (an estimate),
+    reported or not, so that no call is taken for free by the spend cap.
     """
     if top_n < 1 or not query.strip():
         raise ValueError("Enter a question and a positive number of results.")
@@ -70,10 +73,9 @@ def rerank_passages(query, passages, client=None, *, top_n):
     units = getattr(billing, "search_units", None)
     if cost is not None:
         gateway.charge("rerank", RERANK_MODEL, cost, "gateway")
-    elif units is not None:
-        gateway.charge("rerank", RERANK_MODEL, round(units * price, 6), "estimate")
     else:
-        gateway.charge("rerank", RERANK_MODEL, None, None)
+        billed = math.ceil(len(refs) / DOCUMENTS_PER_UNIT) if units is None else units
+        gateway.charge("rerank", RERANK_MODEL, round(billed * price, 6), "estimate")
     positions = [row.index for row in response.results]
     if len(positions) != limit or len(set(positions)) != limit or any(not 0 <= i < len(refs) for i in positions):
         raise RerankError("Cohere returned an incomplete or invalid ranking.")

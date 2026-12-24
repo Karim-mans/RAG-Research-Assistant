@@ -208,8 +208,12 @@ def matching_collection(client, full, name: str, embedding_function):
     """
     hnsw = full.configuration["hnsw"]
     settings = {key: hnsw[key] for key in (*BUILD_SETTINGS, "ef_search")}
-    public = client.get_or_create_collection(name, embedding_function=embedding_function,
-                                             configuration={"hnsw": settings})
+    # Not get_or_create_collection: for a collection that exists, Chroma 1.5.9 undoes its unfinished write only after the
+    # call returns, and a change of the settings right behind it can then find the database locked.
+    try:
+        public = client.get_collection(name, embedding_function=embedding_function)
+    except chromadb.errors.NotFoundError:
+        public = client.create_collection(name, embedding_function=embedding_function, configuration={"hnsw": settings})
     current = public.configuration["hnsw"]
     if any(current[key] != hnsw[key] for key in BUILD_SETTINGS):
         raise ValueError(f"Collection {name} was built with other HNSW settings; delete it and build again.")

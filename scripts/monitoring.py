@@ -172,6 +172,8 @@ class AgentRun:
     search_nudges: int = 0
     open_search_due: bool = False
     fallback: dict | None = None
+    # The claims the finish step left out of the answer: [{"statement", "missing"}] (see wording.held_claims).
+    left_out: list = field(default_factory=list)
     # The first search listed several parts, so every search of the run is reranked against its own query alone.
     multi_part: bool = False
     # The scope check's verdict, model tokens and seconds (see question_checks.scope_verdict); None when not run.
@@ -221,6 +223,7 @@ def agent_run(model):
             "scope_check": (run.scope_check or {}).get("verdict"),
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
+            "left_out": len(run.left_out),
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
             "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **run.usage.totals(),
         }

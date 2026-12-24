@@ -1,6 +1,6 @@
 """Collect ONS monthly inflation bulletins and source series by release date."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
@@ -11,6 +11,8 @@ from ..common import endpoints, links, parse_html, source_entry, table_rows
 
 # Seconds between requests to the ONS website.
 REQUEST_INTERVAL = 2
+# How long a bulletin is read again for a correction. ONS corrected April 2025's 15 days after its release.
+READ_AGAIN = timedelta(days=62)
 
 
 def text(node):
@@ -94,9 +96,27 @@ def read_bulletin(raw, url, release_url, release_day):
     }, previous
 
 
+def collect_edition(run, url, release_url, release_day, release_id, since):
+    """Save one version of a bulletin, and give the addresses of the versions it says came before it."""
+    previous = []
+
+    def parse(raw):
+        doc, found = read_bulletin(raw, url, release_url, release_day)
+        if release_id:
+            meta = doc["metadata"]
+            meta["release_id"] = release_id
+            meta["document_id"] = release_id if url == release_url else f"{release_id}:{meta['edition']}"
+        previous.extend(found)
+        return doc
+
+    run.page(url, parse, since=since)
+    return previous
+
+
 def collect(run):
     urls = endpoints("ons")
-    releases = discover(urls["Discover and backfill"], run.since, run.until, run.read)
+    since = run.since_again(READ_AGAIN)
+    releases = discover(urls["Discover and backfill"], since, run.until, run.read)
     for cdid in source_entry("ons")["series_ids"]:
         url = urls["Series URL template"].format(series_id=cdid.lower())
         raw = run.read(url)
@@ -115,11 +135,4 @@ def collect(run):
             if url in visited:
                 continue
             visited.add(url)
-            raw = run.read(url)
-            doc, previous = read_bulletin(raw, url, release_url, release_day)
-            if prior and prior[0]:
-                meta = doc["metadata"]
-                meta["release_id"] = prior[0]
-                meta["document_id"] = prior[0] if url == release_url else f"{prior[0]}:{meta['edition']}"
-            pending.extend(previous)
-            run.save(doc, raw)
+            pending.extend(collect_edition(run, url, release_url, release_day, prior and prior[0], since))

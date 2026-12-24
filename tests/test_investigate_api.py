@@ -210,7 +210,7 @@ class InvestigateTests(ApiCase):
                   "kind": "forecast", "snapshot_id": 102, "file_name": "apr26_base.xlsx", "sheet": "2tab",
                   "cell": "F8", "url": "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx"}
         run = investigated(cited_run(), "2026-04-07")
-        claims = [{**claim, "label": "Other supporting evidence"} for claim in run.cited["claims"]]
+        claims = [{**claim, "label": "Cites other sources"} for claim in run.cited["claims"]]
         run = replace(run, figures=[figure], cited={**run.cited, "claims": claims})
         client = self.client(FakeAssistant(run), **self.settings)
         answer = self.finished(client, self.investigate(client, REVISION)["id"]).json()["answer"]
@@ -220,7 +220,7 @@ class InvestigateTests(ApiCase):
             "released_on": "2026-04-07", "target_period": "2026-04", "value": 5.0, "kind": "forecast",
             "file_name": "apr26_base.xlsx", "sheet": "2tab", "cell": "F8", "series_id": "NGHHUUS",
             "url": "https://www.eia.gov/outlooks/steo/archives/apr26_base.xlsx"}])
-        self.assertEqual([claim["label"] for claim in answer["claims"]], ["Other supporting evidence"])
+        self.assertEqual([claim["label"] for claim in answer["claims"]], ["Cites other sources"])
         # An ordinary question's answer has no cutoff, figures or labels.
         other = self.client(FakeAssistant(cited_run()))
         plain = self.finished(other, self.ask(other)).json()["answer"]
@@ -306,6 +306,15 @@ class InvestigateTests(ApiCase):
         self.assertFalse(third["reused"])
         self.finished(client, third["id"])
         self.assertEqual(len(assistant.calls), 3)
+
+    def test_an_explanation_saved_with_other_labels_is_not_reused(self):
+        assistant = FakeAssistant(*[investigated(cited_run(), "2026-04-07") for _ in range(2)])
+        client = self.client(assistant, **self.settings)
+        with patch("scripts.rag_assistant.research_agent.utils.figures.THIS_OUTLOOK", "Evidence from this outlook"):
+            self.finished(client, self.investigate(client, REVISION)["id"])
+        second = self.investigate(client, REVISION)
+        self.assertFalse(second["reused"])
+        self.finished(client, second["id"])
 
     def test_repeated_reuse_reads_the_passage_catalog_once_until_it_changes(self):
         from api import investigations

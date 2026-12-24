@@ -93,8 +93,9 @@ class FirstNight(unittest.TestCase):
                 before = self.sql("SELECT id, document_json FROM snapshots ORDER BY id")
                 site = Site(days_to(TONIGHT, 4) + old)
                 run = self.night(site)
-                self.assertEqual((run.added, run.processed), (8, 10))  # the newest day held is read again, for changes
-                self.assertLessEqual(len(site.requested), 12)
+                # The newest day held and the three before it are read again, for changes.
+                self.assertEqual((run.added, run.processed), (8, 16))
+                self.assertLessEqual(len(site.requested), 18)
                 self.assertEqual(self.sql("SELECT id, document_json FROM snapshots ORDER BY id")[:len(before)], before)
                 self.assertEqual(self.checkpoint(), TONIGHT.isoformat())
 
@@ -102,7 +103,7 @@ class FirstNight(unittest.TestCase):
         old = days_to(TONIGHT - timedelta(days=4), 60)
         self.archived(old, checkpoint=TONIGHT - timedelta(days=20))
         run = self.night(Site(days_to(TONIGHT, 4) + old))
-        self.assertEqual((run.added, run.processed), (8, 42))
+        self.assertEqual((run.added, run.processed), (8, 48))
 
     def test_a_long_gap_or_an_empty_archive_is_caught_up_for_two_months_at_most_and_the_gap_is_reported(self):
         self.archived(days_to(TONIGHT - timedelta(days=200), 5), checkpoint=TONIGHT - timedelta(days=200))
@@ -113,7 +114,7 @@ class FirstNight(unittest.TestCase):
         self.assertEqual(self.checkpoint(), TONIGHT.isoformat())
         self.sql("DELETE FROM snapshots")
         self.sql("DELETE FROM source_refresh_state")
-        self.assertEqual(self.night(Site(days_to(TONIGHT, 205))).added, 122)
+        self.assertEqual(self.night(Site(days_to(TONIGHT, 205))).added, 122 + 6)  # with the three days read again
 
     def test_a_night_broken_off_leaves_what_it_missed_to_the_next(self):
         """The newest articles are saved first, so the start may not be worked out from them again."""
@@ -187,7 +188,7 @@ class FirstNight(unittest.TestCase):
         self.archived(old)
         site = Site(old)
         site.articles = [(day, address, title, text + " Updated.") for day, address, title, text in site.articles]
-        self.assertEqual(self.night(site).added, 2)
+        self.assertEqual(self.night(site).added, 4)
 
     def test_a_local_collection_still_goes_back_to_the_coverage_start(self):
         with redirect_stdout(io.StringIO()):

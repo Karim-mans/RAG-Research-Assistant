@@ -19,11 +19,12 @@ from scripts.sources.publishers import PUBLISHERS
 def answer_view(run: SavedRun) -> dict:
     """The page's answer. `kind` is answer, refusal, citation_failure, out_of_scope, declined or clarify; only an
     answer has claims. A clarify run carries the fixed clarifying question as its message and the kind of detail it
-    asks for; a run that answered with the visitor's reply carries it as detail_reply."""
+    asks for; a run that answered with the visitor's reply carries it as detail_reply. `left_out` counts the claims the
+    check of numbers, units and dates took out of the answer."""
     cited = run.cited_answer()
     claims = cited.claims if cited else []
     view = {"run_id": run.run_id, "question": run.question, **run_titles(run), "kind": _kind(run, claims),
-            "claims": [], "gap": cited.gap if cited else None, "message": None,
+            "claims": [], "gap": cited.gap if cited else None, "message": None, "left_out": len(run.left_out or ()),
             "detail_kind": run.detail_kind, "detail_reply": run.detail_reply,
             # An investigation of a forecast change states its cutoff and the checked figures it explains.
             "cutoff": run.cutoff, "figures": [_figure(f) for f in run.figures or ()]}

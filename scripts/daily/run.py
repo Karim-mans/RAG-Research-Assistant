@@ -80,6 +80,7 @@ from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_c
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
 from scripts.daily.measure import machine, measured
+from scripts.daily.quiet import quiet
 from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
@@ -96,6 +97,7 @@ from scripts.news_attention import collect as news_collect, history as news_hist
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index_apart, keyword_index_path
+from scripts.sources.file_dates import SERIES_KIND
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -246,6 +248,8 @@ class Steps:
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.notes:
+                self.added[source].update(noted(self.paths.records, self.today, source, run.notes))
             if run.not_collected:
                 self.added[source]["not_collected"] = run.not_collected
             if run.observations:
@@ -570,13 +574,27 @@ class Steps:
         except Exception as error:
             self.coverage = {"error": f"{type(error).__name__}: {error}"}
         detail = {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+        if lines := self.quiet_sources():
+            detail["notice"] = " ".join(lines)
         if self.paths.public:
             try:
                 detail["published_files"] = len(publish(root, self.paths.public, registry=self.registry))
             except Exception as error:
-                detail["notice"] = ("The pages' files were not published; the next start of the site publishes them "
-                                    f"({type(error).__name__}: {error}).")
+                detail["notice"] = " ".join([*lines, "The pages' files were not published; the next start of the site "
+                                             f"publishes them ({type(error).__name__}: {error})."])
         return detail
+
+    def quiet_sources(self):
+        """The sources read tonight that have released nothing for too long, told like a collector's notes. The new index
+        is served by now, so nothing that goes wrong here fails the run."""
+        try:
+            read = [source for source in self.sources if "error" not in self.added.get(source, {})]
+            last = max(published_runs(self.paths.records), key=lambda record: datetime.fromisoformat(record["ended_at"]),
+                       default={"day": self.today.isoformat()})
+            return untold(self.today, quiet(self.coverage, read, self.today),
+                          quiet(last.get("coverage") or {}, read, date.fromisoformat(last["day"])))
+        except Exception as error:
+            return [f"No check was made for sources that have gone quiet ({type(error).__name__}: {error})."]
 
 
 def clear_stale_staging(root):
@@ -586,18 +604,42 @@ def clear_stale_staging(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def published_runs(records):
-    """The records of the runs that served their index, in no order. A run's record is saved before the next run
-    starts, so a run never finds itself."""
+def ended_runs(records):
+    """The records of the runs that ended, in no order. A run's record is saved before the next run starts, so a run
+    never finds itself."""
     found = []
     for path in Path(records).glob("*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if record.get("status") in PUBLISHED and record.get("ended_at"):
+        if record.get("ended_at"):
             found.append(record)
     return found
+
+
+def published_runs(records):
+    """The records of the runs that served their index, in no order."""
+    return [record for record in ended_runs(records) if record.get("status") in PUBLISHED]
+
+
+def untold(today, notes, before):
+    """The notes for the night's email. One that stands, so that the last run had it too, is told again only on Mondays:
+    one that lasts for weeks does not make every night's email look the same."""
+    return notes if today.weekday() == 0 else [note for note in notes if note not in before]
+
+
+def noted(records, today, source, notes):
+    """What a source's collector wants seen, with the notice for the night's email."""
+    new = untold(today, notes, last_notes(records, source))
+    return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
+
+
+def last_notes(records, source):
+    """What a source's collector noted when it was last read."""
+    reads = [(datetime.fromisoformat(record["ended_at"]), record["added"][source]) for record in ended_runs(records)
+             if "error" not in (record.get("added") or {}).get(source, {"error": None})]
+    return max(reads, key=lambda read: read[0])[1].get("notes", []) if reads else []
 
 
 def last_published(records):
@@ -606,13 +648,19 @@ def last_published(records):
 
 
 def coverage(paths):
-    """Per publisher in the served index: the latest release date it holds, and the date collection has reached."""
+    """Per publisher in the served index: the latest release date it holds, the latest without the downloads of whole data
+    series, which are dated the day they were collected (file_dates.py), and the date collection has reached."""
     served = bundle.served(paths.bundle_root)
-    with closing(sqlite3.connect(served.corpus)) as db:
-        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
     with closing(sqlite3.connect(paths.archive)) as db:
         through = dict(db.execute("SELECT source_id, through_date FROM source_refresh_state"))
-    return {source: {"latest_release": latest[source], "collected_through": through.get(source)}
+        series = [snapshot for snapshot, in db.execute(
+            "SELECT id FROM snapshots WHERE url IN (SELECT url FROM source_assets WHERE kind = ?)", (SERIES_KIND,))]
+    with closing(sqlite3.connect(served.corpus)) as db:
+        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
+        besides = dict(db.execute("SELECT source_id, max(published_on) FROM releases WHERE snapshot_id NOT IN "
+                                  "(SELECT value FROM json_each(?)) GROUP BY source_id", (json.dumps(series),)))
+    return {source: {"latest_release": latest[source], "latest_besides_series": besides.get(source),
+                     "collected_through": through.get(source)}
             for source in sorted(latest)}
 
 
