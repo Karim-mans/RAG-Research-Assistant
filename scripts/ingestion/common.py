@@ -225,6 +225,12 @@ class Collection:
         self.processed += 1
 
     def asset(self, source, kind, url, raw, directory, filename, **metadata):
+        """Save a file, unless it is one that could not be read (evidence.Unreadable). Saved, it would stand in the way
+        of the right one: a source goes back only over files it does not have."""
+        if kind != "archive":
+            from .evidence import check_readable  # which needs this module
+
+            check_readable(raw, url)
         result = store_asset(self.db, self.data_dir, source, kind, url, raw, directory, filename, metadata)
         self.files += 1
         return result

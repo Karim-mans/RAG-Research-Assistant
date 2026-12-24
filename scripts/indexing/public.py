@@ -24,7 +24,7 @@ from filelock import FileLock
 import numpy as np
 
 from scripts.retrieval.corpus import open_corpus
-from scripts.retrieval.keyword import build_keyword_index
+from scripts.retrieval.keyword import build_keyword_index_apart
 
 from . import chroma_store
 from .embeddings import replacing
@@ -241,7 +241,7 @@ def build_public_index(full_corpus: Path, full_collection, corpus: Path, keyword
     The keyword index is built again only if the public corpus changed."""
     remove_excluded(collection, allowed, store)
     counts = public_corpus(full_corpus, corpus, allowed)
-    build_keyword_index(keywords, corpus, unless_unchanged=True)
+    build_keyword_index_apart(keywords, corpus, unless_unchanged=True)
     with closing(open_corpus(corpus)) as db:
         ids = [row[0] for row in db.execute("SELECT id FROM passages ORDER BY position")]
     return counts | synchronise(full_collection, collection, ids, store)

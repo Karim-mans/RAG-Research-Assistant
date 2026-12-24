@@ -36,8 +36,9 @@ export type Answer = {
   detail_reply?: string | null;
 };
 
-// A finished answer read by its share link (/api/answers/{id}).
-export type SharedAnswer = Answer & { id: string };
+// A finished answer read by its share link (/api/answers/{id}); `answered_at` is an ISO time. A retry's answer, streamed
+// after feedback, has none.
+export type SharedAnswer = Answer & { id: string; answered_at?: string | null };
 
 // One entry of the shared answers list (/api/answers), newest first; `answered_at` is an ISO time.
 export type SharedListEntry = { id: string; question: string; title: string; follow_up_to: string | null; answered_at: string };
@@ -76,6 +77,8 @@ export type FeedbackEvent =
 
 // One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
 // latest_release is the date of the publisher's latest release in the served index, null before it holds any.
+// `search` is whether the Research Assistant can search its documents ("paused" while they are withheld), `shown` what
+// the pages show of it, and `not_shown` names what they have but do not show at the moment.
 export type Source = {
   id: string;
   publisher: string;
@@ -84,6 +87,9 @@ export type Source = {
   terms_url: string | null;
   latest_release: string | null;
   collected_through?: string | null;
+  search?: "yes" | "paused" | "no";
+  shown?: ("figures" | "headlines")[];
+  not_shown?: string[];
 };
 
 export type SourcesResponse = {
