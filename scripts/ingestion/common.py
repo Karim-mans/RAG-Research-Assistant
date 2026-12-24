@@ -335,6 +335,11 @@ class Collection:
         if text not in self.notes:
             self.notes.append(text)
 
+    def held(self, url):
+        """The newest copy the archive holds of a page, or None."""
+        row = self.db.execute("SELECT document_json FROM snapshots WHERE url = ? ORDER BY id DESC LIMIT 1", (url,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def renew(self, url, held, collect):
         """Call `collect`, which reads this address and saves what it finds. Gives its result.
 
@@ -357,15 +362,14 @@ class Collection:
     def page(self, url, parse, *, since=None, unrevised=()):
         """Read a page and save the document `parse` makes of its bytes, or nothing if it gives None. A page held is
         renewed (renew), and one with less than half its words counts as unreadable: most likely it is an error page."""
-        held = self.db.execute("SELECT document_json FROM snapshots WHERE url = ? ORDER BY id DESC LIMIT 1",
-                               (url,)).fetchone()
+        held = self.held(url)
 
         def collect():
             raw = self.read(url)
             doc = parse(raw)
             if doc is None:
                 return
-            if held and 2 * word_count(doc) < word_count(json.loads(held[0])):
+            if held and 2 * word_count(doc) < word_count(held):
                 raise ValueError("it has less than half the words it had")
             self.save(doc, raw, unrevised=unrevised, since=since)
 

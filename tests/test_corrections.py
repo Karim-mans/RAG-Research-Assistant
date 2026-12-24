@@ -19,6 +19,7 @@ from scripts.ingestion import cli
 from scripts.ingestion.storage import prepare_database
 from tests import test_daily_run
 from tests.test_daily_run import TODAY, two_page_report
+from tests.test_fed_projections import hold
 from tests.test_forecast_files import edition
 
 FIXTURES = Path(__file__).parent / "fixtures/collectors"
@@ -215,10 +216,15 @@ class FedTest(Nights):
     source = "fed"
     calendar = (FIXTURES / "fed/fomccalendars.htm").read_text()
 
+    def setUp(self):
+        super().setUp()
+        with closing(sqlite3.connect(self.archive)) as db:
+            hold(db)
+
     def site(self, **pages):
         site = {name: (FIXTURES / "fed" / name).read_bytes()
                 for name in ("fomccalendars.htm", "fomcprojtabl20261209.htm", "monetary20261209a.htm")}
-        earlier = b'<div id="article"><p>The Committee decided on the target range at an earlier meeting.</p></div>'
+        earlier = b'<div id="article"><p>The Federal Open Market Committee set the target range.</p></div>'
         return Publisher({**site, **pages, ".htm": earlier})
 
     def test_a_statement_listed_after_its_night_is_collected_when_it_appears(self):
