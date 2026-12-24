@@ -14,8 +14,9 @@ checking when every such item was lost to money, as any stage that cannot be pai
 checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
-when no research counts and the money left out or stopped any question (the next night then lists its stories again:
-what_is_new.NO_BRIEFING). A
+when no research counts and the money left out or stopped any question. When no research counts and a question failed
+for another reason, such as a provider's outage, the night fails in research. After a capped or failed night the next
+one lists its stories again (what_is_new.NO_BRIEFING). A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
 and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
@@ -73,6 +74,10 @@ class Models:
     check: Callable[[str, str], str] | None = None
     repair: Callable[[str, str], str] | None = None
     priced_as: str = ANSWER_MODEL
+
+
+class ResearchFailed(Exception):
+    """No question's research counts, and some of it failed: an outage, say, which is no word on the stories."""
 
 
 class CheckingFailed(Exception):
@@ -229,6 +234,8 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
             unpaid += [each["error"] for each in record["research"] if each["outcome"] == "capped"]
             if unpaid:
                 raise CapReached("; ".join(dict.fromkeys(unpaid)))
+            if failed := research_problems(record["research"]):
+                raise ResearchFailed("; ".join(failed))
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
@@ -285,6 +292,10 @@ def checking_call(spend, models, call, max_output_tokens, usable):
                            inputs=(models.name,), usable=usable)
 
 
+def research_problems(researched):
+    return [f"research for {each['pick']} failed: {each['error']}" for each in researched if each["outcome"] == "failed"]
+
+
 def checking_problems(unchecked):
     return [f"checking {each['pick']} was not checked ({each['cause']}): {each['detail']}" for each in unchecked]
 
@@ -295,7 +306,7 @@ def finish(record, store, state, spend):
     record.pop("stage", None)
     save(store, record)
     found = record.get("research") or []
-    problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    problems = research_problems(found)
     problems += [f"the money ran out during research for {each['pick']}: {each['error']}"
                  for each in found if each["outcome"] == "capped"]
     problems += checking_problems((record.get("checking") or {}).get("unchecked", []))

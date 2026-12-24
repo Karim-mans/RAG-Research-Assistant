@@ -509,8 +509,11 @@ def lost(step, pick, records, lead):
     if step == UNCHECKED["failed call"] and provider_error(why := unchecked(records.draft, pick)[1]):
         raise Proved("provider failure", "checking", f"{lead}; it was written, and the provider failed its check or "
                      f"repair: {why}")
-    if step in ("quote check", "handed in") and (stage := provider_stop(records.draft)) in ("research", "writing"):
-        # Its kept claims, or the value handed straight to the writer, were waiting for a writer that never ran.
+    waiting = any(each["pick"] == pick and each.get("counts") for each in records.draft.get("research") or [])
+    if waiting and step in ("quote check", "handed in") and (
+            stage := provider_stop(records.draft)) in ("research", "writing"):
+        # Its kept claims, or the value handed straight to the writer, were waiting for a writer that never ran. Only
+        # research that counts goes to the writer, so another question's outage lost nothing of one that does not.
         raise Proved("provider failure", stage, f"{lead}; the provider stopped the night in {stage} before it was "
                      f"written: {records.draft['error']}")
     if step in UNCHECKED_STEPS:
