@@ -2,14 +2,16 @@
 
 from contextlib import closing
 from datetime import date, timedelta
+import json
+from pathlib import Path
 import sqlite3
 import unittest
 from unittest.mock import patch
 
 from scripts.daily import report
 from scripts.daily.quiet import LONGEST, quiet
-from scripts.ingestion.collectors import eia_api
-from scripts.ingestion.common import Collection
+from scripts.ingestion.collectors import eia_api, ons
+from scripts.ingestion.common import Collection, document
 from scripts.ingestion.storage import prepare_database
 from scripts.sources.registry import public_publishers, unsearched_publishers
 from tests import test_corrections, test_daily_run
@@ -39,6 +41,28 @@ class QuietNightTest(unittest.TestCase):
         self.collectors.articles.append(article(self.first + timedelta(days=28), "2", "Henry Hub prices fell."))
         self.assertIsNone(self.night(29))
 
+    def test_a_publisher_whose_bulletins_stop_is_told_though_its_data_series_still_change(self):
+        url = "https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/l55o/mm23/data"
+
+        def collect(run):
+            if run.until == self.first:
+                bulletin = document("ons", "https://www.ons.gov.uk/bulletins/november2026", "Consumer price inflation",
+                                    self.first, "statistical_bulletin")
+                run.save({**bulletin, "paragraphs": ["Prices rose by 3.2% in the year."]}, b"<html>bulletin</html>")
+            raw = json.dumps({"months": [{"date": f"{run.until:%Y %b}", "value": "3.2"}]}).encode()
+            _, digest, _ = run.asset("ons", "index_series", url, raw, Path("research_sources/ons"), "L55O.json",
+                                     series_id="L55O", title="L55O")
+            with run.db:  # collected on the night's own day, not the test's
+                run.db.execute("UPDATE source_assets SET retrieved_at = ? WHERE sha256 = ?",
+                               (f"{run.until}T03:40:00+00:00", digest))
+
+        with patch.object(ons, "collect", collect):
+            for after in (0, 31, LONGEST["ons"]):
+                self.assertIsNone(self.night(after))
+            record = self.run_daily(self.first + timedelta(days=LONGEST["ons"] + 1))
+        self.assertEqual(record["coverage"]["ons"]["latest_release"], "2027-01-29")
+        self.assertRegex(report.alert(record)[1], "ons has given nothing published after 2026-12-14 apart from its data series")
+
     def test_a_source_that_failed_that_night_is_reported_by_its_failure_alone(self):
         self.collectors.articles = [article(self.first, "1", "Henry Hub prices rose.")]
         self.night(0)
@@ -55,13 +79,14 @@ class QuietNightTest(unittest.TestCase):
     def test_every_publisher_searched_and_collected_at_night_has_a_limit(self):
         from scripts.daily import run
 
-        watched = set(run.DAILY_SOURCES) - set(run.PAUSED_SOURCES) - set(unsearched_publishers())
+        watched = set(run.DAILY_SOURCES) - set(run.PAUSED_SOURCES) - set(unsearched_publishers()) - {"bls"}  # only data series
         self.assertEqual(watched & set(public_publishers()) - LONGEST.keys(), set())
 
     def test_only_the_sources_read_that_night_count(self):
         old = {"fed": {"latest_release": "2026-01-01"}, "ons": {"latest_release": None}, "bls": {"latest_release": "2026-01-01"}}
         self.assertEqual(quiet(old, ("ons", "bls", "clew"), self.first), [])
-        self.assertEqual(len(quiet(old, ("fed", "ons"), self.first)), 1)
+        line, = quiet(old, ("fed", "ons"), self.first)
+        self.assertNotIn("data series", line)
 
 
 class OfgemPageTest(test_corrections.Nights):

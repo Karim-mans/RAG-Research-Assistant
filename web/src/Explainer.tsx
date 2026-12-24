@@ -35,7 +35,7 @@ export function HowItWorks() {
       <ol>
         <li>It searches an archive of published releases by keyword and by meaning, with a search for each publisher (and, for dated releases, each month) your question needs.</li>
         <li>A model writes the answer from the passages it found, quoting the passage behind each claim.</li>
-        <li>Every quote is checked against its passage before you see the answer, and an answer whose quotes do not match is not shown. If the archive does not settle the question, it says what is missing instead of guessing.</li>
+        <li>Every quote is checked word for word against its passage before you see the answer, and an answer whose quotes do not match is not shown. The numbers, units and dates in each statement are then looked for in the source it cites, and a statement that fails is left out. This does not check reasons, so read the quote to see whether the source gives one. If the archive does not settle the question, it says what is missing instead of guessing.</li>
       </ol>
     </section>
   );
