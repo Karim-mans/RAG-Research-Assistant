@@ -27,27 +27,33 @@ same way after a run whose replies reported an unexpected briefing model or a ve
 for the briefing or the judge. That run itself finished and is saved, but left out of the figures, and the report
 names it.
 
+With --archive a pass reads and writes a folder of its own: separate_folder refuses anything it would write under
+data/, and matching_folder refuses a folder whose corpus, keyword indexes or Chroma do not belong to its archive.
+
 Nothing here runs until Karim says yes to a paid run.
 """
 
+from contextlib import closing
 import json
-import re
 from pathlib import Path
+import re
+import sqlite3
 from threading import Lock
 
 from scripts.briefing import money, screening
-from scripts.daily.checkout import archive_lock
+from scripts.daily.checkout import archive_lock, lock_path, writer_lock
 from scripts.daily.spend import CapReached, price
+from scripts.ingestion.storage import ROOT
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 from scripts.retrieval.corpus import corpus_path
-from scripts.retrieval.index import archive_index, public_index
-from scripts.retrieval.keyword import ARCHIVE
+from scripts.retrieval.index import archive_index, public_corpus_path, public_index
+from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, open_catalog  # its own digest of a catalog's rows
 from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
 from .reference import HERE
 from .run import (JUDGE_SPEND, NIGHTLY, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
-                  score_part)
+                  recent_archive, score_part)
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
@@ -346,6 +352,116 @@ def complete(response, request):
     return len(positions) == limit == len(set(positions)) and all(0 <= i < len(request["documents"]) for i in positions)
 
 
+def data_folders(root=ROOT):
+    """The data folders a pass with --archive must never write to: the checkout's own and, when it is a git worktree
+    (its .git a file naming the main repository's worktrees/<name> folder), the main checkout's too, where the real
+    archive and indexes live."""
+    folders = [root / "data"]
+    git = root / ".git"
+    if git.is_file() and (line := git.read_text().strip()).startswith("gitdir:"):
+        named = (root / line.removeprefix("gitdir:").strip()).resolve()  # git may write it relative to the worktree
+        folders.append(named.parents[2] / "data")
+    return folders
+
+
+def indexes_of(archive):
+    """The archive's full and public index, each with the passage corpus it was built from."""
+    return ((archive_index(archive), corpus_path(archive)), (public_index(archive), public_corpus_path(archive)))
+
+
+def separate_folder(archive, out, data=None):
+    """What a pass with --archive writes, by name, or Refused if any of it lies under the `data` folders
+    (data_folders() by default): the results (each run's store and the judge's spend are inside them), the archive's
+    writer lock and check-out file, each keyword index's lock, and each index's Chroma folder, which Chroma's client
+    may write to as it opens it. Checked before anything is opened."""
+    archive = Path(archive)
+    writes = {"results": Path(out), "the archive's writer lock": Path(writer_lock(archive).lock_file),
+              "its check-out file": lock_path(archive)}
+    for index, _ in indexes_of(archive):
+        writes[f"the {index.name} keyword index's lock"] = Path(f"{index.keywords}.lock")
+        writes[f"the {index.name} index's Chroma folder"] = index.chroma
+    data = [Path(each).resolve() for each in (data_folders() if data is None else data)]
+    inside = [f"{what} ({path})" for what, path in writes.items()
+              if any(path.resolve().is_relative_to(each) for each in data)]
+    if inside:
+        raise Refused(f"with --archive nothing may be written under {' or '.join(map(str, data))}: "
+                      f"{'; '.join(inside)}")
+    return writes
+
+
+# Vectors read back from each Chroma collection to check they are its corpus's passages, spread over the corpus.
+VECTOR_SAMPLE = 50
+
+
+def matching_folder(archive):
+    """How many passages and vectors the archive's full and public index hold, or Refused unless every piece beside
+    the archive belongs to it: the archive is recent enough (run.recent_archive), and for each index its passage
+    corpus, keyword index and Chroma collection exist, every passage's snapshot is in the archive with the same
+    content hash and URL (as research's lookups require), the keyword index's catalog is an exact copy of the corpus
+    (its digest, so text changed under the same ids is caught), and the collection holds a vector for each passage
+    by count, with a sample of them read back carrying the corpus's snapshot and content hash. About half a minute on
+    the real folder; nothing is written outside the folder's own keyword locks and Chroma."""
+    archive = Path(archive)
+    recent_archive(archive)
+    return {index.name: matching_index(archive, index, corpus) for index, corpus in indexes_of(archive)}
+
+
+def read_only(path):
+    return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+
+
+def matching_index(archive, index, corpus):
+    """One index's passages and vectors, or Refused unless its pieces belong to the archive (matching_folder)."""
+    name = index.name
+    if not corpus.is_file():
+        raise Refused(f"the {name} index has no passage corpus at {corpus}")
+    if not index.keywords.is_file():
+        raise Refused(f"the {name} index has no keyword index at {index.keywords}")
+    with closing(read_only(corpus)) as db:
+        with open_catalog(index.keywords) as (_, catalog):
+            if _corpus_digest(catalog) != _corpus_digest(db):
+                raise Refused(f"the {name} keyword index was not built from its corpus {corpus}")
+        db.execute("ATTACH ? AS archive", (f"{archive.resolve().as_uri()}?mode=ro",))
+        passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+        strays = db.execute(
+            "SELECT count(DISTINCT snapshot_id) FROM passages AS p WHERE NOT EXISTS (SELECT 1 FROM archive.snapshots "
+            "AS s WHERE s.id = p.snapshot_id AND s.content_hash = json_extract(p.metadata, '$.content_hash') "
+            "AND s.url = json_extract(p.metadata, '$.canonical_url'))").fetchone()[0]
+        if strays:
+            raise Refused(f"{strays} snapshot{'s' * (strays > 1)} of the {name} corpus "
+                          f"{'are' if strays > 1 else 'is'} not in the archive {archive} as indexed")
+        step = max(1, passages // VECTOR_SAMPLE)
+        sample = {key: json.loads(meta) for key, meta in db.execute(
+            "SELECT id, metadata FROM passages WHERE position % ? = 0 LIMIT ?", (step, VECTOR_SAMPLE))}
+    vectors, stored = vectors_of(index, list(sample))
+    if vectors != passages:
+        raise Refused(f"the {name} Chroma collection holds {vectors} vectors for {passages} passages")
+    wrong = [key for key, meta in sample.items()
+             if key not in stored or any(stored[key].get(field) != meta.get(field)
+                                         for field in ("snapshot_id", "content_hash"))]
+    if wrong:
+        raise Refused(f"{len(wrong)} of {len(sample)} sampled vectors of the {name} Chroma collection are not its "
+                      f"corpus's passages (first: {wrong[0]})")
+    return {"passages": passages, "vectors": vectors}
+
+
+def vectors_of(index, ids):
+    """How many vectors the index's Chroma collection holds, and the metadata stored with these ids. A folder without
+    Chroma's database is refused before Chroma's client could make one."""
+    import chromadb
+
+    if not (index.chroma / "chroma.sqlite3").is_file():
+        raise Refused(f"the {index.name} index has no Chroma folder at {index.chroma}")
+    with closing(chromadb.PersistentClient(path=str(index.chroma))) as client:
+        try:
+            collection = client.get_collection(index.collection)
+        except chromadb.errors.NotFoundError as error:
+            raise Refused(f"the {index.name} index has no Chroma collection {index.collection} "
+                          f"in {index.chroma}") from error
+        found = collection.get(ids=ids, include=["metadatas"]) if ids else {"ids": [], "metadatas": []}
+        return collection.count(), dict(zip(found["ids"], found["metadatas"], strict=True))
+
+
 def judge_calls(days):
     """The most judge calls a pass of these days can make: in each run, one facts call per required entry whose
     evidence has a level, one items call and one call per listed correction or source error. A run with no finished
@@ -375,14 +491,21 @@ def most_it_could_spend(part, *, judge_model, folder=HERE, repo):
 
 
 def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None,
-               nightly=NIGHTLY):
+               nightly=NIGHTLY, separate=False):
     """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
     (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
     nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. The judge's share of
     `most` is the most it could spend. The whole pass holds the archive's writer lock and raises Busy at once, before
     anything is made or called, if another run holds it. Tests pass a mock `transport` for the judge's provider and
-    their own `nightly` sources, so they do not depend on which sources are paused now."""
+    their own `nightly` sources, so they do not depend on which sources are paused now. With `separate` (--archive),
+    the archive's folder is the pass's own: refused before anything is opened if anything the pass writes would lie
+    under data/ (separate_folder), then unless its pieces belong to the archive (matching_folder), and the corpus is
+    always the one beside it."""
     archive = Path(archive)
+    if separate:
+        if corpus is not None and Path(corpus) != corpus_path(archive):
+            raise Refused(f"with --archive the corpus is the one beside the archive, not {corpus}")
+        separate_folder(archive, out)
     with archive_lock(archive):
         versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
         planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo)
@@ -391,6 +514,8 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
             cohere_client()  # read, not sent: without a key every search would fail, so nothing is run
         except MissingKeyError as error:
             raise Refused(f"no Cohere key: {error}") from error
+        if separate:
+            matching_folder(archive)  # again under the lock, so nothing can change it between the check and the pass
         indexes = {"archive": archive_index(archive), "production": public_index(archive)}
         return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
                           models_for=models_for(indexes, seen=versions.briefing),

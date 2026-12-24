@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 from types import SimpleNamespace
@@ -28,12 +29,14 @@ from scripts.briefing import money
 from scripts.retrieval.rerank import MissingKeyError
 from evals.briefing.run import (MODEL_STAGES, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
                                 reranking_stop, score_part)
-from evals.briefing.score import main
+from evals.briefing.score import RESULTS, main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import COLLECTION
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from scripts.retrieval.keyword import keyword_index_path
+from scripts.retrieval.keyword import ARCHIVE, keyword_index_path
+from scripts.retrieval.corpus import corpus_path
+from scripts.retrieval.index import public_corpus_path, public_name
 
 DAY = date(2026, 6, 16)
 
@@ -2055,6 +2058,153 @@ class RerankWatchTests(unittest.TestCase):
         self.assertIsNone(reranking_stop([ran(4, 1), {}]))
 
 
+def separate_archive(root, *, full=((1, "p1"), (2, "p2")), public=((1, "p1"),), snapshots=(1, 2),
+                     version=storage.SCHEMA_VERSION):
+    """A folder as --archive reads it: an archive with these snapshots, the full and public passage corpora beside it
+    with these (snapshot, passage id) rows, a keyword index of each whose catalog is a copy of its corpus, and a Chroma
+    folder with a vector for each passage in each index's collection. Returns the archive's path."""
+    import chromadb
+
+    folder = Path(root) / "folder"
+    folder.mkdir(parents=True)
+    archive = folder / "eia.sqlite3"
+    with closing(sqlite3.connect(archive)) as db:
+        db.execute("CREATE TABLE snapshots (id INTEGER PRIMARY KEY, url TEXT, content_hash TEXT)")
+        db.executemany("INSERT INTO snapshots VALUES (?, ?, ?)",
+                       [(each, f"https://example.org/{each}", f"hash-{each}") for each in snapshots])
+        db.execute(f"PRAGMA user_version = {version}")
+        db.commit()
+    chroma = chromadb.PersistentClient(path=str(folder / "chroma"))
+    for corpus, keywords, collection, rows in (
+            (corpus_path(archive), keyword_index_path(archive), COLLECTION, full),
+            (public_corpus_path(archive), keyword_index_path(public_name(archive)), f"{COLLECTION}-public", public)):
+        meta = {passage: {"snapshot_id": snapshot, "content_hash": f"hash-{snapshot}",
+                          "canonical_url": f"https://example.org/{snapshot}"} for snapshot, passage in rows}
+        with closing(sqlite3.connect(corpus)) as db:
+            db.execute("CREATE TABLE passages(position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, text TEXT NOT "
+                       "NULL, snapshot_id INTEGER NOT NULL, metadata TEXT NOT NULL)")
+            db.execute("CREATE TABLE releases(snapshot_id INTEGER PRIMARY KEY, source_id TEXT)")
+            db.executemany("INSERT INTO passages (id, text, snapshot_id, metadata) VALUES (?, 'text', ?, ?)",
+                           [(passage, snapshot, json.dumps(meta[passage])) for snapshot, passage in rows])
+            db.commit()
+        (keywords.parent / "g1").mkdir(parents=True)
+        shutil.copyfile(corpus, keywords.parent / "g1" / "passages.sqlite3")
+        keywords.write_text("g1")
+        chroma.create_collection(collection).add(
+            ids=list(meta), embeddings=[[0.1, 0.2]] * len(meta),
+            metadatas=[{"snapshot_id": each["snapshot_id"], "content_hash": each["content_hash"]}
+                       for each in meta.values()])
+    return archive
+
+
+class ArchiveFolderTests(unittest.TestCase):
+    """--archive: a pass reads a folder of its own, refused unless its pieces belong to its archive and nothing it
+    writes lies under the repository's data folder."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_a_folder_whose_pieces_match_its_archive_passes_and_says_what_it_counted(self):
+        archive = separate_archive(self.root)
+        self.assertEqual(paid.matching_folder(archive), {"full": {"passages": 2, "vectors": 2},
+                                                         "public": {"passages": 1, "vectors": 1}})
+
+    def test_a_folder_whose_pieces_do_not_match_its_archive_is_refused_and_says_which(self):
+        import chromadb
+
+        def catalog(archive, public=False):
+            keywords = keyword_index_path(public_name(archive) if public else archive)
+            return keywords.parent / "g1" / "passages.sqlite3"
+
+        def change(path, sql):
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(sql)
+                db.commit()
+
+        def collection(archive, name=COLLECTION):
+            return chromadb.PersistentClient(path=str(archive.parent / "chroma")).get_collection(name)
+
+        cases = {
+            "an older archive": ({"version": 6}, None, "version 6"),
+            "a corpus snapshot the archive lacks": ({"snapshots": (1,)}, None,
+                                                    "1 snapshot of the full corpus is not in the archive"),
+            "no public corpus": ({}, lambda archive: public_corpus_path(archive).unlink(), "no passage corpus"),
+            "no keyword index": ({}, lambda archive: keyword_index_path(archive).unlink(), "no keyword index"),
+            "a keyword index of other passages": ({}, lambda archive: change(
+                catalog(archive), "DELETE FROM passages WHERE id = 'p2'"), "full keyword index was not built from"),
+            "a keyword index of other text under the same ids": ({}, lambda archive: change(
+                catalog(archive, public=True), "UPDATE passages SET text = 'other'"),
+                "public keyword index was not built from"),
+            "a snapshot collected again": ({}, lambda archive: change(
+                archive, "UPDATE snapshots SET content_hash = 'other' WHERE id = 2"),
+                "1 snapshot of the full corpus is not in the archive .* as indexed"),
+            "other vectors under the same count": ({}, lambda archive: collection(archive).update(
+                ids=["p2"], metadatas=[{"snapshot_id": 2, "content_hash": "other"}]),
+                "1 of 2 sampled vectors of the full Chroma collection are not its corpus's passages \\(first: p2\\)"),
+            "a vector too many": ({}, lambda archive: collection(archive, f"{COLLECTION}-public").add(
+                ids=["p9"], embeddings=[[0.3, 0.4]]), "public Chroma collection holds 2 vectors for 1 passages"),
+            "no collection": ({}, lambda archive: chromadb.PersistentClient(path=str(archive.parent / "chroma"))
+                              .delete_collection(COLLECTION), "no Chroma collection"),
+        }
+        for case, (options, breaking, said) in cases.items():
+            with self.subTest(case):
+                archive = separate_archive(self.root / case.replace(" ", "-"), **options)
+                if breaking:
+                    breaking(archive)
+                with self.assertRaisesRegex(Refused, said):
+                    paid.matching_folder(archive)
+
+    def test_a_folder_with_no_chroma_is_refused_without_making_one(self):
+        archive = separate_archive(self.root)
+        shutil.rmtree(archive.parent / "chroma")
+        (archive.parent / "chroma").mkdir()  # an empty folder too: Chroma would make its database there
+        with self.assertRaisesRegex(Refused, "no Chroma folder"):
+            paid.matching_folder(archive)
+        self.assertEqual(list((archive.parent / "chroma").iterdir()), [])
+
+    def test_a_separate_pass_called_directly_is_refused_before_anything_and_reads_only_the_corpus_beside_it(self):
+        archive = separate_archive(self.root)
+        options = {"judge_model": "gpt-6-luna", "most": 1.0, "repo": None, "archive": archive, "separate": True}
+        under_data = paid.data_folders()[0] / "briefing-eval"
+        with self.assertRaisesRegex(Refused, "nothing may be written under"):
+            paid.score_paid("development", out=under_data, **options)
+        self.assertFalse(under_data.exists())
+        with self.assertRaisesRegex(Refused, "the corpus is the one beside the archive"):
+            paid.score_paid("development", out=self.root / "out", corpus=self.root / "other.sqlite3", **options)
+        self.assertFalse(Path(f"{archive}.writer.lock").exists())  # refused before the lock was taken
+
+    def test_a_relative_gitdir_is_read_from_the_worktree(self):
+        main, worktree = self.root / "main", self.root / "w"
+        (main / ".git" / "worktrees" / "w").mkdir(parents=True)
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: ../main/.git/worktrees/w\n")
+        self.assertEqual(paid.data_folders(worktree)[1], (main / "data").resolve())
+
+    def test_a_worktree_protects_its_own_and_its_main_checkouts_data_folder(self):
+        main = self.root / "main"
+        (main / ".git" / "worktrees" / "w").mkdir(parents=True)
+        worktree = self.root / "w"
+        worktree.mkdir()
+        (worktree / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'w'}\n")
+        self.assertEqual(paid.data_folders(worktree), [worktree / "data", (main / "data").resolve()])
+        self.assertEqual(paid.data_folders(main), [main / "data"])
+        with self.assertRaisesRegex(Refused, "under .*main/data"):
+            paid.separate_folder(main / "data" / "eia.sqlite3", self.root / "results",
+                                 data=paid.data_folders(worktree))
+
+    def test_nothing_a_pass_writes_may_lie_under_the_data_folder(self):
+        data = self.root / "data"
+        outside = self.root / "elsewhere" / "eia.sqlite3"
+        writes = paid.separate_folder(outside, self.root / "results", data=[data])
+        self.assertEqual(writes["the archive's writer lock"], Path(f"{outside}.writer.lock"))
+        self.assertEqual(writes["the full keyword index's lock"], Path(f"{keyword_index_path(outside)}.lock"))
+        self.assertEqual(writes["the public index's Chroma folder"], outside.parent / "chroma")
+        with self.assertRaisesRegex(Refused, r"under .*data: results \("):
+            paid.separate_folder(outside, data / "briefing-eval", data=[data])
+        with self.assertRaisesRegex(Refused, "the archive's writer lock .*the full index's Chroma folder"):
+            paid.separate_folder(data / "eia.sqlite3", self.root / "results", data=[data])
+
+
 class PaidCommandTests(unittest.TestCase):
     """python -m evals.briefing.score PART: what a paid run could spend, and nothing called without --yes."""
 
@@ -2090,6 +2240,46 @@ class PaidCommandTests(unittest.TestCase):
         self.assertIn("Nothing was called", printed)
         self.assertIn("the judge's most needs --judge-model", printed)
         self.paid.assert_not_called()
+
+    def test_with_archive_the_pass_reads_that_folder_and_saves_its_result_beside_it(self):
+        archive = separate_archive(self.root / "own")
+        self.paid.return_value = self.root
+        (self.root / "report.md").write_text("report")
+        code, printed = self.run_main("development", "--archive", str(archive), "--judge-model", "gpt-6-luna",
+                                      "--most", "1", "--yes")
+        self.assertEqual(code, 0, printed)
+        self.assertIn(f"Archive: {archive} (its own corpus, keyword indexes and Chroma: 2 full and 1 public passages)",
+                      printed)
+        options = self.paid.call_args.kwargs
+        self.assertEqual((options["archive"], options["out"]), (archive, archive.parent / "briefing-eval"))
+        self.assertTrue(options["separate"])
+        code, _ = self.run_main("development", "--archive", str(archive), "--out", str(self.root / "mine"),
+                                "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
+        self.assertEqual((code, self.paid.call_args.kwargs["out"]), (0, self.root / "mine"))
+
+    def test_without_archive_the_pass_is_unchanged(self):
+        self.paid.return_value = self.root
+        (self.root / "report.md").write_text("report")
+        self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
+        options = self.paid.call_args.kwargs
+        self.assertEqual((options["archive"], options["out"], options["separate"]), (ARCHIVE, RESULTS, False))
+
+    def test_with_archive_a_mismatched_folder_or_one_under_data_is_refused_before_anything_and_in_the_dry_run(self):
+        archive = separate_archive(self.root / "own", snapshots=(1,))
+        for argv in (("--archive", str(archive)), ("--archive", str(ARCHIVE)),
+                     ("--archive", str(separate_archive(self.root / "fine")), "--out", str(ARCHIVE.parent / "x"))):
+            with self.subTest(argv):
+                code, printed = self.run_main("development", *argv, "--judge-model", "gpt-6-luna", "--most", "1",
+                                              "--yes")
+                self.assertEqual(code, 2)
+                self.assertIn("development: refused:", printed)
+                self.assertIn("Nothing was called.", printed)
+                self.assertNotIn("Nights: at most", printed)
+                code, printed = self.run_main("development", *argv)  # the dry run checks it too
+                self.assertEqual(code, 2)
+                self.assertIn("development: refused:", printed)
+        self.paid.assert_not_called()
+        self.assertFalse((ARCHIVE.parent / "x").exists())
 
     def test_a_cap_below_the_nights_maximum_or_a_judge_without_a_price_is_refused(self):
         code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.13", "--yes")
