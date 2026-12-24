@@ -152,7 +152,9 @@ To go back to the bundle that was serving before:
 deploy/aws/site.sh rollback-bundle
 ```
 
-The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
+The server keeps two bundles installed (about 3.8 GB each on the data disk): the one it serves and the one this would go back to, `previous-bundle-version` in `deploy/aws/site.sh status`. So going back needs no download. Running it again undoes it. After a failed `bundle` it still goes back to the bundle before the one now serving, and the server removes the failed one, which can be served again with `deploy/aws/site.sh bundle VERSION`. If a `bundle` command is cut off, it goes back to the bundle that was serving when the command began.
+
+Only bundles packed on the Mac are in the bucket. One the nightly run built exists on the server alone, so once the server has removed it, it cannot be brought back. If the site does not come up on the bundle to go back to, the command returns to the one that was serving and fails.
 
 ## Taking a data series off the site
 
