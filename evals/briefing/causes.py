@@ -76,6 +76,7 @@ from langchain_core.exceptions import (ContextOverflowError, ModelAPIError, Mode
 import langchain_openai  # noqa: F401  (defines the subclasses research's errors are saved under)
 import openai
 
+from scripts.briefing.screening import UnreadableAnswer
 from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
@@ -165,6 +166,17 @@ def provider_stop(draft):
 def provider_failed(question):
     """Whether the provider failed a pick's research (its record's outcome and error)."""
     return question.get("outcome") == "failed" and provider_error(question.get("error"))
+
+
+def unreadable_night(draft):
+    """"<stage>: <error>" when the night failed because its model's own answers could not be read (cut off, not JSON),
+    else None. In checking, when any item it lost was lost that way."""
+    draft = draft or {}
+    if draft.get("state") != "failed":
+        return None
+    unread = (any(each["step"] == UNCHECKED["unreadable answer"] for each in unchecked_items(draft))
+              if draft["failed_in"] == "checking" else draft["error"].startswith(f"{UnreadableAnswer.__name__}: "))
+    return f"{draft['failed_in']}: {draft['error']}" if unread else None
 
 
 def provider_losses(draft):
@@ -315,6 +327,12 @@ def present(entry, records):
     return listed
 
 
+def named_ids(answer):
+    """The ids a rejected pick names, from the model's raw answer, which may hold anything where they belong."""
+    named = answer.get("rests_on") if isinstance(answer, dict) else None
+    return {each for each in named if isinstance(each, str)} if isinstance(named, list) else set()
+
+
 def selected(listed, records):
     """The research records of the picks that name the entry, or the selection failure that kept it from research."""
     draft = records.draft
@@ -351,8 +369,7 @@ def selected(listed, records):
         raise Proved("provider failure", "research", f"the provider stopped the night in research: {draft['error']}")
     if naming:
         raise unknown("research record")
-    rejected = [each for each in picking.get("rejected", [])
-                if isinstance(each.get("answer"), dict) and listed & set(each["answer"].get("rests_on") or [])]
+    rejected = [each for each in picking.get("rejected", []) if listed & named_ids(each.get("answer"))]
     if rejected:
         raise Proved("selection failure", "code rejected the pick", f"its pick was rejected: {rejected[0]['reason']}")
     raise Proved("selection failure", "not picked", "the picking call did not pick it")

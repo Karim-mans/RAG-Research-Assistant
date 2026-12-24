@@ -22,13 +22,16 @@ STOPPED = {"before": "That run did not start, nor any after it.",
                   "and no run after it started.",
            "reranking": "That run is scored, with its failed reranking counted beside its figures; no run after it "
                         "started.",
+           "unreadable": "That run and the ones before it are scored, and count against the briefing; no run after it "
+                         "started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
                     "started."}
 # How a quiet day's test came out: passed, failed, or not tested (the night failed before it could show anything).
 QUIET = {True: "passed", False: "FAILED", None: "not tested"}
 # How the "Stopped ..." line names the run, where the stop is not before, during or after it.
 STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in",
-                "key": "because a key was refused in", "reranking": "after reranking failed in"}
+                "key": "because a key was refused in", "reranking": "after reranking failed in",
+                "unreadable": "after the model's answers could not be read in"}
 
 
 def percent(found):
@@ -61,6 +64,9 @@ def report(scores, manifest):
                         f"{', '.join(map(str, versions['judge_seen'])) or 'none'})."]
     if note := manifest.get("version_note"):
         lines[2:2] = [f"**Model version:** {note}", ""]
+    if taken := manifest.get("nights_from"):
+        lines += [f"{len(taken['runs'])} of these nights were made and paid for in {taken['result']}, at commit "
+                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then.", ""]
     runs = manifest["runs"]
     if stopped := manifest.get("stopped"):
         when = STOPPED_WHEN.get(stopped["when"], stopped["when"])
@@ -158,9 +164,11 @@ def accuracy_lines(run):
                  [each + (" (source error)" if each in wrong["source_errors"] else "")
                   for each in wrong["wrong_facts"]])
              + f"; source errors among them (the briefing repeated a source that was wrong): "
-             f"{len(wrong['source_errors'])}.",
+             f"{len(wrong['source_errors'])}; facts the judge's answer could not be read for, so any error there is "
+             f"not counted: {run['facts'].get('unreadable', 0)}.",
              f"- Corrections and source errors graded fail: {len(wrong['outcomes_failed'])}"
-             + listed(wrong["outcomes_failed"]) + "."]
+             + listed(wrong["outcomes_failed"]) + "; the judge's answer unreadable: "
+             + f"{sum(each['grade'] == 'unreadable' for each in run['outcomes'])}."]
     lines += [outcome_line(each) for each in run["outcomes"] if each["grade"] != "leak"]
     return lines
 
@@ -172,9 +180,11 @@ def fidelity_lines(run):
             f"- Items checked against their own claims, figures and quotes: {fidelity['items']}; unsupported "
             f"statements {fidelity['unsupported']}, figures unlike the item's own {fidelity['wrong_figures']}, wrong "
             f"facts not stated as the item's source did {len(fidelity['facts_unlike_source'])}"
-            + listed(fidelity["facts_unlike_source"]) + "."] + (
-        [f"- Items the judge's answer could not be read for: {'; '.join(run['items_unreadable'])}."]
-        if run.get("items_unreadable") else [])
+            + listed(fidelity["facts_unlike_source"]) + (
+                f"; wrong facts the judge did not compare with their source {len(unknown)}{listed(unknown)}"
+                if (unknown := fidelity.get("facts_source_unknown")) else "") + "."] + (
+        ["- What could not be read of the judge's checks, so any error there is not counted: "
+         + "; ".join(run["items_unreadable"]) + "."] if run.get("items_unreadable") else [])
 
 
 def leakage_lines(run, production):

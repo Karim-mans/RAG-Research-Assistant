@@ -3,6 +3,7 @@ transport and Cohere a client over one, so every request the models send is seen
 """
 
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -11,9 +12,10 @@ import httpx
 import openai
 
 from scripts.briefing import checking, models, money, picking, writing
+from scripts.briefing.screening import UnreadableAnswer
 from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import MODEL as EMBEDDING_MODEL
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, llm
 from scripts.retrieval.rerank import RERANK_MODEL, usd_per_search
 from tests import test_briefing_night
 from tests.test_briefing_night import finish
@@ -23,10 +25,11 @@ USAGE = {"input_tokens": 500, "output_tokens": 100, "total_tokens": 600,
 
 
 class Provider:
-    """OpenAI's Responses API as a mock transport: answers every request with `answer`, and records each body."""
+    """OpenAI's Responses API as a mock transport: answers every request with `answer`, and records each body. A
+    reply that reached its output limit has the status "incomplete"."""
 
-    def __init__(self, answer="{}"):
-        self.answer, self.sent = answer, []
+    def __init__(self, answer="{}", status="completed"):
+        self.answer, self.status, self.sent = answer, status, []
 
     def __call__(self, request):
         body = json.loads(request.content)
@@ -34,7 +37,7 @@ class Provider:
         message = {"type": "message", "id": "m", "role": "assistant", "status": "completed",
                    "content": [{"type": "output_text", "text": self.answer, "annotations": []}]}
         return httpx.Response(200, json={"id": "r", "object": "response", "created_at": 0,
-                                         "model": f"{body['model']}-2026-11-01", "status": "completed",
+                                         "model": f"{body['model']}-2026-11-01", "status": self.status,
                                          "output": [message], "parallel_tool_calls": False, "tool_choice": "auto",
                                          "tools": [], "usage": USAGE})
 
@@ -80,6 +83,23 @@ class MakeModelsTest(unittest.TestCase):
         for body in provider.sent:
             self.assertEqual((body["model"], body["instructions"], body["input"], body["store"]),
                              (ANSWER_MODEL, "Do this.", "the input", False))
+
+    def test_an_answer_cut_off_at_its_output_limit_says_so_and_is_paid_for_but_not_kept(self):
+        provider = Provider('{"picks": [{"develo', status="incomplete")
+        made = self.make(provider)
+        ask = self.spend.paid_call("picking", made.pick, model=ANSWER_MODEL,
+                                   max_output_tokens=picking.MAX_OUTPUT_TOKENS, usable=picking.answered_picks)
+        with self.assertRaisesRegex(UnreadableAnswer, rf"incomplete .*at most {picking.MAX_OUTPUT_TOKENS} output "
+                                                      r"tokens.*develo"):
+            ask("Do this.", "the input")
+        [step] = self.spend.steps
+        self.assertAlmostEqual(step["cost"], price(ANSWER_MODEL, 500, 100))
+        self.assertNotIn("bought", step)
+
+    def test_every_stage_may_write_as_much_as_research_whose_reasoning_alone_can_pass_1800_tokens(self):
+        for most in (picking.MAX_OUTPUT_TOKENS, writing.MAX_OUTPUT_TOKENS, checking.CHECK_MAX_OUTPUT_TOKENS,
+                     checking.REPAIR_MAX_OUTPUT_TOKENS):
+            self.assertEqual(most, llm.max_tokens)
 
     def test_every_call_waits_at_most_the_briefings_timeout(self):
         timeouts = []
@@ -156,12 +176,14 @@ class MakeModelsTest(unittest.TestCase):
             llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
             llm.model_copy.return_value.bind_tools.return_value.invoke.side_effect = finish(
                 {"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"})
-            with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            # Another model set for the site's assistant is not the briefing's, whose cap is planned at ANSWER_MODEL.
+            with patch.dict(os.environ, RAG_ANSWER_MODEL="another-model"), \
+                    self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
                 saved = made.research("What happened to natural gas storage?")
         self.assertEqual(clients.call_count, 1)
         chroma.assert_called_once_with(path=str(self.index.chroma))
         self.assertEqual(chroma.return_value.get_collection.call_args.args, (self.index.collection,))
-        self.assertEqual(saved.outcome, "cited_answer")
+        self.assertEqual((saved.outcome, saved.answer_model), ("cited_answer", ANSWER_MODEL))
         self.assertEqual(saved.index, self.index.name)
         self.assertTrue(self.asked_withheld)  # the night's switch is read while it runs
         root_client = llm.model_copy.call_args.kwargs["update"]["root_client"]

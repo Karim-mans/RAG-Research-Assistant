@@ -40,6 +40,17 @@ test("shows the evidence gap on its own line", () => {
   expect(screen.getByText("No figure for March.")).toBeInTheDocument();
 });
 
+test("says how many statements were left out, and nothing when none were", () => {
+  const { rerender } = render(<AnswerView askId="ask-1" answer={{ ...cited, left_out: 1 }} />);
+  expect(screen.getByText("1 statement was left out because a figure or date in it is not in the source it cites.")).toBeInTheDocument();
+  rerender(<AnswerView askId="ask-1" answer={{ ...cited, left_out: 2 }} />);
+  expect(screen.getByText("2 statements were left out because a figure or date in each is not in the source it cites.")).toBeInTheDocument();
+  for (const left_out of [0, undefined]) {
+    rerender(<AnswerView askId="ask-1" answer={{ ...cited, left_out }} />);
+    expect(screen.queryByText(/left out/)).not.toBeInTheDocument();
+  }
+});
+
 test("a refusal says no answer could be verified and why", () => {
   render(
     <AnswerView
@@ -52,13 +63,13 @@ test("a refusal says no answer could be verified and why", () => {
   expect(screen.getByText("No winter 2027 outlook.")).toBeInTheDocument();
 });
 
-test("a citation failure says its quotes could not be checked and shows no claims", () => {
+test("a citation failure says the answer did not match its sources and shows no claims", () => {
   render(
     <AnswerView
       askId="ask-1"
       answer={{ ...cited, kind: "citation_failure", claims: [], gap: null, message: "The model could not produce verifiable citations for this answer." }}
     />,
   );
-  expect(screen.getByRole("heading", { name: /quotes could not be checked/i })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "The answer did not match its sources, so it is not shown" })).toBeInTheDocument();
   expect(screen.queryByText("Stocks rose 5%.")).not.toBeInTheDocument();
 });
