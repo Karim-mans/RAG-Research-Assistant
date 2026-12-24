@@ -17,6 +17,7 @@ from .figures import is_figure_ref
 from .models import as_of_date, llm
 from .prompts import instructions
 from .states import AgentContext, State
+from .wording import held_claims
 
 
 MAX_RETRIEVALS = 4
@@ -200,13 +201,22 @@ def read(state: State, runtime: Runtime[AgentContext]):
 
 
 def finish(state: State, runtime: Runtime[AgentContext]):
-    """Return a cited answer or ask the model for one citation repair."""
+    """Return a cited answer or ask the model for one citation repair. A claim whose quotes are real but whose own
+    numbers, units or dates its sources do not give is left out of the answer (wording.held_claims); the repair is for an
+    answer with none left."""
     run = runtime.context.run
     call = state["messages"][-1].tool_calls[0]
+    run.left_out = []
     try:
         # A citation may move to a table passage no search returned; it joins the evidence, so the run saves it.
         draft, cited, moved = invoke_tool(tools.finish_answer, call, state, runtime.context)
         cited = screened(cited)
+        if draft.claims:
+            today = as_of_date(runtime.context.as_of).isoformat()
+            cited, run.left_out = held_claims(cited, {**state["evidence"], **moved}, today)
+            if not cited.claims:
+                raise ValueError("The cited sources do not give what these statements say. " + " ".join(
+                    f'"{each["statement"]}" lacks support for: {", ".join(each["missing"])}.' for each in run.left_out))
         answer = render(cited)
         if has_instruction_override(answer):
             raise ValueError("Return only research findings and supporting references.")
@@ -232,6 +242,9 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             return {"messages": [tool_reply(call, repair)], "trace": ["Requested a citation correction."]}
         run.outcome = "citation_failure"
         answer, cited = "The model could not produce verifiable citations for this answer.", None
+    note = "Finish answer."
+    if cited and run.left_out:
+        note += f" Statements left out for a figure or date their source does not give: {len(run.left_out)}."
     # Graph state holds the cited answer as a plain dict, as runs save it.
-    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": ["Finish answer."],
+    return {"answer": answer, "cited": cited and cited.to_dict(), "trace": [note],
             "evidence": moved if cited else {}}

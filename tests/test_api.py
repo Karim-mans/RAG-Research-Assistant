@@ -379,6 +379,7 @@ class ApiTests(ApiCase):
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
             "publisher": "U.S. Energy Information Administration (EIA), Today in Energy"}]}])
         self.assertEqual(answer["gap"], "No figure for March.")
+        self.assertEqual(answer["left_out"], 0)
         # run_question got the question, the configured index and the one collection the process holds.
         [(question, options)] = assistant.calls
         self.assertEqual((question, options["index"].name, options["collection"]),
@@ -484,6 +485,13 @@ class ApiTests(ApiCase):
 
 class SharedAnswerTests(ApiCase):
     """A shared answer is read from the run store by its ID: no run, no model call."""
+
+    def test_an_answer_says_how_many_statements_were_left_out_but_not_what_they_said(self):
+        missing = [{"statement": "Stocks rose 50%.", "missing": ["50%"]}]
+        client = self.client(FakeAssistant(replace(cited_run(), left_out=missing)))
+        response = self.finished(client, self.ask(client))
+        self.assertEqual(response.json()["answer"]["left_out"], 1)
+        self.assertNotIn("50%", response.text)
 
     def test_a_shared_answer_is_read_from_the_run_store_without_a_model_call(self):
         # A run saved by an earlier process: the fake assistant has no runs, so any call to it would fail.

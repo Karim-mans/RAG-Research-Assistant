@@ -4,7 +4,7 @@ import { ForecastExplorerPage } from "./ForecastExplorerPage";
 import index from "./fixtures/index.json";
 import series from "./fixtures/NGHHUUS.json";
 
-const claim = { statement: "Demand rose.", label: "Other supporting evidence", citations: [] };
+const claim = { statement: "Demand rose.", label: "Cites other sources", citations: [] };
 const answer = { kind: "answer", claims: [], cutoff: "2026-04-07", figures: [] };
 function open(query: string, enabled = true, failed = false, file: unknown = series,
   followUp: (() => Response) | null = null, first?: (url: string) => Response | undefined) {

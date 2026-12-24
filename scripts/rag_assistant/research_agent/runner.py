@@ -136,7 +136,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
         detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
-        trace=answer["trace"], tool_calls=answer["tool_calls"],
+        left_out=run.left_out or None, trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=shown_figures + list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
