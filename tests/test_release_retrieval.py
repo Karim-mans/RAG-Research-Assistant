@@ -47,6 +47,39 @@ class ReferenceMonthTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "YYYY-MM"):
             SearchFilters(reference_months=("January 2025",))
 
+    def test_an_edition_standing_in_for_a_later_one_is_searched_in_its_place_and_labelled_with_its_month(self):
+        # A replay of a day before ONS corrected its January bulletin (3): the edition readers had (6) stands in.
+        records = [edition(3, "ons", "2025-01", "UK consumer prices rose in January", published_on="2025-02-19"),
+                   edition(6, "ons", None, "UK consumer prices rose in January, first edition",
+                           published_on="2025-02-19")]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keywords, _ = tiny_index(root, records)
+        with closing(open_corpus(root / "archive.passages.sqlite3")) as db:
+            filters = SearchFilters("ons", reference_months=("2025-01",), stand_ins=((3, 6),))
+            self.assertEqual(filters.snapshot_ids(db), [6])
+            self.assertEqual(sorted(SearchFilters(published_through="2025-02-28", stand_ins=((3, 6),))
+                                    .snapshot_ids(db)), [6])
+            self.assertEqual(SearchFilters(stand_ins=((3, 6),)).snapshot_ids(db), [6])  # never unfiltered
+            self.assertEqual(sorted(SearchFilters("ons").snapshot_ids(db)), [3, 6])  # unchanged without stand-ins
+            # An offered copy this index does not hold never takes a document out of its search.
+            self.assertEqual(SearchFilters("ons", reference_months=("2025-01",), stand_ins=((3, 99),))
+                             .snapshot_ids(db), [3])
+        # An offered copy keeps a month of its own; only an untagged one borrows the replaced copy's.
+        self.assertEqual(SearchFilters(stand_ins=((3, 6), (4, 5))).periods({3: "2025-01", 4: "2025-06", 5: "2025-05"}),
+                         {3: "2025-01", 4: "2025-06", 5: "2025-05", 6: "2025-01"})
+        collection = Mock()
+        collection.count.return_value = 2
+        collection.query.return_value = {"ids": [["ons:6:hash:1"]], "documents": [["first edition"]],
+                                         "metadatas": [[{"snapshot_id": 6, "source_id": "ons"}]], "distances": [[0.2]]}
+        result = hybrid_search(collection, "consumer prices January", keywords, filters=filters)
+        self.assertEqual(collection.query.call_args.kwargs["ids"], ["ons:6:hash:1"])
+        self.assertEqual([hit.id for hit in result.keyword], ["ons:6:hash:1"])
+        self.assertEqual({hit.metadata["reference_period"] for hit in result.fused}, {"2025-01"})
+
+    def test_a_vector_only_search_refuses_stand_ins_it_cannot_apply(self):
+        with self.assertRaisesRegex(ValueError, "keyword index"):
+            hybrid_search(Mock(), "consumer prices", None, filters=SearchFilters(stand_ins=((3, 6),)))
+
     def test_hybrid_search_stays_within_the_edition_and_labels_its_month(self):
         collection = Mock()
         collection.count.return_value = 5

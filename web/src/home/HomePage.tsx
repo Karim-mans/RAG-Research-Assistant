@@ -1,12 +1,12 @@
 // The site's front page: the last energy briefing (once publishing is on), the newest outlook's biggest change, the
 // next three, and a box to ask a question. Opening it reads ready-made files and asks whether investigations are
 // available; a model runs only when a visitor asks or investigates.
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { News } from "../news/News";
-import { usePublication } from "../publication";
+import { useHas } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TOPICS } from "../topic/topics";
 import { AskBox } from "./AskBox";
@@ -55,14 +55,7 @@ export function HomePage() {
 /** The topic pages and the replay. There from the start, so nothing below them moves, and gone if this version of the
  * site's data turns out to have no forecast files, which all of them need. */
 function ForecastPages() {
-  const { has } = usePublication();
-  const [published, setPublished] = useState(true);
-  useEffect(() => {
-    let current = true;
-    has("index.json").catch(() => false).then((found) => current && setPublished(found));
-    return () => { current = false; };
-  }, [has]);
-  if (!published) return null;
+  if (useHas("index.json") === false) return null;
   return (
     <nav className="forecast-pages" aria-label="Forecast pages">
       <ul>

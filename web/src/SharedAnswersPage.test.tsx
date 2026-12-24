@@ -18,7 +18,7 @@ test("lists the shared answers in the API's order, newest first, each opening it
   expect(items.map((item) => within(item).getByRole("link").textContent)).toEqual([
     "Did prices fall?", "How did US gas stocks change?"]);
   expect(within(items[1]).getByRole("link")).toHaveAttribute("href", "/answers/ask%20old");
-  expect(items[0]).toHaveTextContent("2026-12-14");
+  expect(items[0]).toHaveTextContent("14 December 2026");
   expect(items[0]).toHaveTextContent("A follow-up to “Why did Brent change?”");
   expect(items[1]).not.toHaveTextContent("follow-up");
   expect(fetch).toHaveBeenCalledWith("/api/answers");
@@ -28,6 +28,7 @@ test("says so when nothing has been shared yet", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { answers: [] })));
   render(<SharedAnswersPage />);
   expect(await screen.findByText(/no answers have been shared yet/i)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Ask the Research Assistant" })).toHaveAttribute("href", "/ask");
 });
 
 test("an unreachable API shows an error", async () => {

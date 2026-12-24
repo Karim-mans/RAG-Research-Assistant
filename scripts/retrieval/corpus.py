@@ -27,6 +27,9 @@ class SearchFilters:
     A reference month is the period an edition reports on, such as the month of a CPI bulletin or of an outlook
     edition, which differs from the day it was published. Only editions tagged at export have one. Snapshots limit a
     search to those documents, such as one edition's report without its workbook. Publishers in `without` are left out.
+    `stand_ins` are (replaced, offered) snapshot pairs for a replay of a past day: the offered copy, the one readers
+    had that day, is searched wherever the replaced one (a bulletin corrected later, say) would have been, and an
+    untagged offered copy takes the replaced one's month. A pair whose offered copy this index lacks is ignored.
     """
 
     source_id: str | None = None
@@ -35,6 +38,7 @@ class SearchFilters:
     reference_months: tuple[str, ...] = ()
     snapshots: tuple[int, ...] = ()
     without: frozenset[str] = frozenset()
+    stand_ins: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self):
         for value in (self.published_from, self.published_through):
@@ -61,10 +65,21 @@ class SearchFilters:
         if self.without:
             conditions.append("source_id NOT IN (SELECT value FROM json_each(?))")
             values.append(json.dumps(sorted(self.without)))
-        if not conditions:
+        if not conditions and not self.stand_ins:
             return None
-        sql = "SELECT snapshot_id FROM releases WHERE " + " AND ".join(conditions)
-        return [row[0] for row in db.execute(sql, values)]
+        sql = "SELECT snapshot_id FROM releases" + (" WHERE " + " AND ".join(conditions) if conditions else "")
+        found = [row[0] for row in db.execute(sql, values)]
+        held = {row[0] for row in db.execute("SELECT snapshot_id FROM releases WHERE snapshot_id IN (SELECT value "
+                                             "FROM json_each(?))", (json.dumps([o for _, o in self.stand_ins]),))}
+        pairs = [(replaced, offered) for replaced, offered in self.stand_ins if offered in held]
+        replaced = {each for each, _ in pairs}
+        offered = [each for gone, each in pairs if gone in found]
+        return [each for each in found if each not in replaced and each not in offered] + list(dict.fromkeys(offered))
+
+    def periods(self, by_snapshot):
+        """The edition months by snapshot, an untagged offered copy labelled with the month of the one it replaces."""
+        return {**{offered: by_snapshot[replaced] for replaced, offered in self.stand_ins if replaced in by_snapshot},
+                **by_snapshot}
 
 
 def has_reference_months(db, source_id=None, without=frozenset()):

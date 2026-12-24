@@ -3,7 +3,13 @@ import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
 import { LoadProblem } from "./LoadProblem";
-import type { SourcesResponse } from "./types";
+import type { Source, SourcesResponse } from "./types";
+
+const SEARCH: Record<NonNullable<Source["search"]>, string> = {
+  yes: "can search its documents",
+  paused: "cannot search its documents at the moment",
+  no: "does not search it",
+};
 
 export function SourcesPage() {
   const [report, setReport] = useState<SourcesResponse | null>(null);
@@ -24,8 +30,15 @@ export function SourcesPage() {
           {report.sources.map((source) => (
             <li key={source.id} aria-label={source.publisher}>
               <h2>{source.publisher}</h2>
-              <p>Latest release: {source.latest_release ? longDate(source.latest_release) : "none yet"}</p>
-              <p>Checked through: {source.collected_through ? longDate(source.collected_through) : "none yet"}</p>
+              {source.not_shown && source.not_shown.length > 0 &&
+                <p><strong>Not shown at the moment: {source.not_shown.join("; ")}</strong></p>}
+              {source.shown && source.shown.length > 0 && <p>On the pages: {source.shown.join(" and ")}</p>}
+              {source.search && <p>Research Assistant: {SEARCH[source.search]}</p>}
+              {/* Both dates are of documents in the archive, which a source of figures or headlines alone has none of. */}
+              {source.search !== "no" && <>
+                <p>Latest release: {source.latest_release ? longDate(source.latest_release) : "none yet"}</p>
+                <p>Checked through: {source.collected_through ? longDate(source.collected_through) : "none yet"}</p>
+              </>}
               <p>Licence: {source.licence ?? "not recorded"}</p>
               {source.credit && <p className="credit">{source.credit}</p>}
               {source.terms_url && (

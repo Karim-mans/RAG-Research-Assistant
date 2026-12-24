@@ -247,8 +247,8 @@ def whole(path, day=None):
 
 def public_copy(record, allowed, *, withdrawn=None):
     """A version as its public file shows it. `withdrawn` is the current version's withdrawal, which every version's
-    copy shows in place of its text. Otherwise an item resting on a series not shown now (or on EIA's text while any of
-    EIA's series may not be quoted, as for the news list, scripts/deploy/permitted.py) is replaced by a notice, and
+    copy shows in place of its text. Otherwise an item resting on a series not shown now (or on the text of a publisher
+    that is no longer public, or on EIA's while any of its series may not be quoted, as for the news list, scripts/deploy/permitted.py) is replaced by a notice, and
     the document copies only the shown items quote are kept. The store keeps every item, so switching a series on
     again brings them back with the next publish."""
     shown = {key: value for key, value in record.items() if key not in PRIVATE}
@@ -271,12 +271,13 @@ def _withheld(item):
 
 
 def _may_show(item, documents, allowed):
-    """Whether every series the item's figures come from is shown, and EIA's text may be quoted if it quotes any."""
+    """Whether every series the item's figures come from is shown, every publisher it quotes is public, and EIA's text
+    may be quoted if it quotes any."""
     if not all(allowed.may("show", series) for series in series_of(item, allowed)):
         return False
     sources = {(documents.get(citation["document"]) or {}).get("source_id")
                for claim in item["claims"].values() for citation in claim["citations"] if citation.get("document")}
-    return allowed.may_all_eia("quote") or sources <= set(allowed.not_eia)
+    return sources <= allowed.public and (allowed.may_all_eia("quote") or sources <= allowed.not_eia)
 
 
 def series_of(item, allowed):

@@ -35,7 +35,7 @@ export function HowItWorksPage() {
             The archive keeps each edition, including the point where history ends and forecasts begin.
             For electricity and storage, the last months before an edition are often EIA’s own estimates. They are marked as
             such, and never count as what happened.</p>
-          <p>Python reads seven series from the spreadsheets and prepares the chart files in advance.
+          <p>Python reads each series from the spreadsheets and prepares the chart files in advance.
             It calculates changes and forecast errors without AI. Each value keeps its workbook, sheet and cell.</p>
           <a href="/sources">Sources</a>
         </section>
@@ -76,6 +76,22 @@ export function HowItWorksPage() {
           <p className="result">{results.Retrieval}</p>
           <a href={repo + "/blob/main/docs/evaluation.md"}>Evaluation guide</a>
           <a href={repo + "/blob/main/docs/evaluation-results.json"}>Scorecard</a>
+        </section>
+        <section>
+          <h2>What else the site shows</h2>
+          <p>The energy pages, such as <a href="/oil">Oil</a>, show EIA’s newest monthly forecast for each topic, how past
+            forecasts did by lead time, the latest daily or weekly prices where they may be shown, and news from official
+            publishers. The Economy pages, <a href="/inflation">Inflation</a> and <a href="/interest-rates">Interest rates</a>,
+            show official figures beside published forecasts and how past forecasts did, each with its source and date.</p>
+          <p>The <a href="/replay">Forecast replay</a> steps through the editions that forecast one month, showing only what
+            was known at each; what happened stays hidden until you ask.</p>
+          <p>The <a href="/briefings">Energy briefings</a> are one short account a day, written by AI from checked sources.
+            Every sentence is checked against the quotes it rests on, which are shown with it. A correction is shown with a
+            note, and on a quiet day the last briefing stays with its date.</p>
+          <p>News from official publishers is listed by plain rules, without AI. Headlines from other outlets are not checked
+            by this site and not used in its answers; each opens on the outlet’s own site. The news meter on the Oil and Gas
+            pages places the last complete week’s news attention and price movement among earlier weeks. It does not say that
+            news caused a move, and it appears only once enough weeks have been counted.</p>
         </section>
         <section>
           <h2>Limits of the record</h2>

@@ -37,7 +37,7 @@ class RegistryTests(unittest.TestCase):
         for entry in sources():
             self.assertIsInstance(entry.get("official"), bool, entry["id"])
         self.assertEqual({entry["id"] for entry in sources()} - official_publishers(),
-                         {"clew", "eco", "carbon", "guardian", "reuters"})
+                         {"clew", "eco", "carbon", "gdelt", "guardian", "reuters"})
 
     def test_a_briefing_may_draw_on_a_marked_outlet_without_making_it_official(self):
         self.assertEqual(briefing_outlets(), {"clew"})

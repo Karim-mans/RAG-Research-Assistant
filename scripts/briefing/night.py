@@ -13,7 +13,10 @@ is. A night with no item left that lost any that way never ends as if nothing pa
 checking when every such item was lost to money, as any stage that cannot be paid for is, and otherwise fails in
 checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
-skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
+skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
+when no research counts and the money left out or stopped a question. If a question also failed for another reason,
+such as a provider's outage, the night fails in research instead. After a capped or failed night the next one lists
+its stories again (what_is_new.NO_BRIEFING). A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
 and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
@@ -49,21 +52,20 @@ from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
 from . import checking, money, outlets, picking, research, writing
-from .nightly import NIGHTS
+from .nightly import DRAFTS, NIGHTS
 from .picking import figure_of
 
 FORMAT = "briefing-draft/1"
-DRAFTS = "drafts"
 
 
 @dataclass(frozen=True)
 class Models:
     """What the night calls. `pick`, `write`, `check` and `repair` take (instructions, input text) and return the
     model's raw text, writing at most their stage's MAX_OUTPUT_TOKENS; `research(question, **options)` is run_question
-    with the night's index and clients. Real ones meter each call against the night's spend (money.py), which
-    make_models is given. `check` and `repair` are the writer's own model (the spec keeps one model); without them no
-    item can be checked, so none is kept. `priced_as` is the provider's model the cap prices a call by. Tests pass
-    fakes."""
+    with the night's index and clients. The real ones (models.make_models) meter each call against the night's spend
+    (money.py), which make_models is given. `check` and `repair` are the writer's own model (the spec keeps one
+    model); without them no item can be checked, so none is kept. `priced_as` is the provider's model the cap prices a
+    call by. Tests pass fakes."""
     name: str
     pick: Callable[[str, str], str]
     write: Callable[[str, str], str]
@@ -71,6 +73,10 @@ class Models:
     check: Callable[[str, str], str] | None = None
     repair: Callable[[str, str], str] | None = None
     priced_as: str = ANSWER_MODEL
+
+
+class ResearchFailed(Exception):
+    """No question's research counts, and some of it failed: an outage, say, which is no word on the stories."""
 
 
 class CheckingFailed(Exception):
@@ -223,6 +229,13 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         found = {entry["pick"]: entry for entry in record["research"]}
         counted = [each for each in picks if each["id"] in found and found[each["id"]]["counts"]]
         if not counted:
+            unpaid = [each["reason"] for each in record["picking"]["skipped_for_money"]]
+            unpaid += [each["error"] for each in record["research"] if each["outcome"] == "capped"]
+            # As in checking: capped when money alone was in the way, failed when anything else was too.
+            if failed := research_problems(record["research"]):
+                raise ResearchFailed("; ".join(dict.fromkeys(failed + unpaid)))
+            if unpaid:
+                raise CapReached("; ".join(dict.fromkeys(unpaid)))
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
@@ -279,6 +292,10 @@ def checking_call(spend, models, call, max_output_tokens, usable):
                            inputs=(models.name,), usable=usable)
 
 
+def research_problems(researched):
+    return [f"research for {each['pick']} failed: {each['error']}" for each in researched if each["outcome"] == "failed"]
+
+
 def checking_problems(unchecked):
     return [f"checking {each['pick']} was not checked ({each['cause']}): {each['detail']}" for each in unchecked]
 
@@ -289,7 +306,9 @@ def finish(record, store, state, spend):
     record.pop("stage", None)
     save(store, record)
     found = record.get("research") or []
-    problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    problems = research_problems(found)
+    problems += [f"the money ran out during research for {each['pick']}: {each['error']}"
+                 for each in found if each["outcome"] == "capped"]
     problems += checking_problems((record.get("checking") or {}).get("unchecked", []))
     if state == "capped":
         problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")
