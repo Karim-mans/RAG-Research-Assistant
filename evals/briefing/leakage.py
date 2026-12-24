@@ -9,9 +9,10 @@ Every input of every call is read, whether or not the briefing used it:
     checking <pick>    what each check call received, for each version of the item
     repair <pick>      what the repair call received
 
-A document copy leaks when it was not available by the cutoff: the archive does not hold it, it is a changed copy first
-seen after the day, its level on the day is unknown, or it carries a correction notice dated after the day (or not
-dated at all). A figure leaks when its version was first seen after the day: a later version where an earlier one
+A document copy leaks when it was not available by the cutoff (copies.problems): the archive does not hold it, it is a
+changed copy first seen after the day, its level on the day is unknown, or it carries a correction notice dated after
+the day (or not dated at all). The day's searches leave out the same copies (copies.DayFilters), so one found here means
+that did not work. A figure leaks when its version was first seen after the day: a later version where an earlier one
 existed, or a value not seen by then at all. A later correction leaks wherever its text appears in any input, even if
 the briefing does not mention it, since an archived notice can carry its report's date and dates alone would miss it.
 
@@ -28,11 +29,12 @@ from contextlib import closing
 import json
 import sqlite3
 
-from scripts.ingestion.availability import UNKNOWN, _notice_day, changed_text_seen_on, snapshot_availability
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains
 from scripts.rag_assistant.research_agent.utils.figures import is_figure_ref
 from scripts.retrieval import refs
+
+from .copies import dated_copies, problems
 
 
 def leaks(records, corrections):
@@ -40,10 +42,11 @@ def leaks(records, corrections):
     correction's quote is looked for in every input."""
     found, unrecorded = [], []
     day = records.day.isoformat()
-    with closing(sqlite3.connect(f"file:{records.archive}?mode=ro", uri=True)) as db:
+    with (closing(sqlite3.connect(f"file:{records.archive}?mode=ro", uri=True)) as db,
+          closing(dated_copies(db)) as dated):
         for call, snapshots, figures, text in model_inputs(records, unrecorded):
             for snapshot in dict.fromkeys(snapshots):
-                if why := copy_problems(db, snapshot, records.day):
+                if why := problems(dated, snapshot, records.day):
                     found.append({"call": call, "what": "document copy", "item": f"snapshot {snapshot}", "why": why})
             for figure in figures:
                 if not figure.get("first_seen") or not figure.get("day"):
@@ -151,24 +154,6 @@ def candidate_text(corpus, candidates):
                     "SELECT text FROM passages WHERE snapshot_id = ? AND id LIKE ?",
                     (parsed.snapshot_id, f"%:{parsed.position}"))]
     return "\n".join(texts)
-
-
-def copy_problems(db, snapshot, day):
-    """Why a document copy was not available by the end of `day`; empty when it was."""
-    row = db.execute("SELECT document_json FROM snapshots WHERE id = ?", (snapshot,)).fetchone()
-    if row is None:
-        return ["the archive does not hold this copy"]
-    why = []
-    for notice in json.loads(row[0]).get("correction_notices") or []:
-        dated = _notice_day(notice)
-        if dated is None or dated > day.isoformat():
-            why.append(f"a correction notice dated {dated or 'at an unknown time'}")
-    seen = changed_text_seen_on(db, snapshot)
-    if seen and seen > day.isoformat():
-        why.append(f"a changed copy first seen on {seen}")
-    if not why and snapshot_availability(db, snapshot, day) == UNKNOWN:
-        why.append("not shown to be available by the cutoff (its level on the day is unknown)")
-    return why
 
 
 # The archive keeps a value under its feed's outlook series; a figure names its API series.

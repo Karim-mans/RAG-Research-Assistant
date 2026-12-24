@@ -3,8 +3,9 @@
 The setting is a file beside the bundles (on the data disk, like the series switched off), so no bundle, rollback,
 nightly run or deploy changes it. Publishing is on only when the file says exactly {"on": true}. A missing file, one
 that cannot be read, or anything else means off: a briefing is never made public by accident. Only Karim's explicit
-command turns it on (`python -m scripts.deploy briefings on`), and only for the nights after it: a trial made
-while it was off is never published. Turning it off stops new briefings; those already published stay.
+command turns it on (`python -m scripts.deploy briefings on`, refused until the final test, the nightly source coverage
+and ten trial nights allow it: scripts/deploy/briefing_ready.py), and only for the nights after it: a trial made while
+it was off is never published. Turning it off stops new briefings; those already published stay.
 """
 
 import json

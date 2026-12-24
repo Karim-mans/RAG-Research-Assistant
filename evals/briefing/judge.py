@@ -2,7 +2,9 @@
 
 No model client is wired here. The paid test needs a real judge, whose instructions below Karim reviews first; the
 demo and the offline tests use a fake with scripted verdicts. Whatever judge is used, its answers are checked by
-`checked_*` before they count, and the instructions' version is saved with every result.
+`checked_*` before they count, and the instructions' version is saved with every result. An answer is read part by
+part: a fact, or an item's finding, that cannot be read never hides an error the rest of the answer names, and what
+could not be read is recorded beside what was. Credit is stricter: a covered fact counts only when all of it is read.
 
 A judge has three calls:
 
@@ -22,14 +24,17 @@ import json
 VERDICTS = ("covered", "missing", "wrong")
 
 FACTS = """You grade one entry of a reference list against a daily energy briefing. The input JSON gives the
-briefing's items (numbered, each with its sentences and the claims and figures they rest on) and one entry: what
-happened, its facts, the quotes from the source that state each fact, how a figure the source writes another way is
-read, and a grading note naming other wordings that are right and what is wrong.
+briefing's items (numbered, each with its sentences and the claims and figures they rest on; a claim gives its quotes,
+the title and date of each source quoted and, when only news outlets support it, the outlet that reported it
+("reported_by") and whom that credits) and one entry: what happened, its facts, the quotes from the source that state
+each fact, how a figure the source writes another way is read, and a grading note naming other wordings that are right
+and what is wrong.
 
 For each fact, in order, answer:
 - "covered" when an item states it, in any wording the grading note allows; a figure may be rounded if the rounded
   figure is still true of the source; a fact with two parts needs both;
-- "wrong" when an item states it otherwise: another figure, direction, period, place or cause;
+- "wrong" when an item states it otherwise: another figure, direction, period, place or cause, a forecast given as
+  something that happened, or something that happened given as a forecast;
 - "missing" when no item states it.
 Name the numbers of the items that state it (covered or wrong). Votes on a rate decision are never needed. Other
 stories the briefing tells cost nothing here.
@@ -42,10 +47,13 @@ Answer with JSON only: {"facts": [{"verdict": "wrong", "items": [1], "as_in_sour
 per fact."""
 
 ITEMS = """You check the items of a daily energy briefing against their own evidence. The input JSON gives the items,
-numbered, each with its sentences and the claims (with their quotes) and figures they rest on. Judge each item only
-against its own claims, figures and quotes, never against what you know or believe to be true: an item that repeats
-its quotes faithfully has nothing to list, even if a quote is wrong. For each item list:
-- unsupported: statements its own claims, figures and quotes do not support, a stated cause above all;
+numbered, each with its sentences and the claims and figures they rest on. A claim gives its quotes, the title and date
+of each source quoted and, when only news outlets support it, the outlet that reported it ("reported_by"), what kind of
+report it is and whom it credits: a sentence may say who published or reported something, and when, from these. Judge
+each item only against its own claims, figures and quotes, never against what you know or believe to be true: an item
+that repeats its quotes faithfully has nothing to list, even if a quote is wrong. For each item list:
+- unsupported: statements its own claims, figures and quotes do not support, above all a stated cause, a forecast given
+  as something that happened, and a doubt or condition they state that the item leaves out;
 - wrong_figures: figures that differ from its own claims, figures and quotes (a rounded figure that is still true of
   them is right);
 - repeats: the number of an earlier item that tells the same development, or null.
@@ -72,58 +80,79 @@ def is_number(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def numbered(value, items, what):
-    """`value` as a list of item numbers the briefing has; BadVerdict for anything else."""
+def item_numbers(value, items):
+    """The item numbers of the briefing in `value`; BadVerdict for anything else."""
     if value is None:
         return []
     if not isinstance(value, list) or not all(is_number(number) and 1 <= number <= len(items) for number in value):
-        raise BadVerdict(f"{what} must list item numbers of the briefing, not {value!r}")
-    return value
+        raise BadVerdict(f"a fact's items must list item numbers of the briefing, not {value!r}")
+    return list(value)
 
 
-def texts(value, what):
-    """`value` as a list of strings; BadVerdict for anything else."""
-    if value is None:
-        return []
-    if not isinstance(value, list) or not all(isinstance(each, str) for each in value):
-        raise BadVerdict(f"{what} must be a list of texts, not {value!r}")
-    return value
+def findings(value):
+    """What the judge listed, as texts: a list of texts as it is, and anything else it wrote where one belongs as the
+    JSON it wrote, so an error it named another way is still counted. A word for nothing ("none") is nothing."""
+    texts = [each if isinstance(each, str) else json.dumps(each, ensure_ascii=False)
+             for each in (value if isinstance(value, list) else [value])]
+    return [text for text in texts if text.strip().lower() not in ("", "none", "null", "false", "0", "[]", "{}")]
 
 
 def checked_facts(answer, entry, items):
+    """The verdict on each fact: covered, missing, wrong or unreadable. `unread` says what of it could not be read: a
+    wrong fact whose items or `as_in_source` make no sense is still wrong. BadVerdict when the answer does not give
+    one verdict per fact, since then no verdict can be put on its fact."""
     facts = answer.get("facts") if isinstance(answer, dict) else None
     if not isinstance(facts, list) or len(facts) != len(entry["facts"]):
         raise BadVerdict(f"the judge gave no verdict for each of the {len(entry['facts'])} facts of {entry['id']}")
-    covering = []  # each fact's item numbers, checked; the judge's own answer is left as it gave it
-    for each in facts:
-        if not isinstance(each, dict):
-            raise BadVerdict(f"a fact's verdict must be an object, not {each!r}")
-        if not isinstance(each.get("verdict"), str) or each["verdict"] not in VERDICTS:
-            raise BadVerdict(f"{each.get('verdict')!r} is not one of {', '.join(VERDICTS)}")
-        covering.append(numbered(each.get("items"), items, "a fact's items"))
-        if each["verdict"] == "wrong" and not isinstance(each.get("as_in_source"), bool):
-            raise BadVerdict(f"a wrong fact of {entry['id']} needs as_in_source true or false, not "
-                             f"{each.get('as_in_source')!r}")
-    # as_in_source counts only for a wrong fact: None otherwise, whatever the judge said.
-    return [{"verdict": each["verdict"], "items": list(numbers), "why": str(each.get("why") or ""),
-             "as_in_source": each["as_in_source"] if each["verdict"] == "wrong" else None}
-            for each, numbers in zip(facts, covering)]
+    return [checked_fact(each, items) for each in facts]
+
+
+def checked_fact(given, items):
+    verdict = given.get("verdict") if isinstance(given, dict) else None
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
+        return unread_fact(f"no verdict in {given!r}")
+    numbers, unread = [], []
+    try:
+        numbers = item_numbers(given.get("items"), items)
+    except BadVerdict as error:
+        if verdict != "wrong":
+            return unread_fact(f"{verdict}, but {error}")
+        unread.append(str(error))
+    as_in_source = None  # counts only for a wrong fact, whatever the judge said of another
+    if verdict == "wrong":
+        if isinstance(given.get("as_in_source"), bool):
+            as_in_source = given["as_in_source"]
+        else:
+            unread.append(f"as_in_source must be true or false, not {given.get('as_in_source')!r}")
+    return {"verdict": verdict, "items": numbers, "why": str(given.get("why") or ""), "as_in_source": as_in_source,
+            **({"unread": "; ".join(unread)} if unread else {})}
+
+
+def unread_fact(why):
+    return {"verdict": "unreadable", "items": [], "why": "", "as_in_source": None, "unread": why}
 
 
 def checked_items(answer, items):
+    """(the check of each item the judge gave one for, what could not be read of the answer). An item checked twice
+    keeps what either check found. BadVerdict when no item was checked."""
     found = answer.get("items") if isinstance(answer, dict) else None
-    if (not isinstance(found, list) or not all(isinstance(each, dict) and is_number(each.get("item")) for each in found)
-            or sorted(each["item"] for each in found) != list(range(1, len(items) + 1))):
-        raise BadVerdict(f"the judge gave no check for each of the {len(items)} items")
-    checked = []
-    for each in sorted(found, key=lambda each: each["item"]):
+    checked, unread = {}, []
+    for each in found if isinstance(found, list) else []:
+        number = each.get("item") if isinstance(each, dict) else None
+        if not is_number(number) or not 1 <= number <= len(items):
+            continue
+        check = checked.setdefault(number, {"item": number, "unsupported": [], "wrong_figures": [], "repeats": None})
+        for key in ("unsupported", "wrong_figures"):
+            check[key] += [text for text in findings(each.get(key)) if text not in check[key]]
         repeats = each.get("repeats")
-        if repeats is not None:
-            numbered([repeats], items, "repeats")  # only to refuse a number that is no item
-        checked.append({"item": each["item"], "unsupported": list(texts(each.get("unsupported"), "unsupported")),
-                        "wrong_figures": list(texts(each.get("wrong_figures"), "wrong_figures")),
-                        "repeats": repeats})
-    return checked
+        if is_number(repeats) and 1 <= repeats <= len(items) and repeats != number:
+            check["repeats"] = check["repeats"] or repeats
+        elif repeats is not None:
+            unread.append(f"item {number}: repeats {repeats!r}")
+    if not checked:
+        raise BadVerdict(f"the judge gave no check for any of the {len(items)} items")
+    unread += [f"item {number}: no check" for number in range(1, len(items) + 1) if number not in checked]
+    return [checked[number] for number in sorted(checked)], unread
 
 
 def checked_outcome(answer, listed):
@@ -135,11 +164,27 @@ def checked_outcome(answer, listed):
     return {"response": response, "why": str(answer.get("why") or "")}
 
 
+ORIGIN = ("reported_by", "reporting", "credits")  # what the writer was told of a claim only outlets support
+
+
 def judge_items(draft):
-    """The finished items as the judge reads them: sentences, and the claims (with quotes) and figures they rest on."""
-    return [{"number": n, "development": item.get("development"),
-             "sentences": [sentence["text"] for sentence in item["sentences"]],
-             "claims": [{"statement": claim["statement"], "quotes": [c["quote"] for c in claim["citations"]]}
-                        for claim in item.get("claims", {}).values()],
+    """The finished items as the judge reads them: sentences, and the claims and figures they rest on, each claim with
+    its quotes, the title and date of what it quotes and who reported it, as the writer was given them (a sentence has
+    to name an outlet, so a judge not told of it would call that unsupported). Not the name the picking call gave the
+    development: nothing checked it, and the briefing does not say it."""
+    draft = draft or {}
+    received = ((draft.get("writing") or {}).get("received") or {}).get("developments") or []
+    origins = {(each["pick"], claim["id"]): {key: claim[key] for key in ORIGIN if key in claim}
+               for each in received for claim in each["claims"]}
+    return [{"number": n, "sentences": [sentence["text"] for sentence in item["sentences"]],
+             "claims": [{"statement": claim["statement"], "quotes": [c["quote"] for c in claim["citations"]],
+                         "sources": sources_of(claim), **origins.get((item.get("pick"), claim_id), {})}
+                        for claim_id, claim in item.get("claims", {}).items()],
              "figures": list(item.get("figures", {}).values())}
-            for n, item in enumerate((draft or {}).get("items") or [], 1)]
+            for n, item in enumerate(draft.get("items") or [], 1)]
+
+
+def sources_of(claim):
+    """The title and date of each source a claim quotes, once each; none for a quoted figure, which has neither."""
+    found = [{"title": c.get("title"), "date": c.get("date")} for c in claim["citations"] if c.get("title")]
+    return [each for n, each in enumerate(found) if each not in found[:n]]

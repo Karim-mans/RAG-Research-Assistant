@@ -201,6 +201,17 @@ class LongListTest(unittest.TestCase):
         draft = {"picking": {"accepted": accepted}, "research": research}
         self.assertEqual(carried.answered_with_nothing(full, draft), {MOVE_ID, NEW_ID})
 
+    def test_a_document_two_picks_name_is_listed_again_while_one_of_them_got_no_answer(self):
+        accepted = [{"id": "pick-1", "rests_on": ["snapshot-41"]}, {"id": "pick-2", "rests_on": ["snapshot-41"]}]
+        nothing = {"pick": "pick-1", "outcome": "cited_answer", "counts": False}
+        full = listing(document(41, "eia_steo", "Outlook"), document(42, "ofgem", "Cap"))
+        for research, spent in (([nothing, {"pick": "pick-2", "outcome": "failed", "counts": False}], set()),
+                                ([nothing], set()),  # no money was left to ask the second
+                                ([nothing, {**nothing, "pick": "pick-2"}], {"snapshot-41"})):
+            with self.subTest(research=research):
+                draft = {"picking": {"accepted": accepted}, "research": research}
+                self.assertEqual(carried.answered_with_nothing(full, draft), spent)
+
     def test_a_list_whose_first_story_alone_does_not_fit_is_not_called_quiet(self):
         long = {**listing(*documents(2, title="x" * 200_000)), "figures": []}
         self.assertIs(carried.shortened(long, {}), long)
