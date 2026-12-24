@@ -760,6 +760,32 @@
       ]
     },
     {
+      "id": "gdelt",
+      "public_index": true,
+      "searched": false,
+      "official": false,
+      "licence": "Free to use with a citation and a link to the project",
+      "credit": "News figures: The GDELT Project (https://www.gdeltproject.org/)",
+      "publisher": "The GDELT Project",
+      "source_type": "Counts of online news",
+      "coverage": "The share of the news stories GDELT monitors that mention oil prices or natural gas, by week.",
+      "pilot_use": "The news meter on the Oil and Gas pages only; not indexed or searched. No title or article is kept.",
+      "archive_coverage": "Counts per day and week in a file of their own beside the bundles, not in the archive (docs/news-attention.md).",
+      "publication_and_updates": "One file a day of the previous day's news.",
+      "public_use": "Use is free with a citation and a link to the project. Only counts are shown.",
+      "terms_url": "https://www.gdeltproject.org/about.html",
+      "access": [
+        {
+          "role": "Daily counts",
+          "format": "Zipped CSV",
+          "url": "https://data.gdeltproject.org/gkg/filesizes",
+          "authentication": "No key",
+          "verification": "Read by the nightly run's news_attention step; no collector",
+          "usage": "The list of files. Each day's file is https://data.gdeltproject.org/gkg/YYYYMMDD.gkg.csv.zip."
+        }
+      ]
+    },
+    {
       "id": "carbon",
       "public_index": false,
       "official": false,

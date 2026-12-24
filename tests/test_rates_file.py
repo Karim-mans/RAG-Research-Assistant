@@ -163,6 +163,11 @@ class RatesFileTest(unittest.TestCase):
 STATEMENT = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{}a.htm"
 
 
+def goals_release():
+    """The archive's copy of the release of 22 August 2025, saved as a statement though it sets no rate."""
+    return json.loads((HELD / "monetary20250822a.json").read_text())
+
+
 class FederalReserveTest(unittest.TestCase):
     """The US part, from the statements and projection pages the archive holds (tests/fixtures/collectors/fed/held/)."""
 
@@ -239,6 +244,40 @@ class FederalReserveTest(unittest.TestCase):
         problems = write_rates(self.db, self.folder)
         self.assertRegex(problems[0], r"^US part: ValueError: The statement .*monetary20250129a\.htm has 0 decisions")
         self.assertEqual([p["country"] for p in json.loads((self.folder / "rates.json").read_text())["parts"]], ["uk"])
+
+    def test_the_release_on_longer_run_goals_is_no_rate_decision(self):
+        before = self.us()["rate"]
+        store_article(self.db, goals_release(), b"")
+        self.assertEqual(self.us()["rate"], before)
+
+    def test_a_yearly_reaffirmation_of_the_goals_is_left_out_too(self):
+        before = self.us()["rate"]
+        doc = goals_release()
+        # The headline and first sentence of the release of 28 January 2026 (monetary20260128b.htm).
+        doc["paragraphs"] = [
+            "January 28, 2026", 'Federal Open Market Committee reaffirms its "Statement on Longer-Run Goals and Monetary '
+            'Policy Strategy"', "For release at 2:00 p.m. EST",
+            "The Federal Open Market Committee, at its annual organization meeting this week, unanimously reaffirmed its "
+            '"Statement on Longer-Run Goals and Monetary Policy Strategy," often known as the consensus statement, which '
+            "articulates its approach to monetary policy."]
+        store_article(self.db, doc, b"")
+        self.assertEqual(self.us()["rate"], before)
+
+    def test_a_statement_that_only_mentions_the_goals_is_still_read_or_refused(self):
+        mention = "The Committee also reaffirmed its Statement on Longer-Run Goals and Monetary Policy Strategy."
+        doc = statements()[0]
+        doc["paragraphs"].append(mention)
+        store_article(self.db, doc, b"")
+        self.assertEqual([v["middle"] for v in self.us(statements_too=False)["rate"]["values"]], [4.375])
+        doc["paragraphs"] = [p.replace("decided to maintain", "decided to keep") for p in doc["paragraphs"]]
+        store_article(self.db, doc, b"")
+        self.assertRegex(write_rates(self.db, self.folder)[0], r"^US part: .* has 0 decisions")
+
+    def test_a_release_on_the_goals_that_also_speaks_of_the_target_range_is_refused_not_left_out(self):
+        doc = goals_release()
+        doc["paragraphs"].append("The Committee decided to keep the target range for the federal funds rate at 4 percent.")
+        store_article(self.db, doc, b"")
+        self.assertRegex(write_rates(self.db, self.folder)[0], r"^US part: .*monetary20250822a\.htm has 0 decisions")
 
     def test_projections_alone_or_statements_alone_give_a_us_part(self):
         self.assertIsNone(self.us(statements_too=False)["rate"])

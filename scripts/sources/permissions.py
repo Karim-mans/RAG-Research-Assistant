@@ -71,6 +71,11 @@ class Permissions:
         carried = [terms.id for terms in self.terms.values() if terms.explorer_series == series_id]
         return self.may("show", series_id) and bool(carried) and all(self.may("show", each) for each in carried)
 
+    def on_pages(self, series_id):
+        """Whether the pages may show a series now. One drawn beside an outlook series goes when that one does."""
+        carrier = self.may("show", series_id) and self.terms[series_id].explorer_series
+        return self.may("show", series_id) and (not carrier or self.shows_observations(carrier))
+
 
 class TakenOff(Exception):
     """Text that a piece of work had already read was taken off the site, so the work stops."""
