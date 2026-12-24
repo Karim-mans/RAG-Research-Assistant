@@ -104,7 +104,7 @@ function ForecastDates({ report }: { report: SourcesResponse }) {
       <h2 id="forecast-data-heading">Forecast data</h2>
       {!edition ? <p>Forecast data is unavailable for this release.</p> : <>
         <p className="outlook-edition">Latest EIA Short-Term Energy Outlook <strong><time dateTime={edition}>{monthName(edition)}</time></strong></p>
-        <h3>Latest observed</h3>
+        <h3>Latest observed (provisional)</h3>
         <dl>
           {observations.map(([code, label, frequency]) => {
             const day = dates?.[code];

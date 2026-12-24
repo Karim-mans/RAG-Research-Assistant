@@ -115,6 +115,7 @@ test("an outlook and its four observation dates stay distinct after a failed upd
   render(<SourcesPage />);
   const panel = await screen.findByRole("region", { name: "Forecast data" });
   expect(panel).toHaveTextContent("March 2026");
+  expect(within(panel).getByRole("heading", { name: "Latest observed (provisional)" })).toBeVisible();
   for (const [label, day] of [
     [/Henry Hub natural gas/, "8 April 2026"],
     [/Brent crude oil/, "9 April 2026"],
