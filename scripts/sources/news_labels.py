@@ -31,7 +31,7 @@ TOPICS = ("oil", "gas", "electricity", "renewables")
 REGIONS = ("us", "uk", "global")
 
 # Every publisher in the news list needs its country here.
-HOME = {"eia_news": "us", "eia_steo": "us", "eia_weekly": "us", "bls": "us", "fed": "us",
+HOME = {"eia_news": "us", "eia_steo": "us", "eia_gas_storage": "us", "eia_petroleum": "us", "bls": "us", "fed": "us",
         "ons": "uk", "ofgem": "uk", "desnz": "uk", "commons_library": "uk"}
 
 # The publishers whose opening words say what an item is about: EIA's articles and weekly reports start with the news,
@@ -39,7 +39,7 @@ HOME = {"eia_news": "us", "eia_steo": "us", "eia_weekly": "us", "bls": "us", "fe
 # central banks open with housekeeping or name energy only as one price among many, and the price cap and outlook files
 # open with a cover page. EIA's articles also have summaries written by a model: they are not used, because the labels
 # would then rest on a model's choice of words and not on the publisher's.
-OPENS_WITH_THE_NEWS = frozenset({"eia_news", "eia_weekly", "desnz"})
+OPENS_WITH_THE_NEWS = frozenset({"eia_news", "eia_gas_storage", "eia_petroleum", "desnz"})
 OPENING_LENGTH = 500  # characters, so that a person checking the rules can be shown all they read
 NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|corrected|reposted)\b", re.I)
 

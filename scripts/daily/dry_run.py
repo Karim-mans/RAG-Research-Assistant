@@ -1,7 +1,7 @@
 """Show what collecting a source would bring in, before it runs for real: each file with its size, the documents, their
 passages, tokens and embedding cost, beside what an existing archive holds.
 
-    uv run python -m scripts.daily.dry_run eia_weekly --folder /tmp/eia-weekly --beside data/eia.sqlite3
+    uv run python -m scripts.daily.dry_run eia_gas_storage --folder /tmp/gas-storage --beside data/eia.sqlite3
 
 It asks the publisher for the same pages as a real run and goes through the same licence gate, but saves into a new
 folder: an archive of its own and every reply as it came, so that a page in an unexpected form can be read and kept
