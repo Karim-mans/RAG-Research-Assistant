@@ -7,6 +7,7 @@ import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
+import { Part } from "../Part";
 import { dayName, dollars, kind, lines, monthName, monthsBetween, outcomes } from "./model";
 import type { Edition, Observation, Outcome, PeriodForecast } from "./types";
 
@@ -84,7 +85,11 @@ function axisMonths(months: string[], xOf: (month: string) => number, every: num
   return fits ? named : axisMonths(months, xOf, every === 6 ? 12 : every + 12);
 }
 
-export function ForecastChart({
+export function ForecastChart(props: Props) {
+  return <Part name="This chart"><Chart {...props} /></Part>;
+}
+
+function Chart({
   editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], recent, published,
   monthEnd = false, periods = [], missing = [], name, unit, selected, onSelect, height = 380, format = dollars,
   axis = (v) => `$${v}`, range,

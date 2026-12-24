@@ -17,8 +17,8 @@ Parameters:
     MinValue: 15
     MaxValue: 200
     Description: GB on the data disk (two index bundles, a bundle download or the daily run's new bundle, the archive
-      with its corpus, keyword index and 7 daily copies, the vector store, 2 GB of swap for the daily run, saved
-      runs and feedback; about 24 GB at the daily run's peak). It can only grow; deploy/aws/site.sh grow-disk then
+      with its corpus, keyword index and 7 daily copies, the vector store, 4 GB of swap for the daily run, saved
+      runs and feedback; about 37 GB at the daily run's peak). It can only grow; deploy/aws/site.sh grow-disk then
       grows the file system.
   SystemVolumeSize:
     Type: Number

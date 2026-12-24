@@ -23,7 +23,7 @@ from tests.test_checked_figures import FIGURES
 from tests.test_cutoff import response
 
 VALUE = "3.8722"
-EIA = frozenset({"eia_news", "eia_steo", "eia_weekly"})
+EIA = frozenset({"eia_news", "eia_steo", "eia_gas_storage", "eia_petroleum"})
 PRICE = f"Gas-fired power plants then pay ${VALUE} per MMBtu for electricity generation."
 OFGEM = "Electricity generation costs feed into the price cap."
 
@@ -132,13 +132,13 @@ class WhatIsWithheldTests(unittest.TestCase):
             self.assertEqual(listed, set(PUBLISHERS) - withheld - {"boe"})  # never public
 
     def test_an_eia_publisher_added_later_is_withheld_with_no_list_to_edit_and_others_stay_readable(self):
-        added = {"eia_weekly": "Weekly petroleum status and gas storage reports",
+        added = {"eia_coal": "Weekly coal production reports",
                  "gas_storage": "U.S. Energy Information Administration (EIA), Weekly Natural Gas Storage Report",
                  "desnz": "UK Department for Energy Security and Net Zero (DESNZ)"}
         with tempfile.TemporaryDirectory() as root, patch.dict(PUBLISHERS, added):
             self.assertEqual(permissions(root).withheld_publishers(), frozenset())
             switch(root, ["BREPUUS"], off=True)
-            self.assertEqual(permissions(root).withheld_publishers(), EIA | {"eia_weekly", "gas_storage"})
+            self.assertEqual(permissions(root).withheld_publishers(), EIA | {"eia_coal", "gas_storage"})
 
     def test_every_eia_source_in_the_registry_but_its_data_api_is_withheld(self):
         # A source with documents but no name in PUBLISHERS would be searched without being withheld.
@@ -236,9 +236,9 @@ class ResearchRunTests(OfflineCase):
         self.assertEqual(saved.outcome, "cited_answer")
         self.assertNotIn(VALUE, self.seen() + str(saved.to_row()))
         self.assertIn(OFGEM, self.seen())
-        self.assertIn("eia_news, eia_steo, eia_weekly is not available", self.seen())
+        self.assertIn("eia_gas_storage, eia_news, eia_petroleum, eia_steo is not available", self.seen())
         self.assertNotIn("eia_steo 2025-03", self.seen())  # nor does the prompt send it to the latest outlook
-        self.assertEqual(saved.to_row()["withheld"], ["eia_news", "eia_steo", "eia_weekly"])
+        self.assertEqual(saved.to_row()["withheld"], sorted(EIA))
 
     def test_with_every_series_on_the_prompt_and_the_saved_run_are_as_they_were(self):
         rows, prompts = [], []
@@ -275,7 +275,7 @@ class ResearchRunTests(OfflineCase):
                          withheld=self.off_once_the_search_is_done())
         self.assertEqual(saved.outcome, "cited_answer")
         self.assertNotIn(VALUE, self.seen())
-        self.assertEqual(saved.withheld, ["eia_news", "eia_steo", "eia_weekly"])
+        self.assertEqual(saved.withheld, sorted(EIA))
 
     def test_a_passage_read_before_the_switch_cannot_be_expanded_after_it(self):
         with self.assertRaises(TakenOff):

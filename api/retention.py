@@ -4,7 +4,8 @@ The Privacy page promises it (decisions Q55). Past the cutoff the job removes th
 the question and reason of feedback events. Each whole UTC day before the cutoff is then kept only as the dashboard's
 figures for it (day_totals) and its rows are deleted, anonymous visitor IDs included (Karim, 2026-12-14), so the
 dashboard's figures for an old day are unchanged but a visitor back after 90 days counts as new. Shared answer links stay up after 90 days (Karim,
-2026-12-14), so a cited answer's saved run is kept; the API serves the job once a day (api/__main__.py).
+2026-12-14), so a cited answer's saved run is kept, unless it was taken down (api/shared.py); the API serves the job once
+a day (api/__main__.py).
 
 MCP calls (api/mcp.py) are rolled up the same way, into their own day figures (mcp_day_totals); they hold no text.
 
@@ -98,8 +99,8 @@ def roll_up_old_mcp_days(path: Path, first_kept: str) -> int:
 
 
 def reduce_run_store(path: Path, before: str, now: datetime) -> dict:
-    """The run store's side: a run no share link can open (a refusal, a failed run) is deleted, while a cited
-    answer's is kept so its link still opens; feedback keeps its outcome but loses its reason and the investigator's record; the
+    """The run store's side: a run no share link can open (a refusal, a failed run, an answer taken down) is deleted,
+    while any other cited answer's is kept so its link still opens; feedback keeps its outcome but loses its reason and the investigator's record; the
     investigator's folders beside the store, copies of runs and diagnoses, are deleted once untouched for 90 days."""
     removed = {"runs": 0, "feedback_reasons": 0, "investigations": 0}
     if not path.is_file():
@@ -110,7 +111,7 @@ def reduce_run_store(path: Path, before: str, now: datetime) -> dict:
         old = [ask_id for (ask_id,) in db.execute("SELECT id FROM runs WHERE asked_at < ? AND status != 'running'",
                                                    (before,))]
         # Deleted rather than emptied, so its ID reads as unknown, like any link that never existed.
-        unshareable = [(ask_id,) for ask_id in old if shared_view(store.get(ask_id)) is None]
+        unshareable = [(entry.id,) for entry in map(store.get, old) if entry.hidden or shared_view(entry) is None]
         removed["runs"] = db.executemany("DELETE FROM runs WHERE id = ?", unshareable).rowcount
         removed["feedback_reasons"] = db.execute(
             "UPDATE feedback SET reason = '', investigation = NULL, error = NULL WHERE given_at < ? "

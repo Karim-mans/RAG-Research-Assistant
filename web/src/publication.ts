@@ -162,5 +162,7 @@ export function useFeed<T extends object>(name: string, format: string, list: ke
   const { data, error } = useFile<T & { format?: string }>(usePublication().load, name);
   if (error) return error instanceof NotPublished ? "missing" : "failed";
   if (data === undefined) return "loading";
-  return data?.format === format && Array.isArray(data[list]) && typeof data[date] === "string" ? { data } : "failed";
+  const entries = data?.[list];
+  return data?.format === format && Array.isArray(entries) && entries.every(each => each && typeof each === "object")
+    && typeof data[date] === "string" ? { data } : "failed";
 }
