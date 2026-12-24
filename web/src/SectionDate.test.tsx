@@ -92,6 +92,35 @@ test("without a status file or change dates, the section shows the date its file
   expect(line).toHaveTextContent(/^Last change 20 December 2026$/);
 });
 
+test.each([["/inflation", "inflation"], ["/interest-rates", "rates"]])("%s says under each country how its own sources went", async (path, page) => {
+  const uk = { state: "failed", checked_at: "2026-12-18T20:00:00Z", changed_at: "2026-11-19T04:40:00Z" };
+  const us = { state: "updated", checked_at: CHECKED, changed_at: CHECKED };
+  const whole = { state: "partly_updated", checked_at: CHECKED, changed_at: CHECKED };
+  const dates = (runs: Record<string, typeof uk>) => Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, run.changed_at]));
+  const open = async (runs: Record<string, typeof uk>) => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const name = url.split("/").at(-1)!;
+      const found = url === "/api/status.json" ? { format: "section-status/1", sections: runs } :
+        name === "current.json" ? { version: "one" } :
+        name === "sections.json" ? { format: "section-dates/1", changed: dates(runs) } :
+        name === `${page}.json` ? INDEX[`./forecast/fixtures/${name}`] : null;
+      return found ? Response.json(found) : new Response(null, { status: 404 });
+    });
+    openPublication();
+    const shown = render(<Site path={path} />);
+    const lines = [];
+    for (const name of ["United Kingdom", "United States"]) lines.push((await (await section(name)).findByText(/Last change/)).textContent);
+    shown.unmount();
+    return lines;
+  };
+  expect(await open({ [page]: whole, [`${page}_uk`]: uk, [`${page}_us`]: us })).toEqual([
+    "Late Its sources have not been checked for more than 36 hours. Last change 19 November 2026 · Last checked 18 December 2026, 20:00 UTC",
+    "Updated Last change 20 December 2026 · Last checked 20 December 2026, 03:52 UTC"]);
+  // Files from before each country had its own entry: both show the page's.
+  const both = "Partly updated Some of its sources could not be checked. Last change 20 December 2026 · Last checked 20 December 2026, 03:52 UTC";
+  expect(await open({ [page]: whole })).toEqual([both, both]);
+});
+
 /** The tab goes out of view and comes back `minutes` later. */
 function comeBack(minutes: number) {
   vi.setSystemTime(Date.now() + minutes * 60 * 1000);

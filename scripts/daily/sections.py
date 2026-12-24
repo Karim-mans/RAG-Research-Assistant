@@ -74,6 +74,8 @@ class Section:
     sources: Callable
     # Where files from before there were change dates say when they were made: (file, field). None for a newer section.
     built_field: tuple[str, str] | None = None
+    # The section of the whole page, for one country's part of it.
+    page: str | None = None
     # Kept outside the bundles, so no bundle dates it and it is published by its own step, whatever the switch does.
     outside_bundles: bool = False
 
@@ -94,12 +96,32 @@ SECTIONS = {
     "briefing": Section(lambda folder: None, set, outside_bundles=True),
 }
 
+UK_SOURCES = frozenset({"ons", "boe_database", "hmt_forecasts"})  # an Economy page's others are its US part's
+
+
+def _country(page, file, country):
+    """One country's part of an Economy page. The two rest on different publishers and are built apart, so each has dates
+    and a state of its own, which the page shows under that country's heading. The whole page's section stays for a tab
+    opened before there were these."""
+    def content(folder):
+        return next((part for part in _read(folder / file).get("parts", ()) if part["country"] == country), None)
+
+    def sources(names):
+        behind = SECTIONS[page].sources(names)
+        return behind & UK_SOURCES if country == "uk" else behind - UK_SOURCES
+
+    return Section(content, sources, page=page)
+
+
+SECTIONS |= {f"{page}_{country}": _country(page, file, country)
+             for page, file in (("inflation", INFLATION), ("rates", RATES)) for country in ("uk", "us")}
+
 
 def change_dates(folder):
     """When each section in a bundle's folder last changed; None where nothing says. A section kept outside the bundles
-    has no date there."""
+    has no date there. In files from before the countries had their own, each part has its page's."""
     folder, saved = Path(folder), _read(Path(folder) / DATES).get("changed", {})
-    return {name: saved.get(name) or (_read(folder / section.built_field[0]).get(section.built_field[1])
+    return {name: saved.get(name, saved.get(section.page)) or (_read(folder / section.built_field[0]).get(section.built_field[1])
                                       if section.built_field and section.content(folder) else None)
             for name, section in SECTIONS.items() if not section.outside_bundles}
 
@@ -127,6 +149,12 @@ def _state(published, changed, collected, failed, before):
     return "nothing_new" if collected else before or "nothing_new"
 
 
+def _kept(name, section, changed, not_rebuilt):
+    """Whether a section was kept as it was. The run names only the page when one of its countries could not be built and
+    the other could: a part that changed was built, and one that did not may be the one that was kept."""
+    return name in not_rebuilt or (section.page in not_rebuilt and name not in changed)
+
+
 def write_status(public, served, *, added, checked_at, published, changed=frozenset(), not_rebuilt=frozenset(),
                  held=frozenset()):
     """Say how the run went for each section. `added` is what each source gave or its error, `checked_at` when they
@@ -140,12 +168,13 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
     before, dates = _read(public / STATUS).get("sections", {}), change_dates(served)
     sections = {}
     for name, section in SECTIONS.items():
-        sources, last = section.sources(set(added)), before.get(name, {})
+        sources, last = section.sources(set(added)), before.get(name, before.get(section.page, {}))
         failed = {source for source in sources if "error" in added[source]}
         collected = sources - failed
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
-            "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,
+            "state": "held" if name in held else _state((published or section.outside_bundles)
+                                                        and not _kept(name, section, changed, not_rebuilt),
                                                         name in changed, collected, failed, last.get("state")),
             # A held section names the run that held it, so a page can say which night wrote nothing.
             "checked_at": checked_at if collected or name in held else last.get("checked_at"),

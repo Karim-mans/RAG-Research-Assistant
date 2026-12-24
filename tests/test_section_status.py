@@ -103,7 +103,8 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight,
-                          "inflation": good, "rates": None})  # no Bank Rate collected in these nights
+                          "inflation": good, "inflation_uk": None, "inflation_us": good,
+                          "rates": None, "rates_uk": None, "rates_us": None})  # no Bank Rate collected in these nights
         self.assertEqual(self.section("inflation"), ("partly_checked", tonight, good))  # the ONS was read, EIA's outlook not
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
@@ -180,7 +181,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
 
     def test_a_country_whose_copy_cannot_be_read_keeps_its_served_part_and_the_other_is_rebuilt(self):
         self.collect_inflation()
-        self.first_night()
+        good = self.first_night()
         served = self.inflation()["parts"]
         self.workbook("2026-12", "2026-12-08", [2.] * 13)
         with patch("scripts.economy.inflation.uk_figures", side_effect=ValueError("another series")):
@@ -189,6 +190,9 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertIn("another series", json.dumps(record))
         uk, us = self.inflation()["parts"]
         self.assertEqual((uk, us["outlook"]["edition"]), (served[0], "2026-12"))
+        # Each country says so for itself, with the date of its own last change.
+        self.assertEqual(self.section("inflation_uk"), ("failed", "2026-12-15T03:30:00Z", good))
+        self.assertEqual(self.section("inflation_us"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
         with closing(sqlite3.connect(self.paths.archive)) as db:
             store_article(db, {"source": "bls", "title": "CUUR0000SA0", "url": "https://api.bls.gov/x", "published_on": None,
                                "metadata": {"document_id": "file:bls:x", "document_type": "source_file"}}, b"{}")
@@ -272,9 +276,34 @@ daily.run(steps)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None,
-                          "inflation": good, "rates": None})
+                          "inflation": good, "inflation_uk": None, "inflation_us": good,
+                          "rates": None, "rates_uk": None, "rates_us": None})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
+
+    def test_a_country_whose_publisher_refuses_us_is_not_checked_though_the_other_is(self):
+        self.collect_inflation()
+        good, last = self.first_night(), "2026-12-16T03:30:00Z"
+        self.collectors.fail = "ons"  # the only one of the UK part's publishers in these nights
+        for day in (15, 16):
+            self.assertEqual(self.night(day, sources=("eia_news", "ons", "eia_steo"))["status"], "partial")
+        self.assertEqual(self.section("inflation_uk"), ("failed", good, good))  # so a page calls it late in time
+        self.assertEqual(self.section("inflation_us"), ("nothing_new", last, good))
+        self.assertEqual(self.section("inflation"), ("partly_checked", last, good))
+
+    def test_the_countries_start_from_their_pages_dates_in_files_from_before_they_had_their_own(self):
+        self.collect_inflation()
+        good = self.first_night()
+        for path, key in ((self.paths.public / "status.json", "sections"),
+                          (self.paths.bundle_root / "current" / "forecasts" / "sections.json", "changed")):
+            content = json.loads(path.read_text())
+            for name in ("inflation_uk", "inflation_us", "rates_uk", "rates_us"):
+                del content[key][name]
+            path.write_text(json.dumps(content))
+        self.collectors.fail = "ons"
+        self.assertEqual(self.night(15, sources=("eia_news", "ons", "eia_steo"))["status"], "partial")
+        self.assertEqual(self.section("inflation_uk"), ("failed", good, good))
+        self.assertEqual(self.section("inflation_us"), ("nothing_new", "2026-12-15T03:30:00Z", good))
 
     def test_a_bundle_from_before_there_were_change_dates_counts_from_its_build(self):
         good = self.first_night()

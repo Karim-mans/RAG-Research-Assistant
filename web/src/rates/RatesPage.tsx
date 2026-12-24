@@ -45,7 +45,7 @@ function UnitedKingdom({ part: { rate, forecasts }, notices }: { part: RatesUkPa
   return (
     <section className="topic-chart country" aria-labelledby="uk">
       <h2 id="uk">United Kingdom</h2>
-      <SectionDate section="rates" />
+      <SectionDate section="rates_uk" />
       {rate ? <UkRate rate={rate} forecasts={forecasts} credit={credit(rate.series_id)} />
         : <Absent id="IUDBEDR" notices={notices}>Bank Rate has not been collected yet.</Absent>}
       <h3>What independent forecasters expected</h3>
@@ -200,7 +200,7 @@ function UnitedStates({ part: { rate, projections }, notices }: { part: RatesUsP
   return (
     <section className="topic-chart country" aria-labelledby="us">
       <h2 id="us">United States</h2>
-      <SectionDate section="rates" />
+      <SectionDate section="rates_us" />
       <h3>Fed projections and the rate that followed</h3>
       {rate ? <UsRate rate={rate} credit={credit(rate.series_id)} />
         : <Absent id="FED_TARGET_RANGE" notices={notices}>The Federal Reserve’s statements have not been collected yet.</Absent>}

@@ -52,7 +52,7 @@ function UnitedKingdom({ part: { figures, forecasts }, notices }: { part: UkPart
   return (
     <section className="topic-chart country" aria-labelledby="uk">
       <h2 id="uk">United Kingdom</h2>
-      <SectionDate section="inflation" />
+      <SectionDate section="inflation_uk" />
       {figures ? <UkFigures figures={figures} forecasts={forecasts} credit={credit(figures.series_id)} />
         : <Absent id="D7G7" notices={notices}>The official UK figures have not been collected yet.</Absent>}
       <h3>What independent forecasters expected</h3>
@@ -157,7 +157,7 @@ function UnitedStates({ part: { figures, outlook, pce, pce_core, projections }, 
   return (
     <section className="topic-chart country" aria-labelledby="us">
       <h2 id="us">United States</h2>
-      <SectionDate section="inflation" />
+      <SectionDate section="inflation_us" />
       {official.length > 0 ? <LatestFigure country="US" latest={official[official.length - 1]} />
         : <Absent id="CUUR0000SA0" notices={notices}>The official US figures have not been collected yet.</Absent>}
       <p>

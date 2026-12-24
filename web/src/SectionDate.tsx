@@ -4,7 +4,8 @@ import { dayName } from "./chart/model";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
-type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "inflation" | "rates" | "briefing";
+type SectionName = "explorer" | "forecast_changes" | "new_documents" | "news" | "briefing"
+  | "inflation_uk" | "inflation_us" | "rates_uk" | "rates_us";
 
 // The publication's own dates, which a rollback brings back with the data.
 type ChangeDates = { format: string; changed: Record<string, string | null> };
@@ -36,13 +37,17 @@ function shownState({ state, checked_at, changed_at }: Run, changed: string | nu
   return state;
 }
 
+/** A section's entry in either file. In files from before each country had its own, that of its whole page. */
+const entryOf = <T,>(entries: Record<string, T> | undefined, section: SectionName): T | undefined =>
+  entries?.[section in entries ? section : section.replace(/_u[ks]$/, "")];
+
 /** How the last nightly run went for a section kept outside the publications (the briefing): its state as a page shows
  * it, late included, and when its sources were last checked. Undefined while the status loads, null when it names no
  * such section. */
 export function useSectionRun(section: SectionName): { state: string; checked_at: string | null } | null | undefined {
   const status = useFile<Status>(usePublication().status, "status.json");
   if (status.data === undefined && status.error === undefined) return undefined;
-  const run = status.data?.sections?.[section];
+  const run = entryOf(status.data?.sections, section);
   // No change date: such a section's data shows its own (a briefing its day), and no rollback moves it.
   return run ? { state: shownState(run, null), checked_at: run.checked_at } : null;
 }
@@ -63,8 +68,8 @@ export function SectionDate({ section, built = null, hidden = false }: { section
   const settled = [dates, status].every(({ data, error }) => data !== undefined || error !== undefined);
   // The line keeps its place while it loads, so nothing below it moves.
   if (!settled) return <p className="section-date" aria-hidden="true">&nbsp;</p>;
-  const changed = dates.data?.changed?.[section] ?? built;
-  const run = status.data?.sections?.[section];
+  const changed = entryOf(dates.data?.changed, section) ?? built;
+  const run = entryOf(status.data?.sections, section);
   const state = run && shownState(run, changed);
   const [label, note] = (state && !(hidden && state === "updated") && STATES[state]) || [];
   const facts = [
