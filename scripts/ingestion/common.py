@@ -61,11 +61,26 @@ class LeftAlone(RuntimeError):
 _closed = {}  # host: (when it may be asked again, by time.monotonic, and why not before)
 
 
+class _Limit:
+    """What one run may ask a publisher for: so many requests, tries again included, in so many seconds."""
+
+    def __init__(self, requests, seconds):
+        self.requests, self.seconds, self.count, self.started = requests, seconds, 0, time.monotonic()
+
+    def passed(self, wait=0):
+        """Why no request may be sent after waiting this long, or None if one may."""
+        if self.count >= self.requests:
+            return f"Stopped after {self.count} requests, the most one run may make"
+        if time.monotonic() - self.started + wait > self.seconds:
+            return f"Stopped after {self.seconds} seconds, the longest one run may take"
+        return None
+
+
 class _Waits:
-    """The waits of one source's collection between tries."""
+    """The waits of one source's collection between tries, and its limit on requests if it has one (limited)."""
 
     def __init__(self):
-        self.spent, self.over = 0, None
+        self.spent, self.over, self.limit = 0, None, None
 
     def check(self, url):
         until, reason = _closed.get(urlsplit(url).hostname, (0, None))
@@ -84,7 +99,11 @@ class _Waits:
         elif self.spent + seconds > ALL_WAITS:
             reason = self.over = (f"waiting for {host} came to more than the {_minutes(ALL_WAITS)} allowed for a source, "
                                   "so it is not asked again tonight")
+        elif self.limit and (passed := self.limit.passed(seconds)):
+            reason = self.over = passed
         else:
+            if self.limit:
+                self.limit.count += 1  # the try that follows
             self.spent += seconds
             if refused:
                 error.close()  # its connection need not stay open meanwhile
@@ -164,17 +183,17 @@ def paced(read, seconds):
 
 
 def limited(read, requests, seconds):
-    """Stop a run that asks a publisher for more than it should ever need. Checked before each request, so the last
-    one may end after the time is up."""
-    started, count = time.monotonic(), 0
+    """Stop a run that asks a publisher for more than it should ever need. Inside limited_waits, each time fetch tries
+    again counts too, and a wait that would pass the time is not begun. Checked before each request, so the last one
+    may end after the time is up."""
+    limit = _Limit(requests, seconds)
+    if waits := _waits.get():
+        waits.limit = limit
 
     def wrapped(url):
-        nonlocal count
-        if count >= requests:
-            raise RuntimeError(f"Stopped after {count} requests, the most one run may make")
-        if time.monotonic() - started > seconds:
-            raise RuntimeError(f"Stopped after {seconds} seconds, the longest one run may take")
-        count += 1
+        if passed := limit.passed():
+            raise RuntimeError(passed)
+        limit.count += 1
         return read(url)
 
     return wrapped
