@@ -246,6 +246,8 @@ class Steps:
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.notes:
+                self.added[source].update(noted(self.paths.records, self.today, source, run.notes))
             if run.not_collected:
                 self.added[source]["not_collected"] = run.not_collected
             if run.observations:
@@ -586,18 +588,38 @@ def clear_stale_staging(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def published_runs(records):
-    """The records of the runs that served their index, in no order. A run's record is saved before the next run
-    starts, so a run never finds itself."""
+def ended_runs(records):
+    """The records of the runs that ended, in no order. A run's record is saved before the next run starts, so a run
+    never finds itself."""
     found = []
     for path in Path(records).glob("*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if record.get("status") in PUBLISHED and record.get("ended_at"):
+        if record.get("ended_at"):
             found.append(record)
     return found
+
+
+def published_runs(records):
+    """The records of the runs that served their index, in no order."""
+    return [record for record in ended_runs(records) if record.get("status") in PUBLISHED]
+
+
+def noted(records, today, source, notes):
+    """What a source's collector wants seen, with the notice for the night's email. A note that stands is told once and
+    then each Monday, so that one that lasts for weeks does not make every night's email look the same."""
+    told = () if today.weekday() == 0 else last_notes(records, source)
+    new = [note for note in notes if note not in told]
+    return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
+
+
+def last_notes(records, source):
+    """What a source's collector noted when it was last read."""
+    reads = [(datetime.fromisoformat(record["ended_at"]), record["added"][source]) for record in ended_runs(records)
+             if "error" not in (record.get("added") or {}).get(source, {"error": None})]
+    return max(reads, key=lambda read: read[0])[1].get("notes", []) if reads else []
 
 
 def last_published(records):

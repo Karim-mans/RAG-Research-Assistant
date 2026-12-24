@@ -2,11 +2,12 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import cache
-from http.client import IncompleteRead
+from http.client import HTTPException, IncompleteRead
+import json
 from math import ceil
 from pathlib import Path
 import sqlite3
@@ -17,6 +18,7 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import BaseHandler, Request, build_opener
 
 from lxml import html
+from lxml.etree import LxmlError
 
 from scripts.ingestion.refusals import explain, without_key
 from scripts.ingestion.storage import store_article, store_asset
@@ -289,6 +291,11 @@ def extract_body(doc, roots):
     doc["links"] = list(references.values())
 
 
+def word_count(doc):
+    cells = (cell["text"] for table in doc["tables"] for row in table["rows"] for cell in row)
+    return sum(len(text.split()) for text in (*doc["paragraphs"], *cells))
+
+
 @dataclass
 class Collection:
     db: sqlite3.Connection
@@ -307,10 +314,62 @@ class Collection:
     not_collected: str | None = None
     # The last day the collector can vouch for, when that is before the window's end: a resume starts from it.
     complete_through: date | None = None
+    notes: list[str] = field(default_factory=list)  # what someone should look at, though nothing failed (note)
+    unreachable: bool = False  # a held page could not be reached, so no other is asked for again in this run
 
     def includes(self, day, since=None):
         """Whether the day is in the window, or in one that starts at `since` instead."""
         return (since or self.since) <= day <= self.until
+
+    def since_again(self, back):
+        """Where a resumed run starts when it also looks again at what came out up to `back` before it, which the
+        publisher may have corrected or listed late. A window asked for by hand stays as it is, and so does one that
+        starts after days left out, which nobody has read once."""
+        if not self.reconcile_since or self.not_collected:
+            return self.since
+        return max(self.since - back, self.reconcile_since)
+
+    def note(self, text):
+        """Tell whoever runs this something that does not fail the source. A nightly run emails it."""
+        print(text, flush=True)
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def renew(self, url, held, collect):
+        """Call `collect`, which reads this address and saves what it finds. Gives its result.
+
+        What the archive does not hold must be read, or the source fails and asks for it again on its next run. What it
+        holds (`held`) is only looked at again for a correction: if it cannot be read, the copy held stays, a note says
+        so, and the source goes on. Once a held page could not be reached, no other is asked for again in this run."""
+        if held and self.unreachable:
+            return None
+        try:
+            return collect()
+        except (OSError, HTTPException, RuntimeError, ValueError, LookupError, LxmlError) as error:
+            if not held:
+                raise
+            missing = isinstance(error, HTTPError) and error.code in (404, 410)
+            self.unreachable = isinstance(error, (OSError, HTTPException, RuntimeError)) and not missing
+            self.note(f"{url} could not be read again ({type(error).__name__}: {' '.join(str(error).split())[:200]}). "
+                      "The copy held stays.")
+            return None
+
+    def page(self, url, parse, *, since=None, unrevised=()):
+        """Read a page and save the document `parse` makes of its bytes, or nothing if it gives None. A page held is
+        renewed (renew), and one with less than half its words counts as unreadable: most likely it is an error page."""
+        held = self.db.execute("SELECT document_json FROM snapshots WHERE url = ? ORDER BY id DESC LIMIT 1",
+                               (url,)).fetchone()
+
+        def collect():
+            raw = self.read(url)
+            doc = parse(raw)
+            if doc is None:
+                return
+            if held and 2 * word_count(doc) < word_count(json.loads(held[0])):
+                raise ValueError("it has less than half the words it had")
+            self.save(doc, raw, unrevised=unrevised, since=since)
+
+        self.renew(url, held, collect)
 
     def save(self, doc, raw, unrevised=(), since=None):
         """Store the page; `unrevised` names fields whose change alone is not a publisher revision (store_article).

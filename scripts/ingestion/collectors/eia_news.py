@@ -1,8 +1,9 @@
 """Collect EIA Today in Energy articles from its dated archives or current RSS feed."""
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from functools import partial
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
 
@@ -11,6 +12,8 @@ from lxml import html
 from ..common import clean_text, endpoints, links, table_rows
 
 ARTICLE = "https://www.eia.gov/todayinenergy/detail.php"
+# How long an article is read again for a correction: about ten requests a night.
+READ_AGAIN = timedelta(days=14)
 
 
 def article_url(base, href):
@@ -49,12 +52,12 @@ def archive_articles(read, base, year):
 FIRST_ARTICLE_BY = 10
 
 
-def awaiting_first_article(run, urls, year):
+def awaiting_first_article(run, urls, year, since):
     """Whether an empty archive for a new year only means that EIA has published nothing in it yet: it is early January,
     last year's archive reads as before, and the feed has no article of the new year either."""
     if (run.until.year, run.until.month) != (year, 1) or run.until.day > FIRST_ARTICLE_BY:
         return False
-    if run.since.year == year:  # otherwise it was read just before this one
+    if since.year == year:  # otherwise it was read just before this one
         archive_articles(run.read, urls["Backfill"], year - 1)
     for item in feed_items(run.read, urls["Discover"]):
         stamp = item.findtext("pubDate", "")
@@ -65,19 +68,19 @@ def awaiting_first_article(run, urls, year):
     return True
 
 
-def archive_window(run, urls):
-    """Yield dated archive entries in the inclusive publication window."""
-    for year in range(run.since.year, run.until.year + 1):
+def archive_window(run, urls, since):
+    """Yield the dated archive entries from `since` to the window's end."""
+    for year in range(since.year, run.until.year + 1):
         try:
             entries = archive_articles(run.read, urls["Backfill"], year)
         except NoArticles:
-            if not awaiting_first_article(run, urls, year):
+            if not awaiting_first_article(run, urls, year, since):
                 raise
             # An empty list cannot show that nothing is missing: the next run looks at these days again.
             run.complete_through = date(year - 1, 12, 31)
             entries = []
         for entry in entries:
-            if run.since <= entry[0] <= run.until:
+            if run.includes(entry[0], since):
                 yield entry
 
 
@@ -260,18 +263,18 @@ def legacy_metadata(raw, url):
     return eia_metadata(doc, article_body(doc), url)
 
 
-def save_articles(run, entries):
+def save_articles(run, entries, since=None):
     for published, _, url in entries:
         try:
-            raw = run.read(url)
-            run.save(parse_article(raw, url, published), raw)
+            run.page(url, partial(parse_article, url=url, expected_date=published), since=since)
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"Failed to ingest {url}: {exc}") from exc
 
 
 def collect(run):
     """Collect articles from the dated yearly archives."""
-    save_articles(run, archive_window(run, endpoints("eia_news")))
+    since = run.since_again(READ_AGAIN)
+    save_articles(run, archive_window(run, endpoints("eia_news"), since), since)
 
 
 def recent(run):

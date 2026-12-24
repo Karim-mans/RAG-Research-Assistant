@@ -1,6 +1,7 @@
 """Federal Reserve FOMC statements, minutes and economic projections."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import partial
 import re
 from urllib.parse import urljoin
 
@@ -14,7 +15,22 @@ TITLES = {
 }
 
 
+# How long a release is read again, for a correction or for one the calendar listed late: about four requests a night.
+READ_AGAIN = timedelta(days=60)
+
+
+def release_page(raw, url, title, day, kind, meeting_day):
+    doc = document("fed", url, f"{title} — {meeting_day}", day, kind)
+    extract_body(doc, body(parse_html(raw), kind))
+    # Cloudflare re-encodes email links with a new key on every request, so keeping them would save
+    # an unchanged page as a new revision each time it is collected.
+    doc["links"] = [ref for ref in doc["links"] if "/cdn-cgi/l/email-protection" not in ref["url"]]
+    doc["meeting_ended_on"] = meeting_day.isoformat()
+    return doc
+
+
 def collect(run):
+    since = run.since_again(READ_AGAIN)
     archive = endpoints("fed")["Backfill"]
     meetings = parse_html(run.read(archive)).find_class("fomc-meeting")
     if not meetings:
@@ -35,20 +51,13 @@ def collect(run):
                 if not release:
                     raise ValueError(f"Missing release date for {url}")
                 day = datetime.strptime(release[1], "%B %d, %Y").date()
-            if not run.includes(day):
+            if not run.includes(day, since):
                 continue
-            raw = run.read(url)
-            page = parse_html(raw)
-            doc = document("fed", url, f"{title} — {meeting_day}", day, kind)
-            extract_body(doc, body(page, kind))
-            # Cloudflare re-encodes email links with a new key on every request, so keeping them would save
-            # an unchanged page as a new revision each time it is collected.
-            doc["links"] = [ref for ref in doc["links"] if "/cdn-cgi/l/email-protection" not in ref["url"]]
-            doc["meeting_ended_on"] = meeting_day.isoformat()
-            # Links are not what the Fed revises: the archive's copies still hold the email links dropped above, so
-            # comparing them would save every archived statement again on a backfill.
+            # Links are not what the Fed revises: the archive's copies still hold the email links that `release_page` drops,
+            # so comparing them would save every archived statement again on a backfill.
             # The cost: a page whose only change is a link is not saved again.
-            run.save(doc, raw, unrevised=("links",))
+            run.page(url, partial(release_page, url=url, title=title, day=day, kind=kind, meeting_day=meeting_day),
+                     since=since, unrevised=("links",))
 
 
 def body(page, kind):
