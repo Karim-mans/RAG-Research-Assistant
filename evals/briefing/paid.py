@@ -57,8 +57,8 @@ from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
 from .reference import HERE
-from .run import (JUDGE_SPEND, NIGHTLY, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
-                  recent_archive, saved_nights, score_part)
+from .run import (JUDGE_SPEND, NIGHTLY, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, checksums, key_refused,
+                  load_part, recent_archive, saved_nights, score_part)
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
@@ -531,17 +531,19 @@ def judge_calls(days):
     return per_kind * len(RUN_KINDS)
 
 
-def most_it_could_spend(part, *, judge_model, folder=HERE, repo, earlier=None, nightly=NIGHTLY):
+def most_it_could_spend(part, *, judge_model, folder=HERE, repo, earlier=None, nightly=NIGHTLY, archive=ARCHIVE,
+                        corpus=None):
     """What a pass of this part could spend at most, before anything is called; the part's refusals (run.load_part)
     are raised here. Every night counts at its whole $0.10: a restraint day's picking may still pick, and the night
     then goes on (quiet_result only reports it afterwards), and an empty day's list is known only once it is replayed,
     a list that is not quiet being briefed like any other. The judge counts at its most calls (judge_calls), each at
     its most (judge_call_most), even those whose answer is kept; without `judge_model` it is not priced (None). `lowest` is the smallest `--most` a
     pass may be given: one night and the judge's most. Nights taken from the result in `earlier` (run.saved_nights,
-    given back as `saved`) cost nothing again."""
+    given back as `saved`) cost nothing again; they must have read this `archive` and `corpus`."""
     days, version = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
     saved = saved_nights(earlier, part, days, model_name=ANSWER_MODEL, repo=repo, nightly=nightly,
-                         fingerprint=version["fingerprint"]) if earlier else None
+                         fingerprint=version["fingerprint"],
+                         read=checksums(archive, corpus or corpus_path(Path(archive)))) if earlier else None
     runs, calls = len(days) * len(RUN_KINDS), judge_calls(days)
     to_make = runs - (len(saved.runs) if saved else 0)
     nights = to_make * money.CAP
@@ -576,7 +578,7 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
     with archive_lock(archive):
         versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
         planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo, earlier=earlier,
-                                      nightly=nightly)
+                                      nightly=nightly, archive=archive, corpus=corpus)
         saved = planned["saved"]
         if saved:
             before, judged = saved.manifest.get("reported_versions") or {}, saved.manifest["judge"]

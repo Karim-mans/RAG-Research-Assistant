@@ -55,7 +55,8 @@ def unapproved(rules, instructions, model):
         ("judge model", model, APPROVED_JUDGE_MODEL)) if found != approved]
 
 
-COMPLETED = {"nights_made_again": "nights the provider had spoiled, made again",
+COMPLETED = {"nights_made_again": "nights that had lost a required story to the provider, or were answered by another "
+                                  "version of the model, made again",
              "nights_made_later": "nights that had never ended, made then",
              "answers_asked_again": "judge's answers that could not be read, asked for again"}
 
@@ -90,8 +91,8 @@ def test_problems(path, nightly):
         problems.append(f"the recorded test repeats an earlier one ({', '.join(repeats)}), and only the first counts")
     if told / required < PASS_MARK:
         ungraded = (f"; {unread} whose judge's answer could not be read and {lost} lost to the provider count as "
-                    "missed; the scorer's --from asks the judge again only for those answers and makes only the lost "
-                    "nights again") if unread or lost else ""
+                    "missed; the scorer's --from asks the judge again only for those answers and makes again only "
+                    "the nights that lost a story") if unread or lost else ""
         problems.append(f"the briefing told {told} of the {required} required stories the archive held "
                         f"({shown(told / required, PASS_MARK)}{ungraded}); the pass mark is {PASS_MARK:.0%}" + (f". {how}" if how else ""))
     if held / of < COVERAGE_MINIMUM:

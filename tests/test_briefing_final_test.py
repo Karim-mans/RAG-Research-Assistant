@@ -2,6 +2,7 @@
 invented days, with fake models and a fake judge. Nothing here reads the real test days, and nothing is paid for."""
 
 from contextlib import redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -15,7 +16,7 @@ import openai
 from evals.briefing import judge as judging, kept, publishing_record, reference
 from evals.briefing.demo import ScriptedJudge
 from evals.briefing.reference import Refused, approve
-from evals.briefing.run import PassStopped, saved_nights
+from evals.briefing.run import PassStopped, checksums, saved_nights
 from evals.briefing.score import counting
 from evals.briefing.final_test import LEDGER, FinalTests
 from scripts.deploy import briefing_ready
@@ -161,7 +162,8 @@ class FinalTestTests(unittest.TestCase):
     def saved(self, folder):
         days = json.loads((self.days / "held_out.json").read_text())["days"]
         return saved_nights(folder, "held_out", days, model_name="fake-model", repo=self.repo, nightly=NIGHTLY_IN_TESTS,
-                            fingerprint=reference.current_version(self.days)["fingerprint"])
+                            fingerprint=reference.current_version(self.days)["fingerprint"],
+                            read=checksums(self.archive, self.corpus))
 
     @staticmethod
     def manifest(result):
@@ -308,12 +310,34 @@ class FinalTestTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, f"{stopped.name} was scored on lists of the fingerprint"):
             self.final(stopped)
 
+    def test_a_readable_miss_stands_though_its_night_had_a_failed_rerank(self):
+        first = self.final(models_for=lambda *args: replace(self.models(*args), pick=lambda *asked: '{"picks": []}'))
+        self.assertEqual(self.manifest(first)["state"], "complete")
+        for night in first.glob("days/*/*/night.json"):
+            night.write_text(json.dumps(json.loads(night.read_text()) | {
+                "reranking": {"searches": 3, "failed": 1, "errors": ["503"]}}))
+        with unittest.mock.patch("evals.briefing.run.brief_day") as made:
+            finished = self.final(first)  # with models that would tell the story
+        made.assert_not_called()
+        for result in (first, finished):
+            own = json.loads((result / "scores.json").read_text())["runs"]["archive"]["recall"]["own"]
+            self.assertEqual((own["hit"], own["of"]), (0, 2))
+
+    def test_a_story_the_provider_lost_in_a_night_nobody_judged_is_found_by_judging_it(self):
+        stopped = self.final(models_for=self.spoiled(("2026-06-16", "archive")))
+        (stopped / "days/2026-06-16/archive/day.json").unlink()  # killed before it was graded
+        self.assertEqual(len(self.saved(stopped).runs), 4)
+        judged = self.final(stopped)
+        self.assertEqual(len(self.saved(judged).runs), 3)
+        self.assertEqual(self.manifest(self.final(judged))["nights_from"]["nights_made_again"], 1)
+
     def test_the_dry_run_says_whether_the_pass_would_count(self):
         def said(earlier=None):
             return counting(FinalTests(self.repo, self.out), self.saved(earlier) if earlier else None)
         self.assertIn("It is the final test, which counts once", said())
         stopped = self.final(judge=self.failing_judge(after=1))
-        self.assertIn(f"It would NOT count: the final test counts once, and this would repeat {stopped.name}", said())
+        with self.assertRaisesRegex(Refused, f"counts once, and this would repeat {stopped.name}; to complete the one"):
+            said()
         self.assertEqual(said(stopped), f"It completes the final test begun in {stopped.name}, and counts.")
 
 

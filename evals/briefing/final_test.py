@@ -4,7 +4,8 @@ A held-out pass is written down before anything of it runs, in LEDGER in the git
 shares: no other --out hides it, and neither a checkout nor a clean removes it. The passes in the results folder and
 the one recorded for publishing (scripts/deploy/briefing_test.json) are counted with it.
 
-A pass that repeats an earlier one is saved, and never counts: publishing_record refuses it, and so does `briefings on`.
+The command refuses a pass that would repeat an earlier one (score.py). One run all the same is saved as a repeat, and
+never counts: publishing_record refuses it, and so does `briefings on`.
 One that completes an earlier pass (--from) is the same test, since it keeps every night and every verdict that could be
 read. Only one pass can complete another: a second one would ask for the lost ones twice, and is a repeat.
 

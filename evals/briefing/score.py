@@ -32,7 +32,7 @@ answers that could be read are kept too, and it is asked only for the others (ke
 only the nights still to be made and the judge, at every call. The new result says where its nights came from.
 
 The held-out days are the final test, which counts once (final_test.py): a pass that was begun is completed with
-`--from`, and a new one would be a repeat, which is never recorded for publishing. The dry run says which it would be.
+`--from`, and a new one would be a repeat, which is refused here.
 
 `--archive PATH` makes the pass read a folder of its own instead of data/: the archive at PATH and the passage corpora,
 keyword indexes and Chroma beside it, and save its results in briefing-eval/ beside it unless --out names another
@@ -97,7 +97,7 @@ def paid_pass(args):
             print(f"Archive: {args.archive} (its own corpus, keyword indexes and Chroma: "
                   f"{counted['full']['passages']:,} full and {counted['public']['passages']:,} public passages)")
         most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo,
-                                        earlier=args.earlier)
+                                        earlier=args.earlier, archive=args.archive or ARCHIVE)
         if args.part != "development" and args.judge_model:
             rests_on = tested_code(out, repo, model_name=paid.ANSWER_MODEL, judge_name=args.judge_model)
             print(f"It runs on the code of {rests_on['result']}, at commit {rests_on['commit'][:12]}.")
@@ -137,10 +137,10 @@ def paid_pass(args):
 
 
 def counting(finals, saved):
-    """Whether a held-out pass started now would count as the final test."""
+    """What a held-out pass started now is, or Refused if it would repeat the final test."""
     if repeats := finals.repeated_by(saved.results if saved else ()):
-        return (f"It would NOT count: the final test counts once, and this would repeat {', '.join(repeats)}. To complete "
-                "the one that counts, give its result folder to --from.")
+        raise Refused(f"the final test counts once, and this would repeat {', '.join(repeats)}; to complete the one that "
+                      "counts, give its result folder to --from")
     return f"It completes the final test begun in {saved.results[0]}, and counts." if saved else (
         "It is the final test, which counts once: if it stops partway, complete it with --from, never with a new pass.")
 
