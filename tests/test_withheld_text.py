@@ -115,7 +115,8 @@ class WhatIsWithheldTests(unittest.TestCase):
                  "gas_storage": ("U.S. Energy Information Administration (EIA), gas storage", "https://ir.example.org/ngs"),
                  "unplaced": ("Energy briefings", None)}
         for source_id, (publisher, url) in added.items():
-            data["sources"].append({"id": source_id, "publisher": publisher, "access": [{"url": url}] if url else []})
+            data["sources"].append({"id": source_id, "publisher": publisher, "access": [{"url": url}] if url else [],
+                                    "licence": "Public domain", "credit": f"Source: {publisher}", "public_index": True})
         names = {source_id: publisher for source_id, (publisher, _) in added.items()}
         with tempfile.TemporaryDirectory() as root, patch.dict(PUBLISHERS, names):
             registry = Path(root) / "sources.json"
@@ -128,7 +129,7 @@ class WhatIsWithheldTests(unittest.TestCase):
             news = {"format": "news/1", "built_at": "2026-12-21T03:30:00Z", "new": items, "recent": []}
             shown = json.loads(permitted({"news.json": json.dumps(news).encode()}, allowed)["news.json"])
             listed = {item["source_id"] for item in shown["new"]}  # what the news list keeps
-            self.assertEqual(listed, set(PUBLISHERS) - withheld)
+            self.assertEqual(listed, set(PUBLISHERS) - withheld - {"boe"})  # never public
 
     def test_an_eia_publisher_added_later_is_withheld_with_no_list_to_edit_and_others_stay_readable(self):
         added = {"eia_weekly": "Weekly petroleum status and gas storage reports",
