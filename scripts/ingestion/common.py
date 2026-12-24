@@ -305,6 +305,8 @@ class Collection:
     reconcile_since: date | None = None
     # The days a server run left out because they were too far back for one night ("DAY to DAY"), or None.
     not_collected: str | None = None
+    # The last day the collector can vouch for, when that is before the window's end: a resume starts from it.
+    complete_through: date | None = None
 
     def includes(self, day, since=None):
         """Whether the day is in the window, or in one that starts at `since` instead."""
