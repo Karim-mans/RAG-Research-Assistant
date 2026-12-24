@@ -484,6 +484,31 @@ class HeadlinesTests(SiteTest):
         self.assertEqual(self.log(), [])
 
 
+class AnswerTests(SiteTest):
+    """`site.sh answer remove|add ADDRESS`: the series command's script, for one shared answer."""
+
+    ID = "0f9d1c2e-5a4b-4c3d-8e7f-112233445566"
+
+    def test_the_address_of_the_page_or_its_id_takes_an_answer_down_and_restarts_nothing(self):
+        for address in (self.ID, f"https://site.example/answers/{self.ID}", f"http://localhost:8080/answers/{self.ID}/?a=1#top"):
+            for action in ("remove", "add"):
+                with self.subTest(address=address, action=action):
+                    sent_before = len(self.log())
+                    result = self.site("answer", action, address)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    (sent,) = self.log()[sent_before:]
+                    self.assertTrue(json.loads(sent)["commands"][0].endswith(
+                        f"bash /opt/rag/server/series.sh answer {action} {self.ID}"), sent)
+
+    def test_anything_but_a_change_of_one_answer_is_refused_before_it_reaches_the_server(self):
+        for arguments in ((), ("remove",), ("drop", self.ID), ("remove", ""), ("remove", "--help"), ("remove", "a b"),
+                          ("remove", "x; reboot"), ("remove", "$(reboot)"), ("remove", "https://site.example/answers/x`reboot`"),
+                          ("remove", self.ID, self.ID)):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.site("answer", *arguments).returncode, 2)
+        self.assertEqual(self.log(), [])
+
+
 class BriefingsTests(SiteTest):
     """`site.sh briefings on|off|status`: the series command's script, for the briefing's publishing setting."""
 

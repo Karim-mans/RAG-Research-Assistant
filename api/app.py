@@ -82,6 +82,8 @@ NO_PASSAGE = "This passage cannot be shown."
 # While one of EIA's data series is off the site, all text of EIA's reports is withheld (scripts/sources/permissions.py).
 NOT_SHOWN = ("This answer is not shown at present: a data series was taken off this site, and the answer may rest on EIA's "
              "reports, which can state its figures.")
+# Taken down by hand (api/shared.py).
+TAKEN_DOWN = "This answer was taken down from this site."
 UNAVAILABLE = ("EIA's reports are not available here at present, because a data series was taken off this site. Questions "
                "are answered from the other publishers.")
 INVESTIGATIONS_PAUSED = ("Investigations are paused while a data series is not shown on this site, because their evidence "
@@ -217,8 +219,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return allowed().withheld_publishers()
 
     def on_show(entry):
-        """Whether an entry's answer may be shown now (api/answer.py)."""
-        return entry.run is None or may_show(entry.run, withheld(), index.publishers)
+        """Whether an entry's answer may be shown now: not taken down, and see api/answer.py."""
+        return not entry.hidden and (entry.run is None or may_show(entry.run, withheld(), index.publishers))
 
     def stored(ask_id):
         """A question's entry in the run store, or None if it has none or its answer may not be shown."""
@@ -228,9 +230,13 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     def nothing_to_show(ask_id, message):
         """The reply to an ID whose answer cannot be shown: that it is not shown at present, or else `message`."""
         entry = store.get(ask_id)
-        hidden = entry and not on_show(entry)
-        return JSONResponse({"status": "not_shown" if hidden else "not_found", "message": NOT_SHOWN if hidden else message},
-                            status_code=404)
+        if entry and not on_show(entry):
+            return JSONResponse({"status": "not_shown", "message": why_not_shown(ask_id)}, status_code=404)
+        return JSONResponse({"status": "not_found", "message": message}, status_code=404)
+
+    def why_not_shown(ask_id):
+        entry = store.get(ask_id)
+        return TAKEN_DOWN if entry and entry.hidden else NOT_SHOWN
 
     def while_shown(entry, events):
         """An answer's events, ended early if it may no longer be shown."""
@@ -568,8 +574,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         if not (yield from progress(channel)):
             return  # without an `end`, so the page takes it as a dropped connection
         entry = stored(ask_id)
-        if entry is None:  # EIA's text was taken off the site while it ran
-            yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
+        if entry is None:  # EIA's text was taken off the site while it ran, or the answer was
+            yield _sse("end", {"status": "failed", "message": why_not_shown(ask_id)})
             return
         if entry.status != "finished":
             yield _sse("end", {"status": "failed", "message": failed_message(entry.error)})
@@ -734,9 +740,10 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         entry = store.feedback(feedback_id)
         retried = entry["outcome"] == "retried"
         # A retry hidden since is not replaced by the first answer, which the visitor has rejected.
-        if stored(entry["ask_id"]) is None or (retried and stored(entry["retry_id"]) is None):
-            yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
-            return
+        for answer_id in (entry["ask_id"], *([entry["retry_id"]] if retried else [])):
+            if stored(answer_id) is None:
+                yield _sse("end", {"status": "failed", "message": why_not_shown(answer_id)})
+                return
         if entry["status"] != "finished":
             yield _sse("end", {
                 "status": "failed",
@@ -754,7 +761,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     @app.get("/api/answers")
     def shared_list():
-        """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
+        """The newest answers that pass the shared-list check (`listable`) and were not taken down
         (python -m api.shared remove): open to every visitor, capped or not."""
         left_out = withheld()
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
