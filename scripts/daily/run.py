@@ -207,8 +207,8 @@ class Steps:
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
         # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
-        # own process, metered against the night's spend (scripts/briefing/night.py, money.py); None, as until Karim
-        # switches them on, calls no model.
+        # own process, metered against the night's spend (scripts/briefing/models.py: make_models); None, as until
+        # Karim switches them on, calls no model.
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
         self.briefing_models = None
         self.briefing_next = None
