@@ -121,6 +121,54 @@ class QuoteCheckTests(unittest.TestCase):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Energy rose.", {"P1.1": passage})
 
+    def test_a_minus_sign_belongs_to_the_number_after_it(self):
+        evidence = {"P1.1": source("Real pay changed by \u22124.2 percent in March and the balance was -$2.5 billion (-US$3 billion "
+                                   "with aid, $-7 billion without). Rates stayed in a 5.25%-5.50% range, or 5-6 points, "
+                                   "for 2024-2025 \u2013 1.8 points higher.")}
+        for quote in ("4.2 percent in March", "$2.5 billion", "2.5 billion", "US$3 billion", "$3 billion", "3 billion",
+                      "7 billion"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Pay.", evidence)
+        # With its sign it is the passage's number, and the dash of a range or a sentence is no minus sign.
+        for quote in ("-4.2 percent in March", "\u2212$2.5 billion", "-US$3 billion", "$-7 billion", "5.50% range",
+                      "6 points", "2025 \u2013 1.8 points", "1.8 points higher"):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Pay.", evidence), evidence["P1.1"])
+
+    def test_a_table_quote_names_its_whole_row(self):
+        table = source("CPI table\n\n"
+                       "Category / All items less food and energy....... | 1-month / 0.2 | C-CPI-U / 3.1 | CPI-U / 3.3\n"
+                       "Category / Energy 2 ....... | 1-month / -4.2 | C-CPI-U / 1.5 r | CPI-U / -0.7\n"
+                       "Fuels | Category / Motor fuel | 1-month / 0.6 | CPI-U / 2.0", evidence_type="pdf_table")
+        for quote in ("All items | 3.1", "All items | 1-month / 0.2", "food and energy | 1-month / 0.2",
+                      "food and energy....... | 1-month / 0.2", "items less food and energy | 3.1",
+                      "Energy | 4.2", "Energy 2 | 1-month / 4.2", "Energy | 0.7", "4.2 | 1.5",
+                      "All items less food and energy | CPI-U / 3.1", "Motor | 0.6", "fuel | CPI-U / 2.0"):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Prices.", {"P1.1": table})
+        # The label may leave out what the table adds around it: its column heading, dotted leader and footnote number.
+        for quote in ("All items less food and energy | 3.1", "Category / All items less food and energy....... | 1-month / 0.2",
+                      "All items less food and energy....... | 1-month / 0.2 | CPI-U / 3.3", "Energy | -4.2",
+                      "Energy 2 | 1-month / -4.2 | 1.5", "Energy 2 ....... | C-CPI-U / 1.5 r", "Motor fuel | 0.6 | 2.0",
+                      "Fuels | Motor fuel | 1-month / 0.6", "CPI-U / 3.3"):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Prices.", {"P1.1": table}), table)
+
+    def test_a_row_of_a_web_page_or_workbook_is_quoted_from_the_start_of_a_cell(self):
+        # These rows are quoted as one run of text, so a label cut at its start would name another row.
+        web = source("Projections\n\nTable 1, row 3 \u00b7 Variable / Core PCE inflation | 2026 / 3.1 | 2027 / -2.4\n\n"
+                     "Table 1, row 4 \u00b7 PCE inflation | 2026 / 2.8", evidence_type="html_table")
+        workbook = source("A=Energy | B=-4.2 | C=1.5\nA=Services less Energy | B=3.0 | C=2.9", evidence_type="workbook_cells")
+        for passage, quote in ((web, "PCE inflation | 2026 / 3.1"), (workbook, "Energy | B=3.0")):
+            with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
+                verified_source(Citation(ref="P1.1", quote=quote), "Prices.", {"P1.1": passage})
+        for passage, quote in ((web, "Core PCE inflation | 2026 / 3.1"), (web, "PCE inflation | 2026 / 2.8"),
+                               (web, "Variable / Core PCE inflation | 2026 / 3.1 | 2027 / -2.4"), (web, "2026 / 3.1 | 2027 / -2.4"),
+                               (workbook, "Energy | B=-4.2"), (workbook, "A=Services less Energy | B=3.0"),
+                               (web, "| Core PCE inflation | 2026 / 3.1 |")):
+            with self.subTest(quote):
+                self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Prices rose.", {"P1.1": passage}), passage)
+
     def test_a_quote_from_the_expanded_passage_cites_that_passage(self):
         evidence = {"P1.2": source("Refinery closures present risk."),
                     "P1.2-context": source("Refinery closures present risk. If realized, the closures are likely to "
@@ -209,6 +257,14 @@ class PageRowTests(unittest.TestCase):
         self.evidence["P9.page-36.5"]["text"] = PAGE.replace("11.3 0.316", "11.4 0.316")
         with self.assertRaisesRegex(ValueError, "verified table row"):
             self.verify("Motor vehicle insurance.............. 3.015 11.4")
+
+    def test_a_page_row_moves_only_to_the_row_with_its_whole_label(self):
+        # The page's own row was read into no table; another row holds the same figures under a longer label.
+        self.evidence["P9.page-36.5"]["text"] = PAGE + "\n\nAll items.............. 100.0 3.1"
+        longer = {"P9.page-36-table-1.2": source("Category / All items less shelter....... | Weight / 100.0 | Annual / 3.1",
+                                                 evidence_type="pdf_table")}
+        with self.assertRaisesRegex(ValueError, "verified table row"):
+            self.verify("All items.............. 100.0 3.1", page_tables=lambda ref, page: longer)
 
     def test_a_quote_missing_from_the_page_is_not_looked_up(self):
         with self.assertRaisesRegex(ValueError, "exact supporting quote"):

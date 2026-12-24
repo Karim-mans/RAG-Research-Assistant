@@ -49,9 +49,13 @@ def contains(text, quote):
     "rose 2.5", so a quote that starts or ends with a letter or digit may not continue a word or number. Nor may it
     end inside an abbreviation ("the U" in "the U.S.").
     """
+    return re.search(_whole(quote), text) is not None
+
+
+def _whole(quote):
     start = r"(?<!\w)(?<!\d[.,])" if quote[:1].isalnum() else ""
     end = r"(?!\w)(?![.,]\d)(?!\.\w)" if quote[-1:].isalnum() else ""
-    return re.search(start + re.escape(quote) + end, text) is not None
+    return start + re.escape(quote) + end
 
 
 # A space beside a dash, which web extraction adds or drops ("the UAE \u2014shut in"). One before a dash that an amount
@@ -59,21 +63,67 @@ def contains(text, quote):
 _CURRENCY = r"(?:US\$|[$£€¥])?"
 _DASH_SPACE = re.compile(rf" ?- | -(?!{_CURRENCY}\.?\d)")
 _NEGATIVE = re.compile(rf"-{_CURRENCY}\.?\d")
+_AMOUNT = re.compile(rf"{_CURRENCY}\.?\d")
+# Not straight after a minus sign, with or without its currency ("-4.2", "-$2.5", "-US$3"). A dash that follows a word, a
+# number or a bracket is a hyphen or a range instead ("COVID-19", "5-6", "2%-3%").
+_NO_MINUS = "".join(rf"(?<![^\w%)]-{sign})(?<!^-{sign})" for sign in ("", "[$£€¥]", "US", r"US\$"))
 # What may be a quoted table row: cells, a dotted leader, two figures at its end, or at most 12 words with a figure
 # last. Its label keeps its case, since "Energy" is another row than "Services less energy".
 _ROW = re.compile(rf"\||\.{{3}}|(?: -?{_CURRENCY}\d+(?:,\d{{3}})*(?:\.\d+)?%?){{2,}}$|^(?:\S+ ){{0,11}}\S*\d\S*$")
 
 
-def holds(text, quote):
-    """True when comparable text contains the quote, whatever the spacing beside its dashes and, outside a table row,
-    the case of its first letter, which a model changes to fit the quote into or out of a sentence."""
+def signed(text, quote, at_start=False):
+    """contains(), but a quote that starts with an amount may not leave out the minus sign before it."""
+    pattern = (_NO_MINUS if _AMOUNT.match(quote) else "") + _whole(quote)
+    return (re.match if at_start else re.search)(pattern, text) is not None
+
+
+def holds(text, quote, at_start=False):
+    """True when comparable text contains the quote (or starts with it), whatever the spacing beside its dashes and,
+    outside a table row, the case of its first letter, which a model changes to fit the quote into or out of a
+    sentence."""
     closed = _DASH_SPACE.sub("-", text)
     for q in [quote] if _ROW.search(quote) else [quote, quote[:1].swapcase() + quote[1:]]:
         closed_quote = _DASH_SPACE.sub("-", q)
         # Closing "4 - 2.5" up must not let it verify a quote of "-2.5".
-        if contains(text, q) or (not _NEGATIVE.match(closed_quote) and contains(closed, closed_quote)):
+        if signed(text, q, at_start) or (not _NEGATIVE.match(closed_quote) and signed(closed, closed_quote, at_start)):
             return True
     return False
+
+
+# Where a cell, or the part of it after its row's location or a column heading, starts in a row ("Table 1, row 2 \u00b7 label |
+# heading / value", "A=label").
+_CELL_START = re.compile(r'\| ?| / | \u00b7 |="?')
+
+
+def holds_cells(text, quote):
+    """holds() for cells quoted as they stand in the text, which must start where a line, a cell or a cell's value
+    does: a label cut at its start names another row ("PCE inflation | 3.1" of "Core PCE inflation | 3.1")."""
+    joined, quote, starts, at = comparable(text), quote.strip("| "), set(), 0
+    for line in map(comparable, text.splitlines()):
+        at += joined[at:at + 1] == " "
+        starts.add(at)
+        at += len(line)
+    starts.update(match.end() for match in _CELL_START.finditer(joined))
+    # Closing up its dashes shortens a text to a third at most, so this much of it holds the quote and what follows.
+    length = 3 * len(quote) + 9
+    return any(joined.startswith(quote[:1], at) and holds(joined[at:at + length], quote, at_start=True) for at in starts)
+
+
+# A figure alone in its cell, with any footnote letter ("0.4", "-$2.5", "3%", "0.4 r").
+_FIGURE_CELL = re.compile(rf"[-+]?{_CURRENCY}-?\.?\d[\d.,]*%?(?: ?\(?[a-z]\)?)?")
+# The footnote numbers after a label ("repair 4", "repair4", "repair (1)(2)", "repair 1,2").
+_LABEL_NOTES = re.compile(r"(?<=[^\W\d_]) ?(?:\d{1,2}(?:, ?\d{1,2})*|\(\d{1,2}\)(?: ?\(\d{1,2}\))*)$")
+
+
+def in_cell(cell, piece):
+    """True when a cell of a table row holds a quoted cell: a figure, from the start of the cell or of the part after
+    a column heading; or else its whole text, since part of a label names another row ("All items" of "All items less
+    food and energy"). A label may leave out its column heading, dotted leader and footnote number."""
+    if _FIGURE_CELL.fullmatch(piece.rpartition(" / ")[2]):
+        return re.search(rf"(?:^| / )\+?{_CURRENCY} ?{_whole(piece)}", cell) is not None
+    cell, piece = f" / {cell.rstrip(' .')}", f" / {piece.rstrip(' .')}"
+    return cell.endswith(piece) or _LABEL_NOTES.sub("", cell).endswith(piece)
 
 
 def in_one_row(text, quote):
@@ -81,7 +131,7 @@ def in_one_row(text, quote):
 
     A table passage keeps each row on one line with " | " between cells, and a model quoting a wide row keeps the
     cells it needs (the row label and the CPI-U columns, say) and leaves out the rest. Each quoted cell must still
-    sit inside one cell of that row, so a figure stays tied to its row label and column heading.
+    be one cell of that row (in_cell), so a figure stays tied to its row label and column heading.
     """
     pieces = [piece.strip() for piece in quote.split("|") if piece.strip()]
     if len(pieces) < 2:
@@ -89,7 +139,7 @@ def in_one_row(text, quote):
     for row in text.splitlines():
         cells, at = [comparable(cell) for cell in row.split("|")], 0
         for piece in pieces:
-            at = next((n + 1 for n in range(at, len(cells)) if contains(cells[n], piece)), None)
+            at = next((n + 1 for n in range(at, len(cells)) if in_cell(cells[n], piece)), None)
             if at is None:
                 break
         else:
@@ -103,7 +153,9 @@ def quoted(text, quote, table=False):
     letters, so no two numbers can be joined into another."""
     unmarked = _PAGE_MARKER.sub("", text)
     joined = [re.sub(rf"(?<=[^\W\d_]){PDF_HYPHEN}(?=[^\W\d_])", "", t) for t in (text, unmarked)]
-    return any(holds(comparable(t), quote) or (table and in_one_row(t, quote)) for t in {text, unmarked, *joined})
+    if "|" in quote:
+        return any(holds_cells(t, quote) or (table and in_one_row(t, quote)) for t in {text, unmarked, *joined})
+    return any(holds(comparable(t), quote) for t in {text, unmarked, *joined})
 
 
 def quoted_in(quote, source):
@@ -145,14 +197,14 @@ def page_row(quote):
 
 
 def holds_row(text, label, figures):
-    """True when a row of a table passage has a cell holding the label and, in the cells right after it, the figures
+    """True when a row of a table passage has a cell with the label and, in the cells right after it, the figures
     as whole values (the text after a cell's last " / "). The page prints a row's figures column by column, so a
     figure can neither skip a column nor match a column heading."""
     for row in text.splitlines():
         cells = [comparable(cell) for cell in row.split("|")]
         for n, cell in enumerate(cells):
             values = [value.rpartition(" / ")[2] for value in cells[n + 1:n + 1 + len(figures)]]
-            if contains(cell, label) and values == figures:
+            if in_cell(cell, label) and values == figures:
                 return True
     return False
 
