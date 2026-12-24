@@ -32,17 +32,16 @@ test("says all that the visitor ID is used for", () => {
   expect(page).toHaveTextContent(/links the questions that come from one address/i);
 });
 
-test("says where to ask for an answer to be taken down, once there is a contact, and offers nothing until then", () => {
-  const contact = { label: "the project’s issues", href: "https://example.com/issues", isPublic: true };
-  const { rerender } = render(<PrivacyPage contact={contact} />);
+test("says where to ask for an answer to be taken down, that the request is public, and what happens then", () => {
+  render(<PrivacyPage />);
   expect(screen.getByRole("heading", { name: "Taking an answer down" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: contact.label })).toHaveAttribute("href", contact.href);
-  expect(screen.getByRole("main")).toHaveTextContent(/taken off the list and its link stops working/i);
-  expect(screen.getByRole("main")).toHaveTextContent(/anyone can read what you write there/i);
-  rerender(<PrivacyPage contact={{ ...contact, isPublic: false }} />);
-  expect(screen.getByRole("main")).not.toHaveTextContent(/anyone can read what you write there/i);
-  rerender(<PrivacyPage contact={null} />);
-  expect(screen.getByRole("main")).not.toHaveTextContent(/taken down|taking an answer down/i);
+  expect(screen.getByRole("link", { name: "Open an issue on GitHub" }))
+    .toHaveAttribute("href", "https://github.com/Karim-mans/RAG-Research-Assistant/issues/new");
+  const page = screen.getByRole("main");
+  expect(page).toHaveTextContent(/give the address of the answer’s page, .* You need a GitHub account/i);
+  expect(page).toHaveTextContent(/anyone can read what you write there, so do not repeat the personal detail/i);
+  expect(page).toHaveTextContent(/leaves the list and its link stops working/i);
+  expect(page).toHaveTextContent(/deleted from the site’s records once they are 90 days old/i);
 });
 
 test("says that a question with a cited answer is listed publicly by itself, and what keeps it off the list", () => {

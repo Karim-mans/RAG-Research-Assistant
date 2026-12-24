@@ -1,9 +1,8 @@
 import "./chart/chart.css";
 import "./how-it-works.css";
 import { RecordPage } from "./RecordPage";
+import { REPOSITORY } from "./repository";
 import results from "./evaluation-headlines.json";
-
-const repo = "https://github.com/Karim-mans/RAG-Research-Assistant";
 
 function DataFlow() {
   return (
@@ -78,8 +77,8 @@ export function HowItWorksPage() {
           <p>The search test uses development questions that helped tune retrieval. Hit@5 measures how
             often a relevant passage appears in the first five. nDCG@5 rewards putting better matches higher.</p>
           <p className="result">{results.Retrieval}</p>
-          <a href={repo + "/blob/main/docs/evaluation.md"}>Evaluation guide</a>
-          <a href={repo + "/blob/main/docs/evaluation-results.json"}>Scorecard</a>
+          <a href={REPOSITORY + "/blob/main/docs/evaluation.md"}>Evaluation guide</a>
+          <a href={REPOSITORY + "/blob/main/docs/evaluation-results.json"}>Scorecard</a>
         </section>
         <section>
           <h2>What else the site shows</h2>
@@ -105,7 +104,7 @@ export function HowItWorksPage() {
         <section>
           <h2>Use the archive in your own assistant</h2>
           <p>Connect through the Model Context Protocol (MCP) to search the archive, or inspect the code on GitHub.</p>
-          <a href="/mcp-server">MCP</a><a href={repo}>GitHub</a>
+          <a href="/mcp-server">MCP</a><a href={REPOSITORY}>GitHub</a>
         </section>
       </div>
     </RecordPage>

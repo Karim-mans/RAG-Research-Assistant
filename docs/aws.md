@@ -215,6 +215,8 @@ If the publisher also has [headlines](#headlines-from-other-outlets) on the topi
 deploy/aws/site.sh answer remove https://SITE/answers/ID
 ```
 
+The Privacy page tells visitors to ask for this in the project's GitHub issues, which anyone can read. If a request repeats the personal detail, delete the issue as well: closing or editing it leaves the text readable.
+
 Give it the address of the answer's page, or just the ID at its end. The answer leaves the public list and its link stops working at once: the page then says that the answer was taken down, and its quoted passages and feedback are closed too. Nothing is deployed or restarted, and it works during the nightly run. Wait for `Took down ID`. If a visitor marked the answer as wrong and got a second one to the same question, the command names that one as well; run it again with that ID to take it down too. `answer add` with the same address puts an answer back.
 
 The question and answer are not deleted at once. They stay in the server's private run store until 90 days after the question was asked (the next daily clean-up, if it is older already), and in the daily backups for 7 days more. The decision is kept in the run store, so a restore from a backup made before it brings the answer back: run the command again after one. Rolling back to images built before this command existed opens the link again, though the answer stays off the list. A page already open in someone's browser keeps showing the answer until it is reloaded.
