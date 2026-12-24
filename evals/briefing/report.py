@@ -2,6 +2,8 @@
 
 from collections import Counter
 
+from scripts.deploy.briefing_ready import PASS_MARK, PASS_MARK_SET
+
 from .causes import CAUSES, UNCHECKED_STEPS
 
 # How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
@@ -111,6 +113,7 @@ def coverage_lines(run):
         "### Coverage", "",
         f"- Recall against its own sources ({own['group']}): {percent(own)}; {day_share(own['day_average'])}. "
         f"Entries: {levels(own['levels'])}.",
+        *pass_mark_line(own),
         f"- Overall recall beside it: {percent(overall)}; {day_share(overall['day_average'])}. "
         f"Entries: {levels(overall['levels'])}.",
         f"- From confirmed evidence: {percent(run['recall']['by_level']['confirmed'])}; from estimated evidence: "
@@ -141,6 +144,14 @@ def coverage_lines(run):
         "model's answer could not be read, or a call failed): this is not the writer's fault, and they are not "
         "counted as generation failures.")
     return lines
+
+
+def pass_mark_line(own):
+    """Whether the archive run told enough of the required stories the archive held; the other run has no mark."""
+    if own["group"] != "archive":
+        return []
+    met = "not available" if not own["of"] else "met" if own["hit"] / own["of"] >= PASS_MARK else "NOT met"
+    return [f"- Pass mark (set on {PASS_MARK_SET}, before any paid pass): at least {PASS_MARK:.0%} of these: {met}."]
 
 
 def reranking_line(found):

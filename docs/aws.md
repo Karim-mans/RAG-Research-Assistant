@@ -242,11 +242,11 @@ deploy/aws/site.sh briefings on
 
 It is refused, saying what is missing, until three things are there:
 
-- **The final test.** The held-out test days were scored in one complete pass. After it, `uv run python -m evals.briefing.publishing_record RESULT` writes `scripts/deploy/briefing_test.json` from the result folder; commit it and merge it, and the next deploy brings it to the server. It holds totals only, nothing of the test days.
+- **The final test.** The held-out test days were scored in one complete pass, and the briefing told at least 80% of the required stories the archive held (the pass mark, set on 24 December 2026, before any paid pass). After it, `uv run python -m evals.briefing.publishing_record RESULT` writes `scripts/deploy/briefing_test.json` from the result folder; commit it and merge it, and the next deploy brings it to the server. It holds totals only, nothing of the test days.
 - **Source coverage.** In that test the nightly sources held at least half of the stories a briefing should have had, and none of the sources it counted has been paused since.
 - **Ten trial nights.** Ten nights each drafted a briefing that was kept private. Quiet and failed nights do not count, and two runs of one day are one night.
 
-The test has no passing score: whether its results and the trials are good enough is yours to decide. From the next night, a night that drafts a briefing publishes it, with no end of its own as long as `briefing-trials-on` stands; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
+The rest is yours to decide: whether an error the test's judge reports still stands once you have read it beside its source, and whether the trials are good enough. From the next night, a night that drafts a briefing publishes it, with no end of its own as long as `briefing-trials-on` stands; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
 
 A published briefing can be corrected, withdrawn or brought back to an earlier version, each published at once with no deploy, restart or nightly run:
 

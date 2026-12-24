@@ -202,8 +202,9 @@ class PublishingCommandTest(unittest.TestCase):
         (self.private / "drafts" / f"{name}.json").write_text(json.dumps(
             {"version": name, "day": f"2026-12-{day:02}", "state": state, "publishing": publishing, "items": items}))
 
-    def tested(self, held=5, of=10, sources=("eia_news", "ofgem"), **changed):
+    def tested(self, held=5, of=10, sources=("eia_news", "ofgem"), told=(8, 10), **changed):
         self.test.write_text(json.dumps({"format": briefing_ready.FORMAT, "coverage": {"held": held, "of": of},
+                                         "required_stories": {"told": told[0], "of": told[1]},
                                          "nightly_sources": list(sources), **changed}))
 
     def ready(self):
@@ -236,6 +237,16 @@ class PublishingCommandTest(unittest.TestCase):
             "- The nightly sources held 49 of the 100 stories of the final test (49%); at least 50% is needed.",
             "- The nightly run no longer collects bls, which the test's coverage counted."])
 
+    def test_it_is_refused_when_the_briefing_told_less_than_the_pass_mark(self):
+        self.ready()
+        self.tested(told=(79, 100))
+        self.assertEqual(self.refused(), [
+            "- The briefing told 79 of the 100 required stories the archive held (79%); the pass mark is 80%."])
+        for exactly in ((4, 5), (12, 15), (80, 100)):
+            with self.subTest(exactly):
+                self.tested(told=exactly)
+                self.assertEqual(briefing_ready.test_problems(self.test, ("eia_news", "ofgem")), [])
+
     def test_a_record_that_cannot_be_read_is_no_record(self):
         self.ready()
         for text in ("{half a fi", "[]", "{}"):
@@ -243,7 +254,9 @@ class PublishingCommandTest(unittest.TestCase):
                 self.test.write_text(text)
                 self.assertIn("cannot be read", self.refused()[0])
         for changed in ({"format": "other"}, {"coverage": {"held": 0, "of": 0}}, {"coverage": {"held": 3, "of": 2}},
-                        {"coverage": {"held": True, "of": 1}}, {"coverage": {"held": None, "of": 1}}):
+                        {"coverage": {"held": True, "of": 1}}, {"coverage": {"held": None, "of": 1}},
+                        {"required_stories": None}, {"required_stories": {"told": 0, "of": 0}},
+                        {"required_stories": {"told": 3, "of": 2}}):
             with self.subTest(changed=changed):
                 self.tested(**changed)
                 self.assertIn("cannot be read", self.refused()[0])

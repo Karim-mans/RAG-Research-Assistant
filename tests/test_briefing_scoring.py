@@ -1407,6 +1407,10 @@ class RunnerTests(unittest.TestCase):
         saved = json.loads(record.read_text())
         self.assertEqual((saved["coverage"], saved["commit"], saved["nightly_sources"]),
                          ({"held": 1, "of": 2}, "c0ffee", sorted(NIGHTLY_IN_TESTS)))
+        self.assertEqual((saved["required_stories"], saved["pass_mark"]),
+                         ({"told": 1, "of": 1}, {"required_stories": 0.8, "set_on": "2026-12-24"}))
+        self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these: met",
+                      (result / "report.md").read_text())
         self.assertNotIn("elsewhere", record.read_text())  # totals only, no story of the held-out days
         self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS), [])  # half is enough
         record.unlink()

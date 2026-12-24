@@ -3,9 +3,11 @@
     python -m evals.briefing.publishing_record RESULT
 
 RESULT is the result folder of a complete held-out pass (evals/briefing/score.py). It writes
-scripts/deploy/briefing_test.json, to be committed: which pass it was, the commit it scored and how many of its required
-stories the nightly sources held. Totals only: nothing of the held-out days is read or written. A pass of another part,
-one that stopped, or one of code that was not committed is refused. Free, and it calls nothing.
+scripts/deploy/briefing_test.json, to be committed: which pass it was, the commit it scored, how many of its required
+stories the nightly sources held, and how many of those the archive held the briefing told, beside the pass mark and
+the day it was set. Totals only: nothing of the held-out days is read or written. A pass of another part, one that
+stopped, or one of code that was not committed is refused. A pass below the mark is recorded as it is: `briefings on`
+refuses it. Free, and it calls nothing.
 """
 
 import argparse
@@ -13,7 +15,7 @@ import json
 from pathlib import Path
 import sys
 
-from scripts.deploy.briefing_ready import FORMAT, TEST
+from scripts.deploy.briefing_ready import FORMAT, PASS_MARK, PASS_MARK_SET, TEST
 
 from .run import Refused, read_json
 
@@ -31,11 +33,13 @@ def record_of(folder):
                       f"{manifest['runs']['planned']} runs were scored")
     if changed := manifest["uncommitted_design_changes"]:
         raise Refused(f"{folder.name} scored code that was not committed: {', '.join(changed)}")
-    coverage = scores["nightly_source_coverage"]
+    coverage, told = scores["nightly_source_coverage"], scores["runs"]["archive"]["recall"]["own"]
     return {"format": FORMAT, "result": manifest["result"], "made_at": manifest["made_at"],
             "commit": manifest["commit"], "model": manifest["model"], "reference": manifest["reference"]["fingerprint"],
             "scoring_rules": manifest["scoring_rules_version"], "nightly_sources": manifest["production_sources"],
-            "coverage": {"held": coverage["held"], "of": coverage["of"]}}
+            "coverage": {"held": coverage["held"], "of": coverage["of"]},
+            "required_stories": {"told": told["hit"], "of": told["of"]},
+            "pass_mark": {"required_stories": PASS_MARK, "set_on": PASS_MARK_SET}}
 
 
 def main(argv=None, *, path=TEST):
@@ -48,7 +52,9 @@ def main(argv=None, *, path=TEST):
         return 2
     path.write_text(json.dumps(record, indent=2) + "\n")
     held, of = record["coverage"].values()
-    print(f"Recorded {record['result']} in {path}: the nightly sources held {held} of {of} required stories. Commit it.")
+    told, required = record["required_stories"].values()
+    print(f"Recorded {record['result']} in {path}: the briefing told {told} of the {required} required stories the "
+          f"archive held (the pass mark is {PASS_MARK:.0%}), and the nightly sources held {held} of {of}. Commit it.")
     return 0
 
 
