@@ -305,6 +305,8 @@ class Collection:
     reconcile_since: date | None = None
     # The days a server run left out because they were too far back for one night ("DAY to DAY"), or None.
     not_collected: str | None = None
+    # The last day the collector can vouch for, when that is before the window's end: a resume starts from it.
+    complete_through: date | None = None
 
     def includes(self, day, since=None):
         """Whether the day is in the window, or in one that starts at `since` instead."""
@@ -321,6 +323,12 @@ class Collection:
         self.processed += 1
 
     def asset(self, source, kind, url, raw, directory, filename, **metadata):
+        """Save a file, unless it is one that could not be read (evidence.Unreadable). Saved, it would stand in the way
+        of the right one: a source goes back only over files it does not have."""
+        if kind != "archive":
+            from .evidence import check_readable  # which needs this module
+
+            check_readable(raw, url)
         result = store_asset(self.db, self.data_dir, source, kind, url, raw, directory, filename, metadata)
         self.files += 1
         return result

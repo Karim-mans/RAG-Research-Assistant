@@ -32,6 +32,8 @@ Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py
 
 Downloaded files are registered in the SQLite `source_assets` table. Each row identifies the publisher, URL, file revision (SHA-256) and local path. For STEO files, `metadata_json` records the edition and release date (`edition` and `released_on`). ONS series files store the series code in `series_id` and `title`. Run `uv run python -m scripts.ingestion --migrate-metadata` to import the legacy registries in an older archive.
 
+A download that cannot be read, such as a web page sent in place of a workbook, a damaged workbook or a cut-off PDF, is refused before it is saved (`check_readable` in [evidence.py](../scripts/ingestion/evidence.py)). Its source fails by the file's address, keeps its place and asks for the file again on the next run. A saved file that preparation still cannot read fails only its own source; every other file is prepared and the other sources go on. STEO and Ofgem runs ask for such a file again, and once a readable copy has come from the same address the unreadable one no longer counts. A STEO notice without any words is left out.
+
 ## Collect latest observations
 
 `eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows those after the last recorded month as provisional values, the Oil and Gas pages draw the whole history beside the monthly figures, and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
@@ -172,6 +174,11 @@ Collect all articles in an inclusive date range, or refresh the items currently 
 uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
 uv run python -m scripts.ingestion eia_news --recent
 ```
+
+In the first ten days of January the new year's archive may still list nothing. A run then finds no article, as long as
+last year's archive reads as before and the feed has no article of the new year either, and the resume point stays at
+31 December, so that later runs look at every day since again. An empty archive at any other time fails the run, since it
+means the page changed.
 
 Rerun the same command after an interruption. Each article is committed independently.
 A feed refresh does not move the resume point for date-window collection.
