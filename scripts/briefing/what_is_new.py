@@ -372,8 +372,14 @@ def what_is_new(db, *, shown, served, records, previous, listed_before, day, cut
     changes, outlook, left_outlook, newest = outlook_changes(db, cards, previous, perms)
     if since is None:
         changes, outlook, left_outlook = [], [], []
-    quiet = not (listed or changes or any(figure["new"] for figure in figures))
-    return {"format": FORMAT, "day": day.isoformat(), "cutoff": cutoff.isoformat(),
-            "since": since and since.isoformat(), "newest_edition": newest, "state": "quiet" if quiet else "listed",
+    return with_state({
+            "format": FORMAT, "day": day.isoformat(), "cutoff": cutoff.isoformat(),
+            "since": since and since.isoformat(), "newest_edition": newest, "state": None,
             "documents": listed, "figures": figures + outlook, "outlook_changes": changes,
-            "left_out": left + left_outlook}
+            "left_out": left + left_outlook})
+
+
+def with_state(listing):
+    """The list with its state: quiet when nothing on it is new."""
+    new = listing["documents"] or listing["outlook_changes"] or any(figure["new"] for figure in listing["figures"])
+    return {**listing, "state": "listed" if new else "quiet"}
