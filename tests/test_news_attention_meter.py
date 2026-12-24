@@ -93,6 +93,20 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(scored["week"]["from"], (FIRST + timedelta(weeks=13)).isoformat())
         self.assertEqual(scored["missing_of_last_12"], 0)
 
+    def test_weeks_that_never_arrived_after_the_one_shown_count_as_missing(self):
+        # The week shown is 6 to 12 April. Five weeks later the files or the prices have still not come.
+        saved = weeks(*ordinary(13), (20.0, 20.0), None, None)
+        for checked_at, count in (
+                ("2026-04-14T03:40:00+00:00", 0),   # the week after it
+                ("2026-04-26T03:40:00+00:00", 0),   # the Sunday of the second: the week between may wait for its prices
+                ("2026-04-27T03:40:00+00:00", 1),   # and on the Monday it should have had them
+                ("2026-05-22T03:40:00+00:00", 4),
+                ("2026-09-01T03:40:00+00:00", 12),
+                (None, 0)):
+            with self.subTest(checked_at=checked_at):
+                scored = meter.score(saved, checked_at)
+                self.assertEqual((scored["week"]["from"], scored["missing_of_last_12"]), ("2026-04-06", count))
+
     def test_a_fall_and_a_rise_of_the_same_size_score_the_same_and_keep_their_direction(self):
         earlier = ordinary(12)
         rise = meter.score(weeks(*earlier, (6.0, 6.5, "rose")))
@@ -152,7 +166,7 @@ class PublicFileTests(unittest.TestCase):
         stored = history.current(self.saved)
         stored["weeks"]["oil"] = weeks(*ordinary(12), (12.5, 8.0, "fell", 68.5))
         stored["weeks"]["gas"] = weeks(*ordinary(5))
-        self.saved["checked_at"] = "2026-12-21T03:40:00+00:00"
+        self.saved["checked_at"] = "2026-04-24T03:40:00+00:00"
         history.save(self.root / history.FILE, self.saved)
         meter.switch(self.root, on=True, now=NOW)
 
@@ -184,7 +198,7 @@ class PublicFileTests(unittest.TestCase):
     def test_oil_is_shown_while_gas_waits_with_only_what_the_page_shows(self):
         meter.publish(self.root, self.public)
         published = self.published()
-        self.assertEqual((published["format"], published["checked_at"]), ("news-meter/1", "2026-12-21T03:40:00+00:00"))
+        self.assertEqual((published["format"], published["checked_at"]), ("news-meter/1", "2026-04-24T03:40:00+00:00"))
         oil, gas = published["topics"]["oil"], published["topics"]["gas"]
         self.assertEqual(gas, {"series": "NGHHUUS", "state": "waiting", "complete_weeks": 5, "needed": 13})
         self.assertEqual(oil["series"], "BREPUUS")
@@ -194,7 +208,7 @@ class PublicFileTests(unittest.TestCase):
         self.assertEqual(oil["price"], {"name": "Brent", "unit": "dollars a barrel", "percent": 8.0, "direction": "fell",
                                         "previous": {"on": "2026-03-27", "value": 74.46},
                                         "last": {"on": "2026-04-03", "value": 68.5}})
-        self.assertEqual((oil["compared"], oil["missing_of_last_12"]), (12, 0))
+        self.assertEqual((oil["compared"], oil["missing_of_last_12"]), (12, 1))  # 6 to 12 April never came
         self.assertEqual(oil["sentence"], "There was more news than usual mentioning oil prices, and Brent moved about as "
                                           "much as usual; news did not necessarily cause the move.")
         self.assertIn("among the 12 earlier complete weeks", oil["method"])

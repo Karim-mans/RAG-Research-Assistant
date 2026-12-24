@@ -21,7 +21,7 @@ again from the setting it was given. Every publish, whether nightly, a switch, a
 it. No file, or one that cannot be read, means off, so a history loaded onto the server shows nothing until then.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 import json
 from math import floor
@@ -71,15 +71,23 @@ def mark(value, earlier):
     return {"percentile": place, "level": level(place)}
 
 
-def score(weeks):
-    """One topic's meter from its weeks ({monday: [version, ...]}, the last version being the week as it stands)."""
+def due(checked_at):
+    """The Monday of the newest week that should be complete by then: the week before last. Last week's prices come out
+    during this one, so until the next it may still be waiting for them, which is not the same as missing."""
+    return history.monday_of(datetime.fromisoformat(checked_at).date()) - timedelta(weeks=2)
+
+
+def score(weeks, checked_at=None):
+    """One topic's meter from its weeks ({monday: [version, ...]}, the last version being the week as it stands), as of
+    the night the files were last looked for."""
     latest = {date.fromisoformat(monday): versions[-1] for monday, versions in weeks.items() if versions}
     complete = sorted(monday for monday, week in latest.items() if week["complete"])
     if len(complete) < MIN_EARLIER + 1:
         return {"state": "waiting", "complete_weeks": len(complete), "needed": MIN_EARLIER + 1}
     shown, earlier = complete[-1], complete[-1 - MAX_EARLIER:-1]
     this = latest[shown]
-    recent = {shown - timedelta(weeks=n) for n in range(RECENT)}
+    newest = max(shown, due(checked_at)) if checked_at else shown
+    recent = {newest - timedelta(weeks=n) for n in range(RECENT)}
     movement = this["movement"]
     return {
         "state": "shown",
@@ -108,14 +116,14 @@ def topics(data, allowed):
         if not allowed.shows_observations(series):
             continue
         try:
-            shown[topic] = topic_meter(topic, series, weeks.get(topic, {}), allowed)
+            shown[topic] = topic_meter(topic, series, weeks.get(topic, {}), data.get("checked_at"), allowed)
         except Exception as error:  # a bug or a damaged week takes this topic's meter down, never the other's
             problems.append(f"{topic}: {type(error).__name__}: {error}"[:300])
     return shown, problems
 
 
-def topic_meter(topic, series, weeks, allowed):
-    scored = {"series": series, **score(weeks)}
+def topic_meter(topic, series, weeks, checked_at, allowed):
+    scored = {"series": series, **score(weeks, checked_at)}
     if scored["state"] == "shown":
         scored["price"] = {**PRICES[topic], **scored["price"]}
         scored["sentence"] = sentence(topic, scored["attention"]["level"], scored["movement"]["level"])
