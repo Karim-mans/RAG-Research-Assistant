@@ -150,6 +150,23 @@ class InstallTests(BundleTest):
         bundle.rollback(self.server)
         self.assert_serving(self.v2)
 
+    def test_the_bundle_a_rollback_serves_outlasts_a_new_one_that_failed(self):
+        # v1 is to go back to, v2 serves, and v3 was switched to, never came up and was undone: v3 is the disk's previous.
+        bundle.install(self.store, "v2", self.server, registry=self.registry)
+        bundle.pack(fixture_index(self.root / "mac3", {"eia_news": PASSAGES["eia_news"]}), self.store, "v3", registry=self.registry)
+        bundle.install(self.store, "v3", self.server, registry=self.registry)
+        bundle.switch(self.server, "v2")
+        self.assertEqual(bundle.prune(self.server, rollback_to="v1"), ["v3"])
+        self.assertEqual(bundle.status(self.server), {"current": "v2", "previous": "v1"})
+        bundle.rollback(self.server)
+        self.assert_serving(self.v1)
+
+    def test_naming_a_bundle_that_is_served_or_gone_keeps_the_previous_one(self):
+        bundle.install(self.store, "v2", self.server, registry=self.registry)
+        for named in ("v2", "v0", "", None):
+            self.assertEqual(bundle.prune(self.server, rollback_to=named), [])
+            self.assertEqual(bundle.status(self.server), {"current": "v2", "previous": "v1"})
+
     def test_the_app_answers_from_the_current_bundle_and_reads_lookups_from_the_full_archive(self):
         index = bundle.served_index(self.server, self.root / "private" / "eia.sqlite3", registry=self.registry)
         current = bundle.served(self.server)
@@ -271,7 +288,7 @@ class CommandTests(BundleTest):
             main(["install", "v1", "--store", store, "--root", root, *registry])
             main(["install", "v2", "--store", store, "--root", root, *registry])
             main(["rollback", "--root", root])
-            main(["prune", "--root", root])
+            main(["prune", "--root", root, "--rollback-to", "v2"])
         self.assertEqual(bundle.status(self.server), {"current": "v1", "previous": "v2"})
 
     def test_switching_takes_only_an_installed_version_name(self):

@@ -87,6 +87,10 @@ class SavedRun:
     # The publishers the run could not read because one of EIA's data series was off the site, at its start or later.
     # None, and left out of the row, for any other run.
     withheld: list[str] | None = None
+    # The publishers whose text the run's index served, which its investigator could read too. If one stops being public,
+    # this tells the runs that may rest on its text (api/answer.py). None, and left out of the row, for a run on the full
+    # index or saved before 2026-12-23.
+    publishers: list[str] | None = None
     # Live review only: the reference to grade against, and for a retry the earlier run and the investigator's hint.
     expected_answer: str | None = None
     retry_of: str | None = None
@@ -110,7 +114,7 @@ class SavedRun:
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
         # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
         for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "cutoff", "figures", "service_call_log",
-                    "detail_kind", "detail_reply", "withheld", "left_out"):
+                    "detail_kind", "detail_reply", "withheld", "publishers", "left_out"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

@@ -1,9 +1,9 @@
 """When an investigation of a forecast change can be answered from one already saved.
 
 A saved explanation is reused while its inputs are unchanged: the change, the cutoff, the answer model, the prompt
-version, and the documents published on or before the cutoff by the publishers its searches named. A new index bundle
-alone changes none of these; a document published after the cutoff cannot change the set, while one published before
-it but collected since (or a changed copy of one) does.
+version, and the documents its searches could read up to the cutoff from the publishers they named. A new index bundle
+alone changes none of these; a document published after the cutoff, or a copy changed after it, cannot change the set,
+while a document published before it but collected since does.
 """
 
 from dataclasses import astuple, dataclass
@@ -79,8 +79,8 @@ def searched_publishers(run):
 
 
 def document_set(index, cutoff, publishers):
-    """A digest of the documents the index serves from these publishers (None: all) published on or before the cutoff,
-    each by its snapshot, which changes with its content; None when the index has no passage catalog to read.
+    """A digest of the documents a search up to the cutoff reads from these publishers (None: all) in this index, each
+    by its snapshot, which changes with its content; None when the index has no passage catalog to read.
 
     Remembered per catalog (by its generation, size and modification time), served publishers, cutoff and publishers: a reused
     explanation is then a lookup, not a scan of every release. Only short digests are kept."""
@@ -101,10 +101,10 @@ def file_stamp(path):
 @lru_cache(maxsize=256)
 def _document_set(keywords, _stamp, served, cutoff, publishers):
     with open_catalog(keywords) as (_, db):
-        rows = db.execute("SELECT source_id, snapshot_id FROM releases WHERE published_on <= ? "
-                          "ORDER BY source_id, snapshot_id", (cutoff,)).fetchall()
+        read = set(SearchFilters(published_through=cutoff).snapshot_ids(db))
+        rows = db.execute("SELECT source_id, snapshot_id FROM releases ORDER BY source_id, snapshot_id").fetchall()
     kept = [f"{source}:{snapshot}" for source, snapshot in rows
-            if serves(served, source) and (publishers is None or source in publishers)]
+            if snapshot in read and serves(served, source) and (publishers is None or source in publishers)]
     return sha256("\n".join(kept).encode()).hexdigest()
 
 

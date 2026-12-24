@@ -223,6 +223,25 @@ class NightTest(unittest.TestCase):
         self.assertEqual(as_figures(run["figures"]), [OLD, NEW, MOVE])
         self.assertEqual(found["claims"][0]["citations"][0]["entry"], NEW_ID)
 
+    def two_picks_of_one_release(self, second):
+        first = {"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"}
+        _, saved = self.night(
+            {"picks": [{"development": name, "rests_on": ["snapshot-41"], "question": f"{name}?"}
+                       for name in ("Storage draw", "Storage week")]},
+            items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])])), finish(first), finish(second))
+        return ([each["pick"] for each in saved["writing"]["received"]["developments"]],
+                [(each["pick"], each["same_story_as"]) for each in saved["same_story"]])
+
+    def test_a_second_pick_of_a_release_that_found_nothing_more_in_it_is_not_told_twice(self):
+        self.assertEqual(self.two_picks_of_one_release(
+            {"statement": "Gas in storage fell 80 Bcf.", "ref": "P41.1", "quote": "Working gas in storage fell by 80 Bcf"}),
+            (["pick-1"], [("pick-2", "pick-1")]))
+
+    def test_a_second_pick_of_a_release_with_something_of_its_own_is_kept(self):
+        self.assertEqual(self.two_picks_of_one_release(
+            {"statement": "The week ended on December 12.", "ref": "P41.1", "quote": "the week ending December 12"}),
+            (["pick-1", "pick-2"], []))
+
     def test_an_answer_counts_only_when_a_surviving_claim_rests_on_the_new_material(self):
         detail, saved = self.night(
             picks(["snapshot-41"]), items(),
@@ -295,6 +314,70 @@ class NightTest(unittest.TestCase):
                                    f"names {NEW_ID}, which it was not given", "names claim-2-1, which it was not given",
                                    "names no claim or figure", "for a pick it was not given"])
 
+    def test_an_item_that_rests_only_on_background_is_not_written(self):
+        detail, saved = self.night(
+            picks(["snapshot-41"]), items(("pick-1", [("Storage was above average in November.", ["claim-1-2"])])),
+            finish({"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"},
+                   {"statement": "Storage was above average in November.", "ref": "P7.1",
+                    "quote": "above the five-year average"}))
+        # The writer is told which claims are tonight's.
+        [given] = json.loads(self.write.calls[0]["input"])["developments"]
+        self.assertEqual([(claim["id"], claim["new"]) for claim in given["claims"]],
+                         [("claim-1-1", True), ("claim-1-2", False)])
+        self.assertIn('"new"', self.write.calls[0]["instructions"])
+        self.assertEqual((detail["state"], saved["items"]), ("nothing_written", []))
+        self.assertEqual([each["reason"] for each in saved["writing"]["rejected"]],
+                         ["rests on nothing new tonight, only on background"])
+
+    def test_a_repair_that_leaves_only_background_drops_the_item(self):
+        detail, saved = self.night(
+            picks(["snapshot-41"]), items(("pick-1", [("Storage fell by 95 Bcf.", ["claim-1-1"])])),
+            finish({"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"},
+                   {"statement": "Storage was above average in November.", "ref": "P7.1",
+                    "quote": "above the five-year average"}),
+            fix=Model({"sentences": [{"text": "Storage was above average in November.", "rests_on": ["claim-1-2"]}]}))
+        self.assertEqual((detail["state"], saved["items"]), ("all_dropped", []))
+        self.assertIn("the repair left nothing new tonight", saved["checking"]["dropped"][0]["reason"])
+        self.assertEqual(self.check.calls, [])  # nothing is paid for a version that cannot stand
+        self.assertIn('"new"', self.repair.calls[0]["instructions"])
+
+    def test_the_writer_the_repair_and_the_checker_are_told_the_night(self):
+        _, saved = self.night(
+            picks(["snapshot-41"]), items(("pick-1", [("Storage fell by 80 Bcf this week.", ["claim-1-1"])])),
+            finish({"statement": "Storage fell by 80 Bcf in the week ending December 12.", "ref": "P41.1",
+                    "quote": "fell by 80 Bcf in the week ending December 12"}),
+            fix=Model(repair("Storage fell by 80 Bcf in the week ending December 12.")))
+        for asked in (self.write, self.check, self.repair):
+            [call] = asked.calls
+            self.assertEqual(json.loads(call["input"])["tonight"], "2026-12-14")
+            self.assertIn('"tonight"', call["instructions"])
+        [item] = saved["checking"]["items"]
+        self.assertEqual(item["outcome"], "repaired")  # the night is a Monday, so its week began that day
+        self.assertIn('"this week" on 2026-12-14', self.repair.calls[0]["input"].replace('\\"', '"'))
+
+    def test_an_item_may_rest_on_a_new_figure_and_not_on_the_value_it_replaced(self):
+        research_answer = finish({"statement": "Henry Hub fell to $3.98.", "ref": "figure-2", "quote": "3.98",
+                                  "table_value": True})
+        for text, named, state in (("Henry Hub was $3.98 on December 12.", NEW_ID, "drafted"),
+                                   ("Henry Hub was $4.07 on December 11.", OLD_ID, "nothing_written")):
+            with self.subTest(text):
+                day = date(2026, 12, 14 if state == "drafted" else 15)  # a night of its own, with its own spend record
+                detail, _ = self.night(picks([MOVE_ID]), items(("pick-1", [(text, [named])])), research_answer,
+                                       listed=listing(day=day))
+                self.assertEqual(detail["state"], state)
+
+    def test_an_answer_with_anything_where_a_pick_or_its_sentences_belong_loses_only_that_item(self):
+        answer = {"items": [{"pick": ["pick-1"], "sentences": []}, {"pick": {"id": 1}}, {"pick": "pick-2", "sentences": 3},
+                            {"pick": "pick-1", "sentences": [{"text": "Storage fell by 80 Bcf.",
+                                                              "rests_on": ["claim-1-1"]}]}]}
+        detail, saved = self.night(
+            picks(["snapshot-41"], ["snapshot-42"]), answer,
+            finish({"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"}),
+            finish({"statement": "The cap rises by 2%.", "ref": "P42.1", "quote": "rises by 2%"}))
+        self.assertEqual((detail["state"], [item["pick"] for item in saved["items"]]), ("drafted", ["pick-1"]))
+        self.assertEqual([each["reason"] for each in saved["writing"]["rejected"]],
+                         ["for a pick it was not given", "for a pick it was not given", "no sentence left"])
+
     def test_an_item_left_with_no_sentence_leaves_nothing_written(self):
         detail, saved = self.night(
             picks(["snapshot-41"]), items(("pick-1", [("Prices will double.", ["claim-1-9"])])),
@@ -322,7 +405,7 @@ class NightTest(unittest.TestCase):
                 raise openai.APIConnectionError(request=httpx.Request("POST", "https://example.org")) from refused
         pick = {"id": "pick-1", "question": "Why?", "rests_on": []}
         found = research.research(pick, {}, ask, day=date(2026, 12, 13), cutoff="2026-12-13", store=self.store)
-        self.assertEqual(found["outcome"], "failed")
+        self.assertEqual(found["outcome"], "capped")
         self.assertTrue(found["error"].startswith("CapReached: the step's plan could be passed"), found["error"])
 
     def test_text_sent_to_a_model_is_screened(self):
@@ -361,6 +444,23 @@ class PickRulesTest(unittest.TestCase):
         self.assertEqual(record["accepted"][0]["question"], f"What happened to {MOVE_ID}?")  # the first one's
         self.assertEqual([(m["id"], m["into"], m["reason"]) for m in record["merged"]],
                          [("pick-3", "pick-1", f"shares {NEW_ID} with pick-1")])
+
+    def test_two_stories_of_one_official_document_stay_two_picks(self):
+        """On 10 March 2026 three of the day's stories were changes in one edition of EIA's outlook."""
+        outlook = document(3, "eia_steo", "Short-Term Energy Outlook, March 2026", "2026-03-10")
+        listed = listing(outlook, document(4, "ofgem", "Notice"))
+        record = self.accepted(["snapshot-3"], ["snapshot-3"], ["snapshot-3", "snapshot-4"], listed=listed)
+        self.assertEqual([(p["id"], p["rests_on"]) for p in record["accepted"]],
+                         [("pick-1", ["snapshot-3"]), ("pick-2", ["snapshot-3"]),
+                          ("pick-3", ["snapshot-3", "snapshot-4"])])
+        self.assertEqual(record["merged"], [])
+        # Two outlook changes, each named with the report that made them, are two stories too.
+        listed["outlook_changes"] = [
+            {"id": f"outlook-{series}", "kind": "outlook_change", "series_id": series, "year": "2026",
+             "from_edition": "2026-02", "to_edition": "2026-03", "released_on": "2026-03-10", "headline": series,
+             "figures": []} for series in ("BREPUUS", "NGHHUUS")]
+        record = self.accepted(["outlook-BREPUUS", "snapshot-3"], ["snapshot-3", "outlook-NGHHUUS"], listed=listed)
+        self.assertEqual((len(record["accepted"]), record["merged"]), (2, []))
 
     def test_at_most_five_are_kept(self):
         record = self.accepted(*([f"snapshot-{n}"] for n in range(1, 8)))

@@ -218,7 +218,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     def on_show(entry):
         """Whether an entry's answer may be shown now (api/answer.py)."""
-        return entry.run is None or may_show(entry.run, withheld())
+        return entry.run is None or may_show(entry.run, withheld(), index.publishers)
 
     def stored(ask_id):
         """A question's entry in the run store, or None if it has none or its answer may not be shown."""
@@ -558,9 +558,15 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         return StreamingResponse(events(ask_id, channel), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    def events(ask_id, channel):
+    def progress(channel):
+        """A channel's events; False once they end because newer streams took this one's place, not with the run."""
         for event in channel.follow() if channel else ():
             yield _sse("progress", event) if event else ": keep-alive\n\n"
+        return channel is None or channel.closed
+
+    def events(ask_id, channel):
+        if not (yield from progress(channel)):
+            return  # without an `end`, so the page takes it as a dropped connection
         entry = stored(ask_id)
         if entry is None:  # EIA's text was taken off the site while it ran
             yield _sse("end", {"status": "failed", "message": NOT_SHOWN})
@@ -723,8 +729,8 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     def feedback_events(feedback_id, channel):
-        for event in channel.follow() if channel else ():
-            yield _sse("progress", event) if event else ": keep-alive\n\n"
+        if not (yield from progress(channel)):
+            return
         entry = store.feedback(feedback_id)
         retried = entry["outcome"] == "retried"
         # A retry hidden since is not replaced by the first answer, which the visitor has rejected.
@@ -753,7 +759,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         left_out = withheld()
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
                              **run_titles(entry.run)}
-                            for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out),
+                            for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out, index.publishers),
                                                       SHARED_LIST_LENGTH)]}
 
     if published:

@@ -5,7 +5,9 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import sqlite3
 from urllib.parse import unquote, urlsplit
+from zipfile import ZipFile
 
 from .common import extract_body, parse_html
 from .storage import SCHEMA_VERSION, schema_version, asset_path, store_article
@@ -95,6 +97,56 @@ def json_blocks(node, path="$", context=()):
         yield path, " | ".join((*context, json.dumps(node, ensure_ascii=False)))
 
 
+class Unreadable(ValueError):
+    """Downloaded files that cannot be read, each named by its address."""
+
+    def __init__(self, files):
+        """`files` maps each address to the error reading it gave."""
+        super().__init__("Could not read " + "; ".join(
+            f"{url} ({type(error).__name__}: {' '.join(str(error).split())[:200]})" for url, error in files.items()))
+
+
+def file_name(url):
+    return Path(unquote(urlsplit(url).path)).name
+
+
+def file_blocks(raw, url):
+    """The location and text of each piece of a file other than a PDF."""
+    if file_name(url).lower().endswith(".xlsx"):
+        return workbook_blocks(raw)
+    if raw.lstrip().startswith((b"{", b"[")):
+        return json_blocks(json.loads(raw))
+    page = parse_html(raw)
+    html = {"url": url, "paragraphs": [], "tables": [], "visuals": []}
+    extract_body(html, page.xpath("//main") or page.xpath("//body") or [page])
+    return [*((f"Paragraph {i}", line) for i, line in enumerate(html["paragraphs"], 1)), *html_table_blocks(html["tables"])]
+
+
+def check_readable(raw, url):
+    """Raise Unreadable for a download that prepare_files could not read, such as a web page in a workbook's place, so
+    that it is never saved. A PDF and a workbook are only opened here."""
+    from openpyxl import load_workbook
+
+    from . import pdf
+
+    try:
+        if raw.startswith(b"%PDF"):
+            pdf.check_opens(raw)
+        elif file_name(url).lower().endswith(".pdf"):
+            raise ValueError("not a PDF")
+        elif file_name(url).lower().endswith(".xlsx"):
+            with ZipFile(BytesIO(raw)) as parts:
+                if damaged := parts.testzip():
+                    raise ValueError(f"{damaged} is damaged")
+            load_workbook(BytesIO(raw), read_only=True).close()
+        elif not any(True for _ in file_blocks(raw, url)):
+            raise ValueError("no readable text or table cells")
+    except MemoryError:
+        raise
+    except Exception as error:
+        raise Unreadable({url: error}) from error
+
+
 @dataclass
 class SourceFile:
     source: str
@@ -124,18 +176,31 @@ def prepared_files(db):
                OR document_json->>'$.metadata.attachment_id' IS NOT NULL""")}
 
 
+def replaced_files(db, prepared):
+    """A test of whether a file's address has given a later copy that is among the `prepared`: an earlier one that could
+    not be read then no longer matters."""
+    latest = {}
+    for source, url, digest, stamp in db.execute("SELECT source_id, url, sha256, retrieved_at FROM source_assets"):
+        if file_id(source, url, digest) in prepared:
+            latest[source, url] = max(stamp, latest.get((source, url), ""))
+    return lambda source, url, stamp: latest.get((source, url), "") > stamp
+
+
 def unprepared_files(db):
-    """Count registered files without a current snapshot. Reads no files, so a legacy unversioned PDF counts as prepared,
-    and so does one whose OCR was deferred: its native text is in the corpus."""
+    """Count registered files without a current snapshot, except copies that a later one replaced. Reads no files, so a
+    legacy unversioned PDF counts as prepared, and so does one whose OCR was deferred: its native text is in the corpus."""
     from .pdf import OCR_DEFERRED_VERSION, PAGE_TEXT_VERSION
 
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_assets'").fetchone():
         return 0
     prepared = prepared_files(db)
+    replaced = replaced_files(db, prepared)
     count = 0
-    for row in db.execute("SELECT source_id, url, sha256 FROM source_assets WHERE kind!='archive'"):
-        prior = prepared.get(file_id(*row))
-        count += prior is None or prior[1] not in (None, PAGE_TEXT_VERSION, OCR_DEFERRED_VERSION)
+    for source, url, digest, stamp in db.execute(
+            "SELECT source_id, url, sha256, retrieved_at FROM source_assets WHERE kind!='archive'"):
+        prior = prepared.get(file_id(source, url, digest))
+        count += (not replaced(source, url, stamp) if prior is None else
+                  prior[1] not in (None, PAGE_TEXT_VERSION, OCR_DEFERRED_VERSION))
     return count
 
 
@@ -150,11 +215,77 @@ def _keep_published_pages(db, snapshot, page_text):
     return [old if old.strip() else new for old, new in zip(saved, page_text)]
 
 
-def prepare_files(db, data_dir, *, native_only=()):
+def _prepare_file(db, data_dir, asset, prior, *, allow_ocr):
+    """Save one file's snapshot, or bring its earlier one up to date. Returns how many it saved."""
+    from . import pdf
+
+    document_id = file_id(asset.source, asset.url, asset.digest)
+    path = asset_path(asset.path, data_dir)
+    if prior and not path.exists():
+        if prior[1] != pdf.OCR_DEFERRED_VERSION:
+            # Prepared where the file was downloaded (the Mac); the server's archive has the snapshot, not the file.
+            return 0
+        # Downloaded on the server, whose archive travels without its files: the snapshot holds the PDF.
+        raw = db.execute("SELECT raw_html FROM snapshots WHERE id=?", (prior[0],)).fetchone()[0]
+    else:
+        raw = path.read_bytes()
+    if sha256(raw).hexdigest() != asset.digest:
+        raise ValueError("the saved file does not match its digest")
+    meta = asset.metadata
+    title = meta.get("archive_label") or meta.get("title") or meta.get("series_id") or file_name(asset.url)
+    metadata = {"document_id": document_id, "document_type": "source_file", "published_at": None,
+                "published_at_source": None, "original_file": str(path),
+                "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
+    if raw.startswith(b"%PDF"):
+        pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir, allow_ocr=allow_ocr)
+        page_text = [p["text"] for p in pages]
+        if prior and prior[1] == pdf.OCR_DEFERRED_VERSION:
+            page_text = _keep_published_pages(db, prior[0], page_text)
+        deferred = any(p["method"] == "deferred" for p in pages)
+        page_meta = {"pdf_text_version": pdf.OCR_DEFERRED_VERSION if deferred else pdf.PAGE_TEXT_VERSION,
+                     "pdf_url": asset.url,
+                     "source_sha256": asset.digest, "page_text_file": str(parsed_path),
+                     "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] in ("ocr", "deferred")]}
+        # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
+        with db:
+            if prior:
+                match = prior[0]
+            else:
+                existing = db.execute("SELECT id FROM snapshots WHERE url=? AND raw_html=? ORDER BY id DESC LIMIT 1",
+                                      (meta.get("publisher_url"), raw)).fetchone()
+                match = existing[0] if existing else None
+            if match is not None:
+                patch = dict(page_meta, pdf_pages=page_text, attachment_id=document_id)
+                db.execute("""UPDATE snapshots SET document_json=json_patch(document_json, json(?)) WHERE id=?""",
+                           (json.dumps({"metadata": patch}, ensure_ascii=False), match))
+                return 1
+        metadata.update(page_meta)
+        blocks = [(f"PDF p. {i}", text) for i, text in enumerate(page_text, 1)]
+    elif prior:
+        return 0
+    else:
+        blocks = file_blocks(raw, asset.url)
+    locations, paragraphs = [], []
+    for location, text in blocks:
+        locations.append(location)
+        paragraphs.append(text)
+    if not paragraphs:
+        raise ValueError("no readable text or table cells")
+    doc = {"source": asset.source, "title": title, "url": asset.url,
+           "published_on": meta.get("published_on") or meta.get("released_on"),
+           "paragraphs": paragraphs, "locations": locations, "metadata": metadata}
+    return store_article(db, doc, raw, retrieved_at=asset.retrieved_at)
+
+
+def prepare_files(db, data_dir, *, native_only=(), source=None):
     """Create a citable snapshot for each registered file revision that does not have a current one.
 
     A source in native_only is read without OCR: pages that need it keep their native text and the snapshot is marked
     OCR_DEFERRED_VERSION, so a later run that may OCR (the Mac's) prepares it again from the PDF saved in the snapshot.
+
+    A file that cannot be read holds up no other: once the rest are prepared, Unreadable names each one, or only those
+    of `source` if one is given, and the others are printed. An unreadable copy that has since been replaced at its
+    address is left out of both.
     """
     if schema_version(db) < SCHEMA_VERSION:
         raise ValueError("Run uv run python -m scripts.ingestion --migrate-metadata before preparing source files.")
@@ -162,7 +293,7 @@ def prepare_files(db, data_dir, *, native_only=()):
 
     seen = set()
     previous = prepared_files(db)
-    added = 0
+    added, unread = 0, []
     for asset in source_files(db):
         document_id = file_id(asset.source, asset.url, asset.digest)
         prior = previous.get(document_id)
@@ -170,69 +301,17 @@ def prepare_files(db, data_dir, *, native_only=()):
         if document_id in seen or (prior and prior[1] in done):
             continue
         seen.add(document_id)
-        path = asset_path(asset.path, data_dir)
-        if prior and not path.exists():
-            if prior[1] != pdf.OCR_DEFERRED_VERSION:
-                # Prepared where the file was downloaded (the Mac); the server's archive has the snapshot, not the file.
-                continue
-            # Downloaded on the server, whose archive travels without its files: the snapshot holds the PDF.
-            raw = db.execute("SELECT raw_html FROM snapshots WHERE id=?", (prior[0],)).fetchone()[0]
-        else:
-            raw = path.read_bytes()
-        if sha256(raw).hexdigest() != asset.digest:
-            raise ValueError(f"Checksum mismatch for {asset.url}")
-        meta = asset.metadata
-        filename = Path(unquote(urlsplit(asset.url).path)).name
-        title = meta.get("archive_label") or meta.get("title") or meta.get("series_id") or filename
-        metadata = {"document_id": document_id, "document_type": "source_file", "published_at": None,
-                    "published_at_source": None, "original_file": str(path),
-                    "source_sha256": asset.digest, "publisher_url": meta.get("publisher_url")}
-        if raw.startswith(b"%PDF"):
-            pages, parsed_path = pdf.parse_download(raw, asset.url, data_dir, allow_ocr=asset.source not in native_only)
-            page_text = [p["text"] for p in pages]
-            if prior and prior[1] == pdf.OCR_DEFERRED_VERSION:
-                page_text = _keep_published_pages(db, prior[0], page_text)
-            deferred = any(p["method"] == "deferred" for p in pages)
-            page_meta = {"pdf_text_version": pdf.OCR_DEFERRED_VERSION if deferred else pdf.PAGE_TEXT_VERSION,
-                         "pdf_url": asset.url,
-                         "source_sha256": asset.digest, "page_text_file": str(parsed_path),
-                         "ocr_pages": [i for i, p in enumerate(pages, 1) if p["method"] in ("ocr", "deferred")]}
-            # Preserve the old body, hash and citation offsets when upgrading an existing snapshot.
-            with db:
-                if prior:
-                    match = prior[0]
-                else:
-                    existing = db.execute("SELECT id FROM snapshots WHERE url=? AND raw_html=? ORDER BY id DESC LIMIT 1",
-                                          (meta.get("publisher_url"), raw)).fetchone()
-                    match = existing[0] if existing else None
-                if match is not None:
-                    patch = dict(page_meta, pdf_pages=page_text, attachment_id=document_id)
-                    db.execute("""UPDATE snapshots SET document_json=json_patch(document_json, json(?)) WHERE id=?""",
-                               (json.dumps({"metadata": patch}, ensure_ascii=False), match))
-                    added += 1
-                    continue
-            metadata.update(page_meta)
-            blocks = [(f"PDF p. {i}", text) for i, text in enumerate(page_text, 1)]
-        elif prior:
-            continue
-        elif filename.lower().endswith(".xlsx"):
-            blocks = workbook_blocks(raw)
-        elif raw.lstrip().startswith((b"{", b"[")):
-            blocks = json_blocks(json.loads(raw))
-        else:
-            page = parse_html(raw)
-            html = {"url": asset.url, "paragraphs": [], "tables": [], "visuals": []}
-            extract_body(html, page.xpath("//main") or page.xpath("//body") or [page])
-            blocks = [(f"Paragraph {i}", line) for i, line in enumerate(html["paragraphs"], 1)]
-            blocks.extend(html_table_blocks(html["tables"]))
-        locations, paragraphs = [], []
-        for location, text in blocks:
-            locations.append(location)
-            paragraphs.append(text)
-        if not paragraphs:
-            raise ValueError(f"No readable text or table cells in {asset.url}")
-        doc = {"source": asset.source, "title": title, "url": asset.url,
-               "published_on": meta.get("published_on") or meta.get("released_on"),
-               "paragraphs": paragraphs, "locations": locations, "metadata": metadata}
-        added += store_article(db, doc, raw, retrieved_at=asset.retrieved_at)
+        try:
+            added += _prepare_file(db, data_dir, asset, prior, allow_ocr=asset.source not in native_only)
+        except (sqlite3.Error, MemoryError):
+            raise  # the machine's fault, not the file's
+        except Exception as error:
+            unread.append((asset, error))
+    if unread:
+        replaced = replaced_files(db, prepared_files(db))
+        unread = [(asset, error) for asset, error in unread if not replaced(asset.source, asset.url, asset.retrieved_at)]
+    if others := {asset.url: error for asset, error in unread if source and asset.source != source}:
+        print(f"{Unreadable(others)}. The run of the source each came from reports it.")
+    if own := {asset.url: error for asset, error in unread if not source or asset.source == source}:
+        raise Unreadable(own)
     return added

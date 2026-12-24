@@ -39,7 +39,8 @@ class PublishTest(unittest.TestCase):
         if files is not None:
             (directory / "forecasts").mkdir()
             for name in files:
-                (directory / "forecasts" / name).write_text(json.dumps({"says": f"{version} {name}"}))
+                (directory / "forecasts" / name).write_text(json.dumps(
+                    {"says": f"{version} {name}", **({"publishers": []} if name == "documents.json" else {})}))
 
     def serve(self, version, files):
         self.install(version, files)

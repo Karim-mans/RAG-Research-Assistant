@@ -6,6 +6,7 @@ recorded as screened out). The entries go to the model as a JSON input, after in
 """
 
 import json
+import re
 
 from scripts.security_patterns import has_instruction_override, redact_pii
 
@@ -46,20 +47,35 @@ def model_input(payload):
     return json.dumps(payload, ensure_ascii=False)
 
 
+class UnreadableAnswer(ValueError):
+    """A model answered, and its answer cannot be used: cut off at its output limit, not JSON, or without the list it
+    was asked for. The model's own doing, never the provider's failure."""
+
+
+# A whole answer written as one markdown code block, which models do though asked for JSON only.
+_CODE_BLOCK = re.compile(r"\s*```(?:json)?[ \t]*\n(.*)\n[ \t]*```\s*", re.S | re.I)
+
+
+def unfenced(text):
+    """A model's answer without the markdown code block it may have put the whole of it in."""
+    block = _CODE_BLOCK.fullmatch(text)
+    return block[1] if block else text
+
+
 def answer_json(raw):
-    """A model's JSON answer as a dict; anything else raises ValueError with what was seen."""
+    """A model's JSON answer as a dict; anything else raises UnreadableAnswer with what was seen."""
     try:
-        answer = json.loads(raw)
+        answer = json.loads(unfenced(raw))
     except (TypeError, ValueError):
-        raise ValueError(f"The answer is not JSON: {str(raw)[:200]!r}") from None
+        raise UnreadableAnswer(f"The answer is not JSON: {str(raw)[:200]!r}") from None
     if not isinstance(answer, dict):
-        raise ValueError(f"The answer is not a JSON object: {str(raw)[:200]!r}")
+        raise UnreadableAnswer(f"The answer is not a JSON object: {str(raw)[:200]!r}")
     return answer
 
 
 def answered_list(raw, key, call):
-    """The list under `key` in a model's JSON answer; anything else raises ValueError with what was seen."""
+    """The list under `key` in a model's JSON answer; anything else raises UnreadableAnswer with what was seen."""
     answer = answer_json(raw).get(key)
     if not isinstance(answer, list):
-        raise ValueError(f"The {call} answer has no list of {key}: {raw[:200]!r}")
+        raise UnreadableAnswer(f"The {call} answer has no list of {key}: {raw[:200]!r}")
     return answer

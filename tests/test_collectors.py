@@ -18,10 +18,11 @@ from scripts.ingestion.storage import asset_path, prepare_database, store_articl
 
 class CollectorTest(unittest.TestCase):
     def test_a_late_steo_workbook_is_picked_up_after_the_release_checkpoint(self):
+        from tests.test_daily_run import two_page_report
         from tests.test_forecast_files import edition
 
         row = b"<table><tr><td>January 2026</td><td>01/13/2026</td><td><a href='jan26.pdf'>Report</a>"
-        files = {"outlook.php": row + b"</td></tr></table>", "jan26.pdf": b"%PDF-example"}
+        files = {"outlook.php": row + b"</td></tr></table>", "jan26.pdf": two_page_report("Report")}
         pages = [{"text": "The natural gas price forecast rose.", "method": "native"}]
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("scripts.ingestion.cli.fetch", lambda url: files[url.split("/")[-1]]), \
@@ -69,11 +70,14 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT published_on FROM document_metadata").fetchone()[0], "2025-01-08")
 
     def test_steo_ingests_a_report_without_a_selected_metric_or_workbook(self):
+        from tests.test_daily_run import two_page_report
+
+        report = two_page_report("Report")
         listing = b"<table><tr><td>April 2025</td><td>04/10/2025</td><td><a href='report.pdf'>Report</a></td></tr></table>"
         day = date(2025, 4, 10)
         with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
-            run = Collection(db, Path(tmp), day, day, lambda url: b"%PDF-text" if url.endswith(".pdf") else listing)
+            run = Collection(db, Path(tmp), day, day, lambda url: report if url.endswith(".pdf") else listing)
             with patch.object(pdf, "parse_download", side_effect=AssertionError("Collection must not parse PDFs")):
                 eia_steo.collect(run)
             row = db.execute("""SELECT kind, metadata_json->>'$.edition', metadata_json->>'$.released_on'

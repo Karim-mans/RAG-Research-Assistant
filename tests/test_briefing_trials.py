@@ -10,12 +10,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 from api.dashboard import PASSWORD_HEADER
 from scripts.briefing import money, published, publishing, trials
 from api.mcp import Refused, archive_reading
-from scripts.deploy import bundle
+from scripts.deploy import briefing_ready, bundle
 from scripts.deploy.cli import main
 from scripts.retrieval.keyword import search_bm25
 from tests import test_daily_run
@@ -174,12 +175,85 @@ class PublishingCommandTest(unittest.TestCase):
                                                            "published_at": "2026-12-14T03:40:00Z", "items": [],
                                                            "documents": {}, "version": 1, "history": []}))
         (store / "2026-12-15.json").write_text("{half a fi")
+        self.private, self.test = folder / "archive" / "briefings", folder / "briefing_test.json"
+        (self.private / "drafts").mkdir(parents=True)
+        self.enterContext(patch.object(briefing_ready, "TEST", self.test))
 
     def command(self, state):
         said = io.StringIO()
         with redirect_stdout(said):
-            main(["briefings", state, "--root", str(self.root), "--public", str(self.public)])
+            main(["briefings", state, "--root", str(self.root), "--public", str(self.public),
+                  "--private", str(self.private)])
         return said.getvalue()
+
+    def refused(self):
+        """What `briefings on` says when it is refused; the setting must not have been touched."""
+        said = io.StringIO()
+        with redirect_stderr(said), self.assertRaises(SystemExit) as stopped:
+            self.command("on")
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertFalse(publishing.is_on(self.root))
+        return said.getvalue().splitlines()[1:]
+
+    def trial(self, day, state="drafted", publishing="off", time="033000"):
+        name = f"daily-202612{day:02}T{time}Z"
+        items = [{"pick": "pick-1"}] if state == "drafted" else []
+        (self.private / "drafts" / f"{name}.json").write_text(json.dumps(
+            {"version": name, "day": f"2026-12-{day:02}", "state": state, "publishing": publishing, "items": items}))
+
+    def tested(self, held=5, of=10, sources=("eia_news", "ofgem"), **changed):
+        self.test.write_text(json.dumps({"format": briefing_ready.FORMAT, "coverage": {"held": held, "of": of},
+                                         "nightly_sources": list(sources), **changed}))
+
+    def ready(self):
+        self.tested()
+        for day in range(1, 11):
+            self.trial(day)
+
+    def test_it_is_refused_until_the_final_test_the_coverage_and_ten_trial_nights_are_there(self):
+        self.assertEqual(self.refused(), [
+            "- The final test on the held-out days is not recorded, so neither the test nor the nightly source coverage "
+            "can be shown.",
+            "- 0 of 10 trial nights have drafted a private briefing."])
+        self.ready()
+        self.assertIn("is on", self.command("on"))
+
+    def test_quiet_failed_repeated_and_published_nights_are_no_trials(self):
+        self.ready()
+        (self.private / "drafts" / "daily-20261210T033000Z.json").unlink()
+        self.trial(9, time="150000")  # a second run of a day that has one
+        for day, state in ((11, "failed"), (12, "capped"), (13, "nothing_picked"), (14, "all_dropped")):
+            self.trial(day, state)
+        self.trial(15, publishing="on")
+        (self.private / "drafts" / "daily-20261216T033000Z.json").write_text("{half a fi")
+        self.assertEqual(self.refused(), ["- 9 of 10 trial nights have drafted a private briefing."])
+
+    def test_it_is_refused_below_half_of_the_stories_or_once_a_counted_source_is_paused(self):
+        self.ready()
+        self.tested(held=49, of=100, sources=("eia_news", "bls"))
+        self.assertEqual(self.refused(), [
+            "- The nightly sources held 49 of the 100 stories of the final test (49%); at least 50% is needed.",
+            "- The nightly run no longer collects bls, which the test's coverage counted."])
+
+    def test_a_record_that_cannot_be_read_is_no_record(self):
+        self.ready()
+        for text in ("{half a fi", "[]", "{}"):
+            with self.subTest(text):
+                self.test.write_text(text)
+                self.assertIn("cannot be read", self.refused()[0])
+        for changed in ({"format": "other"}, {"coverage": {"held": 0, "of": 0}}, {"coverage": {"held": 3, "of": 2}},
+                        {"coverage": {"held": True, "of": 1}}, {"coverage": {"held": None, "of": 1}}):
+            with self.subTest(changed=changed):
+                self.tested(**changed)
+                self.assertIn("cannot be read", self.refused()[0])
+
+    def test_turning_it_off_needs_nothing_and_turning_it_on_needs_the_private_store(self):
+        self.assertIn("is off", self.command("off"))
+        self.ready()
+        with redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
+            main(["briefings", "on", "--root", str(self.root), "--public", str(self.public)])
+        self.assertIn("--private", said.getvalue())
+        self.assertFalse(publishing.is_on(self.root))
 
     def listed(self):
         return [entry["date"] for entry in json.loads((self.public / "briefings" / "index.json").read_text())["briefings"]]
@@ -189,6 +263,7 @@ class PublishingCommandTest(unittest.TestCase):
         self.assertIn("is off", said)
         self.assertIn("Left out of the public copy: 2026-12-15.json, because it cannot be read as a JSON object.", said)
         self.assertFalse((self.root / publishing.SETTING).exists())
+        self.ready()
         self.assertIn("is on", self.command("on"))
         self.assertEqual(json.loads((self.root / publishing.SETTING).read_text()), {"on": True})
         self.assertEqual(self.listed(), ["2026-12-14"])
