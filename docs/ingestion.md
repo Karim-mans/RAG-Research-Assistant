@@ -167,8 +167,10 @@ uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-1
 uv run python -m scripts.ingestion eia_news --recent
 ```
 
-In the first ten days of January the new year's archive may still list nothing; a run then finds no article, as long as
-the last year's archive reads as before. An empty archive at any other time fails the run, since it means the page changed.
+In the first ten days of January the new year's archive may still list nothing. A run then finds no article, as long as
+last year's archive reads as before and the feed has no article of the new year either, and the resume point stays at
+31 December, so that later runs look at every day since again. An empty archive at any other time fails the run, since it
+means the page changed.
 
 Rerun the same command after an interruption. Each article is committed independently.
 A feed refresh does not move the resume point for date-window collection.

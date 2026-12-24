@@ -1,7 +1,7 @@
 """Collect EIA Today in Energy articles from its dated archives or current RSS feed."""
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
@@ -40,7 +40,7 @@ def archive_articles(read, base, year):
         if not url or not date_node:
             raise ValueError("Archive entry has no article ID or date")
         entries.append((day(clean_text(date_node[0])), clean_text(link), url))
-    if not entries:
+    if not any(entry[0].year == year for entry in entries):
         raise NoArticles(f"No article entries in the {year} archive")
     return entries
 
@@ -49,33 +49,57 @@ def archive_articles(read, base, year):
 FIRST_ARTICLE_BY = 10
 
 
-def archive_window(read, archive_url, since, until):
+def awaiting_first_article(run, urls, year):
+    """Whether an empty archive for a new year only means that EIA has published nothing in it yet: it is early January,
+    last year's archive reads as before, and the feed has no article of the new year either."""
+    if (run.until.year, run.until.month) != (year, 1) or run.until.day > FIRST_ARTICLE_BY:
+        return False
+    if run.since.year == year:  # otherwise it was read just before this one
+        archive_articles(run.read, urls["Backfill"], year - 1)
+    for item in feed_items(run.read, urls["Discover"]):
+        stamp = item.findtext("pubDate", "")
+        published = feed_time(stamp)
+        # The feed reaches back some weeks, so an item that omits its year and names January is of this one.
+        if published.year == year if published else " Jan " in stamp:
+            return False
+    return True
+
+
+def archive_window(run, urls):
     """Yield dated archive entries in the inclusive publication window."""
-    for year in range(since.year, until.year + 1):
+    for year in range(run.since.year, run.until.year + 1):
         try:
-            entries = archive_articles(read, archive_url, year)
+            entries = archive_articles(run.read, urls["Backfill"], year)
         except NoArticles:
-            if (until.year, until.month) != (year, 1) or until.day > FIRST_ARTICLE_BY:
+            if not awaiting_first_article(run, urls, year):
                 raise
-            # Last year's archive must still read as before, or it is the page that changed.
-            archive_articles(read, archive_url, year - 1)
+            # An empty list cannot show that nothing is missing: the next run looks at these days again.
+            run.complete_through = date(year - 1, 12, 31)
             entries = []
         for entry in entries:
-            if since <= entry[0] <= until:
+            if run.since <= entry[0] <= run.until:
                 yield entry
 
 
-def feed_articles(read, feed_url, archive_url):
+def feed_items(read, feed_url):
     items = ElementTree.fromstring(read(feed_url)).findall("./channel/item")
     if not items:
         raise ValueError("The RSS feed contains no items")
+    return items
+
+
+def feed_time(stamp):
+    """An RSS item's publication time, or None: some items omit the year."""
+    try:
+        return parsedate_to_datetime(stamp)
+    except ValueError:
+        return None
+
+
+def feed_articles(read, feed_url, archive_url):
     archives = {}
-    for item in items:
-        try:
-            published = parsedate_to_datetime(item.findtext("pubDate", ""))
-        except ValueError:
-            # Some RSS items omit the year. Read the date on the linked article.
-            published = None
+    for item in feed_items(read, feed_url):
+        published = feed_time(item.findtext("pubDate", ""))  # without one, the date on the linked article counts
         title = " ".join(item.findtext("title", "").split())
         url = article_url(feed_url, item.findtext("link", ""))
         if published is not None:
@@ -247,7 +271,7 @@ def save_articles(run, entries):
 
 def collect(run):
     """Collect articles from the dated yearly archives."""
-    save_articles(run, archive_window(run.read, endpoints("eia_news")["Backfill"], run.since, run.until))
+    save_articles(run, archive_window(run, endpoints("eia_news")))
 
 
 def recent(run):
