@@ -5,6 +5,7 @@ from collections import Counter
 from scripts.deploy.briefing_ready import PASS_MARK, PASS_MARK_SET
 
 from .causes import CAUSES, UNCHECKED_STEPS
+from .scoring import held_to_the_mark
 
 # How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
 # research's) doing; an unchecked item is not.
@@ -150,8 +151,10 @@ def pass_mark_line(own):
     """Whether the archive run told enough of the required stories the archive held; the other run has no mark."""
     if own["group"] != "archive":
         return []
-    met = "not available" if not own["of"] else "met" if own["hit"] / own["of"] >= PASS_MARK else "NOT met"
-    return [f"- Pass mark (set on {PASS_MARK_SET}, before any paid pass): at least {PASS_MARK:.0%} of these: {met}."]
+    told, of = held_to_the_mark(own)
+    met = f"{'met' if told / of >= PASS_MARK else 'NOT met'} ({told} of {of})" if of else "not available"
+    return [f"- Pass mark (set on {PASS_MARK_SET}, before any paid pass): at least {PASS_MARK:.0%} of these, with any "
+            f"lost or unreadable counted as missed: {met}."]
 
 
 def reranking_line(found):

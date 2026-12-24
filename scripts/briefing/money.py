@@ -40,6 +40,7 @@ names another cap is not believed.
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 from threading import Lock
@@ -85,6 +86,11 @@ def call_most(model, instructions, text, max_output_tokens):
     return price(model, request_bytes(instructions, text), max_output_tokens)
 
 
+def is_amount(value):
+    """Whether a saved value is a sum of money: NaN, which passes every cap it is compared with, is not."""
+    return type(value) in (int, float) and math.isfinite(value) and value >= -MARGIN
+
+
 def key(*inputs):
     """A digest of what decides a paid step's answer."""
     return sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -108,8 +114,10 @@ class SpendRecord:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             steps = list(saved["steps"])
             for step in steps:
-                float(step["most"]), step["stage"]
-        except (OSError, ValueError, KeyError, TypeError) as error:  # unknown spend must not read as none
+                cost = () if step.get("cost") is None else (step["cost"],)
+                if not all(map(is_amount, (step["most"], *cost, *(step.get("metered") or {}).values()))):
+                    raise ValueError(f"no sum of money in the {step['stage']} step")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:  # unknown spend must not read as none
             self.unreadable = f"{self.path} cannot be read ({type(error).__name__}), so the whole cap counts as spent"
             return self
         self.steps = steps

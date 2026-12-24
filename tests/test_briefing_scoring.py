@@ -1468,15 +1468,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((saved["coverage"], saved["commit"], saved["nightly_sources"]),
                          ({"held": 1, "of": 2}, "c0ffee", sorted(NIGHTLY_IN_TESTS)))
         self.assertEqual((saved["required_stories"], saved["pass_mark"]),
-                         ({"told": 1, "of": 1}, {"required_stories": 0.8, "set_on": "2026-12-24"}))
-        self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these: met",
-                      (result / "report.md").read_text())
+                         ({"told": 1, "of": 1, "judge_unreadable": 0, "lost_to_provider": 0, "not_evaluable": 0},
+                          {"required_stories": 0.8, "set_on": "2026-12-24"}))
+        self.assertEqual(saved["repeat_of"], [])
+        self.assertEqual((saved["scoring_rules"], saved["judge_instructions"]),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
+        self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these, with any lost or "
+                      "unreadable counted as missed: met (1 of 1)", (result / "report.md").read_text())
         self.assertNotIn("elsewhere", record.read_text())  # totals only, no story of the held-out days
         self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS), [])  # half is enough
         record.unlink()
         manifest = json.loads((result / "result.json").read_text())
         for changed, why in (({"part": "development"}, "development days"), ({"state": "stopped"}, "not a complete pass"),
                              ({"runs": {"scored": 1, "planned": 2}}, "1 of 2 runs"),
+                             ({"runs": {"scored": 0, "planned": 0}}, "0 of 0 runs"),
+                             ({"scoring_rules_version": "0123456789abcdef"}, "scoring rules 0123456789abcdef"),
+                             ({"judge": {**manifest["judge"], "prompt_version": "0123456789abcdef"}},
+                              "judge's instructions 0123456789abcdef"),
                              ({"uncommitted_design_changes": ["scripts/briefing/writing.py"]}, "not committed")):
             with self.subTest(why):
                 (result / "result.json").write_text(json.dumps({**manifest, **changed}))
@@ -1485,6 +1493,28 @@ class RunnerTests(unittest.TestCase):
                 self.assertIn(why, said)
                 self.assertFalse(record.exists())
         self.assertEqual(recorded(self.out / "nothing")[0], 2)
+        (result / "result.json").write_text(json.dumps(manifest))
+        scores = json.loads((result / "scores.json").read_text())
+        own = scores["runs"]["archive"]["recall"]["own"]
+        for counts, told, of, passes in (
+                ({"hit": 8, "of": 10, "unreadable": 5}, 8, 15, False), ({"hit": 1, "of": 1, "unreadable": 14}, 1, 15, False),
+                ({"hit": 8, "of": 8, "lost_to_provider": 3}, 8, 11, False), ({"hit": 9, "of": 10, "unreadable": 1}, 9, 11, True),
+                # Left out by an approved scoring rule, such as a story whose only source was edited later.
+                ({"hit": 8, "of": 10, "levels": {"confirmed": 2, "estimated": 9, "unknown": 3}}, 8, 10, True)):
+            with self.subTest(counts):
+                own.update({"unreadable": 0, "lost_to_provider": 0,
+                            "levels": {"confirmed": 0, "estimated": of, "unknown": 0}, **counts})
+                (result / "scores.json").write_text(json.dumps(scores))
+                self.assertEqual(recorded()[0], 0)
+                saved = json.loads(record.read_text())["required_stories"]
+                self.assertEqual((saved["told"], saved["of"]), (told, of))
+                self.assertEqual(saved["not_evaluable"], sum(own["levels"].values()) - of)
+                self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS) == [], passes)
+
+    def test_the_approved_versions_are_the_ones_the_test_uses(self):
+        """Changing the scoring rules or the judge's instructions needs Karim's approval again: then change both."""
+        self.assertEqual((briefing_ready.APPROVED_RULES, briefing_ready.APPROVED_JUDGE),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
 
     def test_a_model_changed_without_a_new_version_is_refused(self):
         (self.days / "model.json").write_text(json.dumps({"model": "other"}))
