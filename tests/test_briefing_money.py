@@ -24,6 +24,7 @@ import cohere
 import httpx
 import openai
 
+from scripts import gateway
 from scripts.briefing import checking, money, night, nightly, picking, writing
 from scripts.daily.explanations import metered_client
 from scripts.daily.spend import CapReached
@@ -513,14 +514,40 @@ class BriefingRerankerTest(unittest.TestCase):
         self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())  # no units reported: it stands
 
     def test_only_a_real_count_of_billed_units_replaces_the_reservation(self):
-        """A search that was sent was billed, so a count under one is not what it cost. A reranker billed by the token
-        reports its tokens and no units."""
+        """A search that was sent was billed, so a count under one is not what it cost."""
         for billed, units in (({"search_units": 0}, 1), ({"search_units": 0.4}, 1), ({"search_units": -2}, 1),
-                              ({"input_tokens": 9000}, 1), ({"search_units": 1}, 1), ({"search_units": 2}, 2)):
+                              ({"input_tokens": 0}, 1), ({"search_units": 1}, 1), ({"search_units": 2}, 2)):
             with self.subTest(billed):
                 (ranked, _), step = self.search(200, **billed)
                 self.assertEqual(ranked, ["b", "a"])
                 self.assertAlmostEqual(step["metered"][RERANK_MODEL], units * usd_per_search())
+
+    def test_a_search_billed_by_the_token_costs_its_tokens_on_the_nights_record_and_the_runs(self):
+        with gateway.metering([]) as run:
+            _, step = self.search(200, input_tokens=12_000)
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], 0.0006)
+        self.assertEqual([(call["kind"], call["cost_usd"]) for call in run], [("rerank", 0.0006)])
+
+    def test_a_search_whose_tokens_would_cost_more_than_its_reservation_keeps_it(self):
+        """Such a count cannot be right (forty of the longest passages come to 22,000), and a step never passes its plan."""
+        _, step = self.search(200, input_tokens=9_000_000)
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())
+
+    def questions(self, **billed):
+        """How many questions research's share pays for, each with five searches and $0.0075 of model calls."""
+        spend = money.NightSpend(self.store, f"2026-12-{15 + len(billed)}")
+        rerank, asked = money.briefing_reranker(spend, client=self.client(200, **billed)), 0
+        while spend.why_not("research", money.QUESTION_MOST) is None:
+            with spend.step("research", f"k{asked}", money.QUESTION_MOST, f"pick-{asked}"):
+                spend.reserve("gpt-6-luna", 0.0075)
+                for _ in range(5):
+                    rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
+            asked += 1
+        self.assertLessEqual(spend.spent("research"), money.SHARES["research"])
+        return asked
+
+    def test_reported_tokens_leave_room_for_a_third_question(self):
+        self.assertEqual((self.questions(), self.questions(input_tokens=12_000)), (2, 3))
 
     def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
         ranked, step = self.search(503)

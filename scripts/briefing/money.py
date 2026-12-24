@@ -45,6 +45,7 @@ from pathlib import Path
 from threading import Lock
 from types import MappingProxyType
 
+from scripts import gateway
 from scripts.daily.spend import CapReached, price, settle_rerank
 from scripts.retrieval.rerank import RERANK_MODEL, MissingKeyError, cohere_client, rerank_passages, usd_per_search
 
@@ -54,10 +55,10 @@ assert abs(sum(SHARES.values()) - CAP) < 1e-9, "the shares must add up to the ca
 
 # The most one question's research may cost. The Research Assistant makes its usual four searches
 # (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each search's
-# rerank is reserved at one search unit (briefing_reranker sends one request, never retried) and Cohere has never
-# reported the units it billed, so the reservation stands. Replaying the 21 saved investigations' calls that way, the
-# dearest reserved $0.0247 at its peak (an estimate: request sizes were not saved, taken as 4.5 bytes a token), so
-# $0.030 holds each of them, and research's $0.060 share still holds two questions.
+# rerank is reserved at one search unit (briefing_reranker sends one request, never retried), which stands unless Cohere
+# says what it billed. Replaying the 21 saved investigations' calls that way, the dearest reserved $0.0247 at its peak
+# (an estimate: request sizes were not saved, taken as 4.5 bytes a token), so $0.030 holds each of them. Research's
+# $0.060 share holds two such questions, and three or four once reranks settle at their tokens (about $0.0006 each).
 QUESTION_MOST = 0.030
 
 FORMAT = "briefing-spend/1"
@@ -268,20 +269,31 @@ class OneAttempt:
 
 def briefing_reranker(spend, client=None):
     """The reranker the briefing's research uses, metered against the night's record: one request per search, reserved
-    at one search unit and settled when Cohere reports a real count of units (settle_rerank). A search whose rerank fails keeps its candidates in
-    the order the hybrid search fused them (reported as unknown units), so a Cohere error costs that search its
-    ranking, not the question or the night. The site's own search keeps its retries (daily/explanations.py)."""
+    at one search unit and settled at what Cohere says it billed: the tokens, priced by rerank_passages, when they
+    come to less than that unit, else a real count of units (settle_rerank). With neither the reservation stands. A
+    search whose rerank fails keeps its candidates in the order the hybrid search fused them (reported as unknown
+    units), so a Cohere error costs that search its ranking, not the question or the night. The site's own search keeps
+    its retries (daily/explanations.py)."""
 
     def rerank(query, passages, *, top_n):
         unit = usd_per_search()
         spend.reserve(RERANK_MODEL, unit)
+        charged = []
         try:
-            ranked, units = rerank_passages(query, passages, OneAttempt(client or cohere_client()), top_n=top_n)
+            with gateway.metering(charged):
+                ranked, units = rerank_passages(query, passages, OneAttempt(client or cohere_client()), top_n=top_n)
         except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
             raise
         except Exception:  # a failed request may still have been billed, so its reservation stands
             return list(passages)[:top_n], None
-        settle_rerank(spend, RERANK_MODEL, unit, units, unit)
+        finally:
+            for call in charged:  # on to the research run's own meter
+                gateway.charge(**call)
+        cost = charged[-1]["cost_usd"] if charged else None
+        if cost is not None and 0 < cost < unit:
+            spend.settle(RERANK_MODEL, unit, cost)
+        else:
+            settle_rerank(spend, RERANK_MODEL, unit, units, unit)
         return ranked, units
     return rerank
 
