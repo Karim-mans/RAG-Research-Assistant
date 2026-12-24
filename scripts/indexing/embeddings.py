@@ -5,6 +5,7 @@ import os
 import warnings
 
 from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
+import httpx
 import openai
 
 from scripts import gateway
@@ -14,6 +15,9 @@ from scripts.daily.spend import price
 MODEL = "text-embedding-3-small"
 # Change the collection version when changing the model or chunk boundaries.
 COLLECTION = "article-passages-openai-3-small-v2"
+# How long one request may stay silent before it is sent again, at most twice: a question waits on its own, and OpenAI's
+# client would allow ten minutes each time.
+EMBEDDING_SECONDS = 60
 
 
 class CostedEmbedder(OpenAIEmbeddingFunction):
@@ -33,6 +37,7 @@ class CostedEmbedder(OpenAIEmbeddingFunction):
             super().__init__(api_key=key, api_key_env_var=api_key_env_var, **settings)
         self.api_key_env_var = api_key_env_var
         self.client = openai.OpenAI(api_key=self.api_key, base_url=self.api_base,
+                                    timeout=httpx.Timeout(EMBEDDING_SECONDS, connect=5),
                                     http_client=openai.DefaultHttpxClient(event_hooks={"response": [charge_embedding]}))
 
 

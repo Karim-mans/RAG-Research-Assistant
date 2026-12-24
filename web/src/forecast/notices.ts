@@ -17,7 +17,7 @@ export interface SeriesNotice {
 
 export async function readNotices(load: Load): Promise<SeriesNotice[]> {
   const file = await load("series.json").catch(() => null) as { series?: SeriesNotice[] } | null | undefined;
-  return file?.series ?? [];
+  return Array.isArray(file?.series) ? file.series.filter(Boolean) : [];
 }
 
 /** Every series' notice, or null until they are read. */

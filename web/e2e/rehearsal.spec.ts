@@ -7,7 +7,7 @@ import { test } from "./visitor";
 
 const NEXT = /next publication/;
 // scripts/daily/run.py DAILY_SOURCES; every one but EIA's data API brings documents.
-const SOURCES = ["eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library", "desnz", "eia_api", "eia_weekly", "clew"];
+const SOURCES = ["eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library", "desnz", "eia_api", "eia_gas_storage", "eia_petroleum", "clew"];
 
 const site = async (request: APIRequestContext, action: string) =>
   expect((await request.post(`/api/fake/${action}`)).ok()).toBe(true);

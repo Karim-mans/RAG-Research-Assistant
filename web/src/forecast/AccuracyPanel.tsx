@@ -1,12 +1,18 @@
 import { useId } from "react";
 import { monthName } from "../chart/model";
+import { Part } from "../Part";
 import type { AccuracyBand, ForecastSeriesFile } from "./types";
+import { finite, known } from "../known";
 
 type Format = (value: number) => string;
 
-export function AccuracyPanel({ file, title = "Forecast accuracy", format, first, onChange }: {
-  file: ForecastSeriesFile; title?: string; format: Format; first: boolean; onChange: (first: boolean) => void;
-}) {
+type Props = { file: ForecastSeriesFile; title?: string; format: Format; first: boolean; onChange: (first: boolean) => void };
+
+export function AccuracyPanel(props: Props) {
+  return <Part name="The accuracy of past forecasts"><Panel {...props} /></Part>;
+}
+
+function Panel({ file, title = "Forecast accuracy", format, first, onChange }: Props) {
   const bands = first ? file.accuracy.first_reported : file.accuracy.latest;
   const id = useId(); // a topic page shows several panels
   const limited = bands.find(band => band.thin);
@@ -40,12 +46,12 @@ export function AccuracyPanel({ file, title = "Forecast accuracy", format, first
 }
 
 function count(n: number, noun: string) {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return `${known(n)} ${noun}${n === 1 ? "" : "s"}`;
 }
 
 function percentageText(value: number | null) {
   if (value === null) return "Unavailable";
-  return value > 0 && value < 0.1 ? "Less than 0.1%" : `${value.toFixed(1)}%`;
+  return value > 0 && value < 0.1 ? "Less than 0.1%" : `${finite(value).toFixed(1)}%`;
 }
 
 function Band({ data, format }: { data: AccuracyBand; format: Format }) {
@@ -57,7 +63,7 @@ function Band({ data, format }: { data: AccuracyBand; format: Format }) {
         <>
           <dl>
             <dt>Mean error</dt>
-            <dd>{format(Math.abs(error))}{error > 0 ? " too high" : error < 0 ? " too low" : " on average"}</dd>
+            <dd>{format(Math.abs(finite(error)))}{error > 0 ? " too high" : error < 0 ? " too low" : " on average"}</dd>
             <dt>Mean absolute percentage error</dt>
             <dd>{percentageText(percentage)}</dd>
           </dl>

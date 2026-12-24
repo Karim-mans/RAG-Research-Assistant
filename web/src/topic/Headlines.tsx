@@ -2,6 +2,7 @@
 // not the site's own checked content, so they have a plain list of their own with no panel, and say so.
 import { useRef } from "react";
 import { dayName } from "../chart/model";
+import { Part } from "../Part";
 import { useFile, usePublication } from "../publication";
 
 // scripts/headlines/strip.py writes this beside the publications.
@@ -14,6 +15,10 @@ const STALE_MS = 3 * 24 * 3600 * 1000;
 const moment = (at: string) => `${dayName(at.slice(0, 10))}, ${at.slice(11, 16)} UTC`;
 
 export function Headlines() {
+  return <Part name="The headlines from other outlets"><Strip /></Part>;
+}
+
+function Strip() {
   const { data, error } = useFile<{ outlets: Outlet[] }>(usePublication().headlines, "headlines.json");
   // The strip stays while its file is read again, so it does not blink. A file that cannot be read takes it down: the
   // file is deleted when nothing may be shown.

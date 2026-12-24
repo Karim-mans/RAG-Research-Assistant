@@ -1,5 +1,6 @@
 // What the chart needs to know about a point, kept apart from drawing so it reads like the glossary.
 import type { Edition, Point } from "./types";
+import { finite } from "../known";
 
 /** An estimate is the publisher's figure for a month already over when the edition came out, before the real one was known.
  * The files record it as a forecast, since it is not what happened. */
@@ -43,16 +44,21 @@ export function forecastError(edition: Edition, month: string, newest: Edition):
 
 /** "January 2026" from "2026-01". */
 export function monthName(month: string, style: "long" | "short" = "long") {
-  return new Date(`${month}-15T00:00:00Z`).toLocaleString("en-GB", { month: style, year: "numeric", timeZone: "UTC" });
+  return written(`${month}-15T00:00:00Z`, { month: style, year: "numeric" });
 }
 
 /** "1 April 2026" from "2026-04-01". */
 export function dayName(day: string) {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return written(`${day}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" });
+}
+
+/** A time in words. One that is no time throws, as a missing number does (known.ts). */
+function written(time: string, style: Intl.DateTimeFormatOptions) {
+  return new Date(finite(Date.parse(time))).toLocaleDateString("en-GB", { ...style, timeZone: "UTC" });
 }
 
 export function dollars(value: number) {
-  return `$${value.toFixed(2)}`;
+  return `$${finite(value).toFixed(2)}`;
 }
 
 /** Every month from the first to the last, as YYYY-MM. */

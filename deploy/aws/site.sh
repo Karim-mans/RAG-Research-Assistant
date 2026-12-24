@@ -45,6 +45,9 @@
 #   deploy/aws/site.sh series off|on|status [ID...]
 #                                      take data series off every page at once, put them back, or list them with their
 #                                      IDs; nothing restarts, and the decision holds until it is changed here
+#   deploy/aws/site.sh answer remove|add ADDRESS
+#                                      take a visitor's answer off the public list and close its link at once, or put it
+#                                      back; ADDRESS is its page's, https://.../answers/ID, or just the ID
 #   deploy/aws/site.sh news-trial [plan|report]
 #                                      the news-attention trial: the request a night sends, or what each night got
 #   deploy/aws/site.sh news-trial-on   ask GDELT (free) at 01:30 UTC for seven nights; visitors see nothing of it
@@ -503,6 +506,14 @@ headlines() {  # headlines on|off|status [ID...]: the same script, for the outle
   on_server "Headlines $*" "bash /opt/rag/server/series.sh headlines $*"
 }
 
+answer() {  # answer remove|add ADDRESS: the same script, for one shared answer (python -m api.shared)
+  local id=${2:-}
+  id=${id%%[?#]*}; id=${id%/}; id=${id##*/}  # the ID in https://.../answers/ID, or the ID itself
+  [[ $# -eq 2 && "$1" =~ ^(remove|add)$ && "$id" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || {
+    echo "Usage: site.sh answer remove|add ADDRESS (the answer's page, https://.../answers/ID, or just its ID)" >&2; exit 2; }
+  on_server "Answer $id: $1" "bash /opt/rag/server/series.sh answer $1 $id"
+}
+
 briefings_usage() {
   echo "Usage: site.sh briefings on|off|status, or show DAY [--version N], correct DAY --file FILE --note TEXT," \
     "withdraw DAY --reason TEXT, restore DAY --version N (DAY as YYYY-MM-DD)" >&2
@@ -578,6 +589,7 @@ case "${1:-}" in
   series) load_outputs; shift; series "$@" ;;
   headlines) load_outputs; shift; headlines "$@" ;;
   briefings) load_outputs; shift; briefings "$@" ;;
+  answer) load_outputs; shift; answer "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;

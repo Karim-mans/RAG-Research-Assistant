@@ -1,6 +1,6 @@
 import type { MeasuredRun, MeasuredStep } from "./types";
 
-type Figure = "seconds" | "peak_memory_bytes" | "peak_swap_bytes" | "least_free_bytes";
+type Figure = "seconds" | "peak_memory_bytes" | "peak_swap_bytes" | "least_free_bytes" | "least_disk_bytes";
 
 // Two decimals of a GB (a billion bytes): the server has 2 GB of memory, so 10 MB is as fine as matters.
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(2)} GB`;
@@ -17,6 +17,7 @@ const TABLES: { name: string; figure: Figure; show: (value: number) => string;
   { name: "Peak swap per step", figure: "peak_swap_bytes", show: gigabytes,
     limit: { name: "Server's swap", of: "swap_bytes" } },
   { name: "Least memory and swap left per step", figure: "least_free_bytes", show: gigabytes },
+  { name: "Least room left on the data disk per step", figure: "least_disk_bytes", show: gigabytes },
 ];
 
 const label = (step: string) => step.charAt(0).toUpperCase() + step.slice(1).replaceAll("_", " ");
@@ -27,15 +28,16 @@ function heading(run: MeasuredRun) {
 }
 
 // A missing figure is never shown as zero: the step did not run, the run ended in it, or the machine has no such figure.
+// A finished step always has its time, so another figure it lacks is one that runs did not record yet.
 function cell(step: MeasuredStep | undefined, figure: Figure, show: (value: number) => string) {
   const value = step?.[figure];
   if (typeof value === "number") return show(value);
   if (!step || step.outcome === "not run") return "–";
-  return value === null ? "Not read" : "Not finished";
+  return value === null || step.seconds !== undefined ? "Not read" : "Not finished";
 }
 
 // What each step of the last nightly runs took, one column per run, to see where the time goes and how near the
-// server came to running out of memory.
+// server came to running out of memory or disk.
 export function StepMeasurements({ runs }: { runs: MeasuredRun[] }) {
   const steps = [...new Set(runs.flatMap((run) => run.steps.map((step) => step.step)))];
   const reasons = [...new Set(runs.flatMap((run) => run.steps.flatMap((step) => Object.values(step.unread ?? {}))))];

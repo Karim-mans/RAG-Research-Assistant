@@ -9,12 +9,14 @@ import { Absent, BANK_REPORT, RelatedForecasts, rowsRead } from "../economy/Econ
 import { Accuracy } from "../economy/Accuracy";
 import { FedProjectionsTable, inSentence } from "../economy/FedProjections";
 import { useNotices, type SeriesNotice } from "../forecast/notices";
-import type { ForecastFigure, ForecastTarget } from "../inflation/types";
+import type { FedProjections, ForecastFigure, ForecastTarget } from "../inflation/types";
 import { News } from "../news/News";
+import { Part } from "../Part";
 import { useFile, usePublication, type Load } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TopicLayout } from "../topic/TopicLayout";
 import type { BankRate, FedRate, RateForecasts, RatesFile, RatesUkPart, RatesUsPart } from "./types";
+import { finite } from "../known";
 import "../inflation/inflation.css";
 
 const PAGE = {
@@ -23,7 +25,7 @@ const PAGE = {
 };
 
 /** Bank Rate moves in quarter points, so two decimals; an average of forecasts can fall between them. */
-const percent = (value: number) => `${value.toFixed(2)}%`;
+const percent = (value: number) => `${finite(value).toFixed(2)}%`;
 const yearOf = (target: ForecastTarget) => target.period.slice(0, 4);
 
 export function RatesPage({ load: given }: { load?: Load }) {
@@ -34,10 +36,19 @@ export function RatesPage({ load: given }: { load?: Load }) {
   const around = { topic: PAGE, news: <News topic={{ id: "interest_rates", name: "interest rates" }} />, related: <RelatedForecasts /> };
   if (error) return <TopicLayout {...around} charts={<p role="alert">The interest rate data is not available yet. Please try again later.</p>} />;
   if (!data || !notices) return <TopicLayout {...around} charts={<p className="loading">Loading the interest rate data…</p>} />;
+  return <TopicLayout {...around} charts={<Part name="The interest rates"><Countries data={data} notices={notices} /></Part>} />;
+}
+
+function Countries({ data, notices }: { data: RatesFile; notices: SeriesNotice[] }) {
   // A country the archive holds nothing for is absent from the file; its section says so.
   const uk = data.parts.find((part): part is RatesUkPart => part.country === "uk") ?? { country: "uk", rate: null, forecasts: null };
   const us = data.parts.find((part): part is RatesUsPart => part.country === "us") ?? { country: "us", rate: null, projections: null };
-  return <TopicLayout {...around} charts={<><UnitedKingdom part={uk} notices={notices} /><UnitedStates part={us} notices={notices} /></>} />;
+  return (
+    <>
+      <Part name="The UK figures"><UnitedKingdom part={uk} notices={notices} /></Part>
+      <Part name="The US figures"><UnitedStates part={us} notices={notices} /></Part>
+    </>
+  );
 }
 
 function UnitedKingdom({ part: { rate, forecasts }, notices }: { part: RatesUkPart; notices: SeriesNotice[] }) {
@@ -46,10 +57,10 @@ function UnitedKingdom({ part: { rate, forecasts }, notices }: { part: RatesUkPa
     <section className="topic-chart country" aria-labelledby="uk">
       <h2 id="uk">United Kingdom</h2>
       <SectionDate section="rates" />
-      {rate ? <UkRate rate={rate} forecasts={forecasts} credit={credit(rate.series_id)} />
+      {rate ? <Part name="Bank Rate"><UkRate rate={rate} forecasts={forecasts} credit={credit(rate.series_id)} /></Part>
         : <Absent id="IUDBEDR" notices={notices}>Bank Rate has not been collected yet.</Absent>}
       <h3>What independent forecasters expected</h3>
-      {forecasts ? <UkForecasts forecasts={forecasts} credit={credit(forecasts.series_id)} />
+      {forecasts ? <Part name="The table of forecasts"><UkForecasts forecasts={forecasts} credit={credit(forecasts.series_id)} /></Part>
         : <Absent id="HMT_BANK_RATE_Q4" notices={notices}>The forecasts have not been collected yet.</Absent>}
       <p>
         This site does not show the Bank of England’s own forecasts or the minutes of its decisions. Its forecasts are in
@@ -192,7 +203,7 @@ function UkForecasts({ forecasts, credit }: { forecasts: RateForecasts; credit?:
 }
 
 /** The middle of a US range can fall on an eighth of a point, as 3.625%: three decimals then, else two. */
-const usPercent = (value: number) => `${value.toFixed(Number.isInteger(value * 100) ? 2 : 3)}%`;
+const usPercent = (value: number) => `${finite(value).toFixed(Number.isInteger(value * 100) ? 2 : 3)}%`;
 const DONE = { lower: "lowered", raise: "raised", maintain: "kept" };
 
 function UnitedStates({ part: { rate, projections }, notices }: { part: RatesUsPart; notices: SeriesNotice[] }) {
@@ -202,34 +213,40 @@ function UnitedStates({ part: { rate, projections }, notices }: { part: RatesUsP
       <h2 id="us">United States</h2>
       <SectionDate section="rates" />
       <h3>Fed projections and the rate that followed</h3>
-      {rate ? <UsRate rate={rate} credit={credit(rate.series_id)} />
+      {rate ? <Part name="The Federal Reserve’s target range"><UsRate rate={rate} credit={credit(rate.series_id)} /></Part>
         : <Absent id="FED_TARGET_RANGE" notices={notices}>The Federal Reserve’s statements have not been collected yet.</Absent>}
-      {projections ? (
-        <>
-          <p>
-            At four meetings a year, the members of the Federal Reserve Board and the presidents of the Reserve Banks each
-            write down the federal funds rate they think appropriate at the end of each year. These are what Fed officials
-            thought appropriate policy, not a promise or a prediction of what the Fed would do. The table gives the median,
-            the middle projection, as each meeting’s Table 1 prints it.
-          </p>
-          <FedProjectionsTable
-            projections={projections}
-            caption="Median projection of the appropriate federal funds rate at the end of each year"
-            column={(year) => `End of ${year}`}
-            outcome={rate ? {
-              name: "Middle of the target range at the end of the year",
-              values: Object.fromEntries(rate.year_ends.map((end) => [end.year, usPercent(end.middle)])),
-            } : undefined}
-          />
-          <p>
-            The projections page defines the figure as follows: “{projections.rule.stated}”. Each projection is to be compared
-            with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.
-          </p>
-          <p className="credit">{credit(projections.series_id)} <a href={projections.url}>The newest projections page</a></p>
-          {projections.accuracy && <Accuracy accuracy={projections.accuracy} name="Fed rate projections" />}
-        </>
-      ) : <Absent id="FED_RATE_YEAR_END" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
+      {projections
+        ? <Part name="The Fed’s projections"><FedRateProjections projections={projections} rate={rate} credit={credit(projections.series_id)} /></Part>
+        : <Absent id="FED_RATE_YEAR_END" notices={notices}>The Fed’s projections have not been collected yet.</Absent>}
     </section>
+  );
+}
+
+function FedRateProjections({ projections, rate, credit }: { projections: FedProjections; rate: FedRate | null; credit?: string | null }) {
+  return (
+    <>
+      <p>
+        At four meetings a year, the members of the Federal Reserve Board and the presidents of the Reserve Banks each
+        write down the federal funds rate they think appropriate at the end of each year. These are what Fed officials
+        thought appropriate policy, not a promise or a prediction of what the Fed would do. The table gives the median,
+        the middle projection, as each meeting’s Table 1 prints it.
+      </p>
+      <FedProjectionsTable
+        projections={projections}
+        caption="Median projection of the appropriate federal funds rate at the end of each year"
+        column={(year) => `End of ${year}`}
+        outcome={rate ? {
+          name: "Middle of the target range at the end of the year",
+          values: Object.fromEntries(rate.year_ends.map((end) => [end.year, usPercent(end.middle)])),
+        } : undefined}
+      />
+      <p>
+        The projections page defines the figure as follows: “{projections.rule.stated}”. Each projection is to be compared
+        with {inSentence(projections.rule.outcome)}, in {projections.rule.error_in}.
+      </p>
+      <p className="credit">{credit} <a href={projections.url}>The newest projections page</a></p>
+      {projections.accuracy && <Accuracy accuracy={projections.accuracy} name="Fed rate projections" />}
+    </>
   );
 }
 
