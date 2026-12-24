@@ -93,6 +93,11 @@
 	# The API, and the MCP server it serves at /mcp (api/mcp.py); the page about that server, /mcp-server, is the site's.
 	@api path /api/* /mcp
 	handle @api {
+		# The API reads a whole request into memory before it looks at it. A question is at most 1,000 characters and
+		# an MCP call a few lines, so nothing a visitor sends in earnest comes near this.
+		request_body {
+			max_size 64KB
+		}
 		# The visitor's address, replacing any X-Forwarded-For the visitor sent; the API trusts it from here only. MCP
 		# callers' limits are keyed by it too.
 		reverse_proxy api:8000 {
@@ -109,6 +114,12 @@
 		root * /srv/site
 		try_files {path} /index.html
 		file_server
+	}
+
+	# A request over the size limit above, in the form of the API's own refusals.
+	handle_errors 413 {
+		header Content-Type application/json
+		respond `{"status":"too_long","message":"This text is too long to send. Please shorten it."}` 413
 	}
 
 	# The API cannot be reached. During the nightly run that is on purpose: daily.sh leaves a file in the public folder

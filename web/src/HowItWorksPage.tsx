@@ -54,7 +54,9 @@ export function HowItWorksPage() {
         <section>
           <h2>How an answer finds evidence</h2>
           <p>Search combines exact terms with passages of similar meaning, then ranks the matches again.
-            The assistant cites passages and checks each quote word for word against the saved text.</p>
+            The assistant cites passages and checks each quote word for word against the saved text. It then looks for
+            the numbers, units and dates in each statement in the source it cites, and leaves out a statement that fails.
+            It cannot tell whether a reason in a statement is the source’s own, so read the quote for that.</p>
           <p>If you mark an answer as wrong and say why, an investigator looks for missing evidence and may
             guide one second attempt, shown beside the first. A matching quote alone cannot prove why a forecast changed.</p>
         </section>
@@ -64,6 +66,8 @@ export function HowItWorksPage() {
             might explain July perfectly, but it cannot tell us what EIA knew that day.</p>
           <p>The investigation uses the same search and quote checks, with the two checked figures and that cutoff.
             A follow-up question keeps the original cutoff.</p>
+          <p>Each statement says what it cites: the checked figures only, this outlook, or other sources. One that cites
+            the figures only has no source for any reason it gives.</p>
         </section>
         <section>
           <h2>How answers are checked</h2>

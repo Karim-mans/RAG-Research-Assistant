@@ -14,7 +14,8 @@ pages, or takes them down at once (put on again, those of the last three days ar
 lists the outlets. None is on until switched on.
 briefings on|off|status --root DIR --public DIR publishes the briefings of the nights after it, or keeps them as private
 trials on the dashboard (scripts/briefing/publishing.py); briefings already published stay either way, and a trial made
-while it was off is never published. Off until switched on.
+while it was off is never published. Off until switched on, and `on --private DIR` is refused until the final test, the
+nightly source coverage and ten trial nights allow it (scripts/deploy/briefing_ready.py).
 briefings show DAY [--version N] prints a published briefing as the store keeps it; briefings correct DAY --file FILE
 --note TEXT publishes FILE's items (`show`'s output, changed) as its next version with the note; briefings withdraw DAY
 --reason TEXT replaces its text by the reason; briefings restore DAY --version N brings back version N. Each keeps the
@@ -43,7 +44,7 @@ from scripts.ingestion.storage import ROOT
 from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
 
-from . import bundle
+from . import briefing_ready, bundle
 from .audit import problems, public_files
 from .publish import publish, publish_lock, withdraw
 
@@ -85,6 +86,8 @@ def main(argv=None):
     briefings.add_argument("--note", help="correct: what the correction changes, shown on the page")
     briefings.add_argument("--reason", help="withdraw: why it was withdrawn, shown on the page")
     briefings.add_argument("--version", type=int, dest="number", help="show, restore: the version")
+    briefings.add_argument("--private", type=Path, help="on: the private briefing store beside the archive, whose trial "
+                                                        "nights are counted")
     audit = actions.add_parser("audit", help="Check the public folder for unlisted files, uncredited series and private data")
     audit.add_argument("--private", type=Path, help="The private briefing store beside the archive, whose trials are "
                                                     "looked for (default: none)")
@@ -221,6 +224,8 @@ def change_briefings(parser, args, public):
     if args.state != "status":
         if not public:
             parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
+        if args.state == "on":
+            check_ready(parser, args)
         try:
             with publish_lock(args.root):
                 if args.state in ("on", "off"):
@@ -242,6 +247,18 @@ def change_briefings(parser, args, public):
     print("Publishing briefings is on: the nights from now on publish their briefing. Trials made before stay private."
           if on else "Publishing briefings is off: nights make private trials for the dashboard. Briefings already "
                      "published stay as they are.")
+
+
+def check_ready(parser, args):
+    """Stop, saying what is missing, unless briefings may be published (briefing_ready.py)."""
+    # Imported here: only this command needs to know what the nightly run collects.
+    from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+
+    if not args.private:
+        parser.error("Name the private briefing store, whose trial nights are counted: --private.")
+    if missing := briefing_ready.problems(args.private, nightly=set(DAILY_SOURCES) - set(PAUSED_SOURCES)):
+        parser.exit(1, "Nothing changed: briefings may not be published yet.\n"
+                    + "".join(f"- {each[0].upper()}{each[1:]}.\n" for each in missing))
 
 
 def change_briefing(parser, args):
@@ -293,7 +310,7 @@ def save_and_publish(parser, args, public):
                 parser.exit(1, f"The decision is saved, but the published files could not be replaced or taken down, "
                                f"so a series that is off may still be shown. Run this again. {error}; {also}\n")
             parser.exit(1, f"The decision is saved, but the published files could not all be replaced, so the forecast "
-                           f"files are taken down until a publish succeeds. Run this again. {error}\n")
+                           f"files and the briefings are taken down until a publish succeeds. Run this again. {error}\n")
         parser.exit(1, f"The decision is saved, but the published files were not all replaced, so a series switched on "
                        f"may not be shown yet. Run this again. {error}\n")
     print(f"Saved, and every publication replaced in {perf_counter() - started:.1f} seconds.")

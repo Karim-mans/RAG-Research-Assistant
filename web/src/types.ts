@@ -31,6 +31,8 @@ export type Answer = {
   claims: Claim[];
   gap: string | null;
   message: string | null;
+  // How many statements were taken out because the sources they cite do not give their figures or dates.
+  left_out?: number;
   // The detail a clarify run asks for (place), and the visitor's reply an answer was given with.
   detail_kind?: string | null;
   detail_reply?: string | null;

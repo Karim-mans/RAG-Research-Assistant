@@ -248,7 +248,7 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         write_call = spend.paid_call("writing", models.write, model=models.priced_as,
                                      max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
                                      usable=writing.answered_items)
-        record["writing"] = writing.write(counted, found, figure_texts, write_call, origins)
+        record["writing"] = writing.write(counted, found, figure_texts, write_call, origins, day=day)
         if not record["writing"]["items"]:
             return finish(record, store, "nothing_written", spend)
         current = "checking"
