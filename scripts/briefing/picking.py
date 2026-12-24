@@ -26,8 +26,10 @@ from .outlets import ROUNDUP
 from .screening import AS_DATA, answered_list, for_model, model_input
 
 MAX_PICKS = 5
-# The most the picking call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
-MAX_OUTPUT_TOKENS = 2000
+# The most the picking call may write, its reasoning included; a real model is called with it, and the briefing's cap
+# plans with it (money.py). The same as research's calls, whose reasoning alone can pass 1,800 tokens on this model
+# (research_agent/utils/models.py): an answer cut off at the limit loses the night.
+MAX_OUTPUT_TOKENS = 4000
 LIST_FIELDS = ("id", "publisher", "title", "published_on", "class")
 OUTLET_FIELDS = ("reporting", "opening", "reports_on")  # only an outlet's document has them
 CHANGE_FIELDS = ("id", "series_id", "year", "from_edition", "to_edition", "released_on", "headline", "figures")

@@ -258,7 +258,7 @@ class ModelJudge:
             return {"unreadable": f"the judge's answer was {response.status} (at most {JUDGE_MAX_OUTPUT_TOKENS} "
                                   f"output tokens): {text[:500]!r}"}
         try:
-            return json.loads(text)
+            return json.loads(screening.unfenced(text))
         except ValueError:
             return {"unreadable": f"the judge's answer was not JSON: {text[:500]!r}"}
 

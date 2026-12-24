@@ -11,6 +11,7 @@ import json
 import unittest
 
 from scripts.briefing import checking, money, night
+from scripts.briefing.screening import UnreadableAnswer, answer_json
 from tests.test_briefing_money import MoneyTest, Researcher, five_documents
 from tests import test_briefing_night
 from tests.test_briefing_night import DAY, MOVE_ID, Checker, Model, finish, items, listing, picks, repair
@@ -141,6 +142,34 @@ class CheckingTest(unittest.TestCase):
                 self.assertEqual(len(detail["problems"]), 1)
                 self.assertIn("pick-2", detail["problems"][0])
                 self.assertIn("unreadable answer", detail["problems"][0])
+
+    def test_a_check_cut_off_at_its_output_limit_is_an_unreadable_answer_not_a_failed_call(self):
+        class CutOff(Checker):
+            def __call__(self, instructions, text):
+                self.calls.append({"instructions": instructions, "input": text})
+                raise UnreadableAnswer("the answer was incomplete (at most 4000 output tokens): ''")
+
+        with self.assertRaises(night.BriefingFailed):
+            self.night_of("Storage fell by 80 Bcf.", ["Storage fell by 80 Bcf."], check=CutOff())
+        [lost] = self.draft()["checking"]["unchecked"]
+        self.assertEqual(lost["cause"], "unreadable answer")
+        self.assertIn("incomplete (at most 4000 output tokens)", lost["detail"])
+
+    def test_an_answer_in_a_markdown_code_block_is_read(self):
+        class Fenced(Model):
+            def __call__(self, instructions, text):
+                return f"```json\n{super().__call__(instructions, text)}\n```"
+
+        class FencedChecker(Checker):
+            def __call__(self, instructions, text):
+                return f"```\n{super().__call__(instructions, text)}\n```\n"
+
+        detail = self.run_night(Fenced(picks(["snapshot-41"])), Fenced(one_item("Storage fell by 80 Bcf.")),
+                                Researcher(statement="Storage fell by 80 Bcf."), check=FencedChecker())
+        self.assertEqual((detail["state"], detail["items"], detail["problems"]), ("drafted", 1, []))
+        for raw in ('```json\n{"picks": []}', 'Here it is:\n```json\n{"picks": []}\n```', '```json\n```'):
+            with self.subTest(raw), self.assertRaisesRegex(UnreadableAnswer, "not JSON"):
+                answer_json(raw)  # only a whole answer in one block
 
     def test_a_night_run_again_asks_again_after_a_check_that_left_out_a_sentence(self):
         written = ["Storage fell by 80 Bcf.", "Storage fell by 80 Bcf in all."]

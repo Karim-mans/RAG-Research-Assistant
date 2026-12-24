@@ -22,13 +22,16 @@ STOPPED = {"before": "That run did not start, nor any after it.",
                   "and no run after it started.",
            "reranking": "That run is scored, with its failed reranking counted beside its figures; no run after it "
                         "started.",
+           "unreadable": "That run and the ones before it are scored, and count against the briefing; no run after it "
+                         "started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
                     "started."}
 # How a quiet day's test came out: passed, failed, or not tested (the night failed before it could show anything).
 QUIET = {True: "passed", False: "FAILED", None: "not tested"}
 # How the "Stopped ..." line names the run, where the stop is not before, during or after it.
 STOPPED_WHEN = {"error": "by an error in", "provider": "after the provider failed in",
-                "key": "because a key was refused in", "reranking": "after reranking failed in"}
+                "key": "because a key was refused in", "reranking": "after reranking failed in",
+                "unreadable": "after the model's answers could not be read in"}
 
 
 def percent(found):

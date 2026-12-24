@@ -60,7 +60,7 @@ from scripts.sources.publishers import FIGURE_PUBLISHERS
 from . import outlets
 from .money import cap_reached_inside
 from .rounding import rounds_to
-from .screening import AS_DATA, answered_list, for_model, model_input
+from .screening import AS_DATA, UnreadableAnswer, answered_list, for_model, model_input
 from .writing import sentence_problem
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
@@ -94,11 +94,13 @@ claims with "reported_by" names that outlet, says "roundup" if their "reporting"
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
-# The most each call may write; a real model is called with it, and checking's share plans with it (money.py). One
-# item's check or repair is a few sentences, so a night of five items, each checked, repaired and checked again, fits
-# checking's $0.020 share at today's prices.
-CHECK_MAX_OUTPUT_TOKENS = 1000
-REPAIR_MAX_OUTPUT_TOKENS = 1000
+# The most each call may write, its reasoning included, the same as picking's (picking.py says why); a real model is
+# called with it, and checking's share plans with it (money.py). An answer is a few sentences, so a call costs far less
+# than its most: a night of five items, each checked, repaired and checked again, fits checking's $0.020 share while
+# its calls write 2,000 tokens each. One whose calls wrote 4,000 each would run out after eight or nine, and
+# the items left would be dropped for money.
+CHECK_MAX_OUTPUT_TOKENS = 4000
+REPAIR_MAX_OUTPUT_TOKENS = 4000
 
 PROMPT_VERSIONS = {name: sha256(text.encode()).hexdigest()[:16]
                    for name, text in (("checking", CHECK_INSTRUCTIONS), ("repair", REPAIR_INSTRUCTIONS))}
@@ -584,6 +586,8 @@ def check_item(item, given, sources, check_call, repair_call):
                 + "; ".join(second["reasons"])}
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return unchecked(record, MONEY, str(error))
+    except UnreadableAnswer as error:  # cut off at its output limit (models.py): the model's doing, no failed call
+        return unchecked(record, UNREADABLE, f"a check's or repair's answer could not be read ({error})")
     except Exception as error:  # a provider's error loses this item only, not the items checked before it
         if refused := cap_reached_inside(error):  # the cap's refusal, wrapped by the provider's client: no outage
             return unchecked(record, MONEY, str(refused))

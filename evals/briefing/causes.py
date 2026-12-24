@@ -76,6 +76,7 @@ from langchain_core.exceptions import (ContextOverflowError, ModelAPIError, Mode
 import langchain_openai  # noqa: F401  (defines the subclasses research's errors are saved under)
 import openai
 
+from scripts.briefing.screening import UnreadableAnswer
 from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
@@ -165,6 +166,17 @@ def provider_stop(draft):
 def provider_failed(question):
     """Whether the provider failed a pick's research (its record's outcome and error)."""
     return question.get("outcome") == "failed" and provider_error(question.get("error"))
+
+
+def unreadable_night(draft):
+    """"<stage>: <error>" when the night failed because its model's own answers could not be read (cut off, not JSON),
+    else None. In checking, when any item it lost was lost that way."""
+    draft = draft or {}
+    if draft.get("state") != "failed":
+        return None
+    unread = (any(each["step"] == UNCHECKED["unreadable answer"] for each in unchecked_items(draft))
+              if draft["failed_in"] == "checking" else draft["error"].startswith(f"{UnreadableAnswer.__name__}: "))
+    return f"{draft['failed_in']}: {draft['error']}" if unread else None
 
 
 def provider_losses(draft):

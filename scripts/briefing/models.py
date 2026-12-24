@@ -5,7 +5,9 @@ API, asking for at most their stage's MAX_OUTPUT_TOKENS. They share one metered 
 (explanations.metered_client), which reserves each request from the night's spend before it is sent, from the
 request's model and max_output_tokens, and settles it from the usage the reply reports; it never retries, and waits
 at most TIMEOUT_SECONDS for an answer (a call that times out keeps its reservation). So a call that could pass its
-step's plan is refused unsent, and a step costs what its calls cost.
+step's plan is refused unsent, and a step costs what its calls cost. An answer the provider did not finish (the
+model's reasoning counts towards its output limit, so one can be cut off before its first word) is paid for and
+raises UnreadableAnswer, which says so.
 
 Research is the Research Assistant as the prepared explanations call it: the night's index and withheld publishers,
 the same metered client, and the night's metered collection (explanations.MeteredCollection), but with the briefing's
@@ -29,10 +31,11 @@ from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
 from . import checking, money, picking, research, writing
 from .night import Models
+from .screening import UnreadableAnswer
 
 # How long one call may wait for its answer, instead of the OpenAI client's ten minutes. A reply is sent whole, so
-# this bounds the time to write it: the largest a briefing call asks for is research's answer, 4,000 tokens with its
-# reasoning (research_agent/utils/models.py), which takes about 115 seconds at 35 tokens a second, slower than the
+# this bounds the time to write it: every briefing call asks for at most 4,000 tokens with its reasoning, as research's
+# do (research_agent/utils/models.py), which takes about 115 seconds at 35 tokens a second, slower than the
 # answer model has been seen to write. A provider that stops answering then costs a call two minutes, not ten.
 TIMEOUT_SECONDS = 120
 
@@ -46,8 +49,13 @@ def make_models(index, withheld, spend, *, transport=None, rerank_client=None, s
 
     def stage(max_output_tokens):
         def call(instructions, text):
-            return client.responses.create(model=ANSWER_MODEL, instructions=instructions, input=text,
-                                           max_output_tokens=max_output_tokens, store=False).output_text
+            response = client.responses.create(model=ANSWER_MODEL, instructions=instructions, input=text,
+                                               max_output_tokens=max_output_tokens, store=False)
+            answer = response.output_text or ""
+            if response.status != "completed":
+                raise UnreadableAnswer(f"the answer was {response.status} (at most {max_output_tokens} output tokens, "
+                                       f"reasoning included): {answer[:200]!r}")
+            return answer
         return call
 
     assistant = None

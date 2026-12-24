@@ -40,8 +40,9 @@ development its claims do not support.
 Answer with JSON only: {{"items": [{{"pick": "pick-1", "sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}]}}.
 {AS_DATA}"""
 
-# The most the writing call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
-MAX_OUTPUT_TOKENS = 3000
+# The most the writing call may write, its reasoning included, the same as picking's (picking.py says why); a real model
+# is called with it, and the briefing's cap plans with it (money.py).
+MAX_OUTPUT_TOKENS = 4000
 
 PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 

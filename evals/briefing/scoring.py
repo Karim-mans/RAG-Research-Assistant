@@ -23,8 +23,13 @@ PROVIDER_STOP = 2
 # A pass stops after this many runs in a row with a failed rerank, or after a run whose every rerank failed: the night
 # keeps the fused order, which would make a Cohere outage or a wrong key look like the briefing's weakness.
 RERANK_STOP = 2
+# A pass stops after this many nights in a row that failed because the briefing model's own answers could not be read
+# (cut off at the output limit, not JSON): they count against the briefing, but a fault that takes every night would
+# pay for a whole pass that measures nothing else.
+UNREADABLE_STOP = 2
 THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP,
-              "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP}
+              "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP,
+              "unreadable_stop_nights": UNREADABLE_STOP}
 
 RULES = {
     "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
@@ -81,6 +86,10 @@ RULES = {
                 "still counts), listed apart with the nights, questions and checks the provider failed. A pass stops "
                 f"after {PROVIDER_STOP} runs in a row that lost anything to the provider; a judge call the provider "
                 "fails stops the pass at once.",
+    "unreadable": "A night that failed because the briefing model's own answers could not be read (cut off at the "
+                  "output limit, or not JSON) counts against the briefing, as any night it failed. A pass stops after "
+                  f"{UNREADABLE_STOP} such nights in a row, a run that called no model neither counting nor breaking "
+                  "the row.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
              "call, no search, no spending and no draft. A quiet day whose night failed or was capped before it "
              "broke either rule (its picking call failed, say) is not tested, never passed.",

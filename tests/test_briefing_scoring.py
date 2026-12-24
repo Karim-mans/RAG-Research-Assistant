@@ -1565,6 +1565,34 @@ class ProviderFailureTests(unittest.TestCase):
         top = (result / "report.md").read_text().split("## Coverage")[0]
         self.assertIn("Stopped after the provider failed in the 2026-06-16 production run", top)
 
+    def unreadable_models(self, stage, days=("2026-06-16",)):
+        """Models whose `stage` answers with text nobody can read, on the given days."""
+        def models_for(day, kind, withheld):
+            made = self.models(day, kind, withheld)
+            return replace(made, **{stage: lambda *args: "Sorry, no."}) if day.isoformat() in days else made
+        return models_for
+
+    def test_a_pass_stops_after_two_nights_in_a_row_lost_to_the_models_own_unreadable_answers(self):
+        for stage, where in (("pick", "picking"), ("write", "writing"), ("check", "checking")):
+            with self.subTest(stage):
+                self.out = self.root / f"unreadable-{stage}"
+                result = self.score(models_for=self.unreadable_models(stage))
+                manifest = json.loads((result / "result.json").read_text())
+                self.assertEqual((manifest["stopped"]["day"], manifest["stopped"]["run"], manifest["stopped"]["when"]),
+                                 ("2026-06-16", "production", "unreadable"))
+                self.assertIn(f"2 nights in a row (last: {where}: ", manifest["stopped"]["why"])
+                self.assertIn("not JSON", manifest["stopped"]["why"])
+                self.assertEqual(manifest["runs"]["scored"], 2)  # both count against the briefing: the answer was its own
+                self.assertEqual(self.scores(result)["runs"]["archive"]["recall"]["own"]["of"], 1)
+                self.assertIn("Stopped after the model's answers could not be read in the 2026-06-16 production run",
+                              (result / "report.md").read_text())
+
+    def test_one_night_lost_to_an_unreadable_answer_does_not_stop_the_pass(self):
+        def models_for(day, kind, withheld):
+            return self.unreadable_models("write", ["2026-06-16"] if kind == "archive" else [])(day, kind, withheld)
+        manifest = json.loads((self.score(models_for=models_for) / "result.json").read_text())
+        self.assertIsNone(manifest["stopped"])
+
     def test_a_restraint_day_that_broke_its_rule_fails_even_when_its_night_then_failed(self):
         from evals.briefing.run import quiet_result
 
@@ -1731,6 +1759,10 @@ class ModelJudgeTests(unittest.TestCase):
         self.assertIn("not JSON", first["unreadable"])
         self.assertIn("Covered, I think.", first["unreadable"])
         self.assertIn("incomplete", made.items([])["unreadable"])
+
+    def test_a_judges_answer_in_a_markdown_code_block_is_read(self):
+        made = self.judge(FakeProvider('```json\n{"items": []}\n```'))
+        self.assertEqual(made.items([]), {"items": []})
 
     def test_what_the_judge_is_sent_is_screened_and_an_input_giving_instructions_is_not_sent(self):
         provider = FakeProvider('{"items": []}')

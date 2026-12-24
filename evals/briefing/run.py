@@ -389,6 +389,15 @@ def reranking_stop(results):
     return None
 
 
+def unreadable_stop(results):
+    """Why the pass must stop after its latest run, or None: the briefing model's own answers could not be read in
+    scoring.UNREADABLE_STOP nights in a row, runs that called no model left out."""
+    latest = [each["unreadable_night"] for each in results if each["calls"]][-scoring.UNREADABLE_STOP:]
+    if not results[-1]["calls"] or len(latest) < scoring.UNREADABLE_STOP or not all(latest):
+        return None
+    return f"the model's own answers could not be read in {len(latest)} nights in a row (last: {latest[-1]})"
+
+
 def with_days_editions(models, listing):
     """The night's models with research that searches the editions the replayed day offered, never a later copy
     (a bulletin corrected after the day, say): the list's stand-ins go into every search's filters."""
@@ -461,7 +470,8 @@ def run_day(day, kind, sources, *, archive, corpus, models, judge, nightly, fold
               "entries": [graded for _, graded in entries],
               **judged_items(judge, items),
               "outcomes": outcome_results(day, items, judge, leaks),
-              "causes": found_causes, "provider": causes.provider_losses(draft), "reranking": reranking,
+              "causes": found_causes, "provider": causes.provider_losses(draft),
+              "unreadable_night": causes.unreadable_night(draft), "reranking": reranking,
               "leaks": leaks, "unrecorded": unrecorded, "withheld": sorted(withheld),
               "outside_sources": outside, "outside_unrecorded": outside_unrecorded,
               "quiet": quiet_result(day, listing, draft, calls, store, failed)}
@@ -532,7 +542,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     spend when it starts. The result is saved after each run (state "in progress"), so a pass killed or broken later
     keeps every run it scored; an unexpected error in a run stops the pass there, and the saved report names the run
     and the error. What the provider lost (a timeout, outage or failed call) is kept out of recall, and
-    scoring.PROVIDER_STOP runs in a row with such a loss stop the pass. `judge` grades the finished briefing (judge.py). A paid pass passes its `guard`
+    scoring.PROVIDER_STOP runs in a row with such a loss stop the pass, as scoring.UNREADABLE_STOP nights in a row lost
+    to the model's own unreadable answers do. `judge` grades the finished briefing (judge.py). A paid pass passes its `guard`
     (paid.PassGuard), which keeps the judge's spend record in the result folder: a run whose night could take the
     pass past its cap, or into the judge's share of it, is not started, and the pass then stops,
     as it does when the judge stops it (PassStopped); what was scored is saved, and the report says where and why."""
@@ -586,6 +597,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
                            "why": f"the provider failed in {provider_runs} runs in a row (last: "
                                   + "; ".join(filter(None, [lost["night"], *lost["questions"], *lost["checks"]]))
                                   + ")"}
+            elif why := unreadable_stop(results):
+                stopped = {"day": day["cutoff"], "run": kind, "when": "unreadable", "why": why}
         if stopped:
             break
         try:
