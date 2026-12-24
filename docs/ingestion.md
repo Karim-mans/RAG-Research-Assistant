@@ -55,7 +55,7 @@ A download that cannot be read, such as a web page sent in place of a workbook, 
 - The outlook's list has a row newer than any it could read, or an edition has no tables workbook the day after its release.
 - The Federal Reserve's calendar has no statement for a meeting that has ended.
 - A daily series of EIA's data API has no value for 14 days, or a weekly one for 21.
-- A publisher has released nothing for longer than its calendar allows: 21 days for EIA news, Clean Energy Wire and the energy department, 45 for STEO, the ONS and the Federal Reserve, 60 for the Bank of England Database, 75 for the Commons Library and 100 for Ofgem ([quiet.py](../scripts/daily/quiet.py)). This rests on the newest release in the index, so it also catches a reworded page that none of the other checks knows.
+- A publisher has released nothing for longer than its calendar allows: 21 days for EIA news, Clean Energy Wire and the energy department, 45 for STEO, the ONS and the Federal Reserve, 60 for the Bank of England Database, 75 for the Commons Library and 110 for Ofgem ([quiet.py](../scripts/daily/quiet.py)). This rests on the newest release in the index, so it also catches a reworded page that none of the other checks knows. The ONS's two data series do not count, since they change every month whatever happens to its bulletins.
 
 ## Collect latest observations
 
