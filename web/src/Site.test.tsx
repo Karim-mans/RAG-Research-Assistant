@@ -204,7 +204,8 @@ test("a path with no page says so and leads back, and a slash at the end changes
 
 test("each page names itself in the browser's tab", () => {
   for (const [path, title] of [["/", ""], ["/ask", "Research Assistant · "], ["/oil", "Oil · "], ["/replay", "Forecast replay · "],
-    ["/answers/abc123", "Shared answer · "], ["/privacy", "Privacy · "]]) {
+    ["/answers/abc123", "Shared answer · "], ["/privacy", "Privacy · "], ["/briefings", "Energy briefings · "],
+    ["/briefings/2026-04-08", "Energy briefing, 8 April 2026 · "], ["/briefings/2026-04-08/v1", "Energy briefing, 8 April 2026 · "]]) {
     const { unmount } = render(<Site path={path} />);
     expect(document.title).toBe(`${title}Energy and economics research`);
     unmount();

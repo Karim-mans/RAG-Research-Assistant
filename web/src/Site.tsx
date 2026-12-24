@@ -3,6 +3,7 @@ import { App } from "./App";
 import { BriefingPage, BriefingsPage } from "./briefing/BriefingPage";
 import { briefingAddress } from "./briefing/briefing";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
+import { dayName } from "./chart/model";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
 import { HomePage } from "./home/HomePage";
@@ -35,6 +36,7 @@ const SITE = "Energy and economics research";
 
 // The names of the pages in no tab, for the browser's own tab; the others go by their tab's label.
 const UNTABBED: Record<string, string> = {
+  "/briefings": "Energy briefings",
   "/replay": "Forecast replay",
   "/privacy": "Privacy",
   "/dashboard": "Dashboard",
@@ -43,7 +45,9 @@ const UNTABBED: Record<string, string> = {
 
 function titleFor(path: string) {
   if (path === "/") return SITE;
-  const name = UNTABBED[path] ?? (sharedAnswerId(path) ? "Shared answer" : TABS.find((tab) => tab.on && tab.path === path)?.label);
+  const briefing = briefingAddress(path);
+  const name = UNTABBED[path] ?? (briefing ? `Energy briefing, ${dayName(briefing.day)}` : sharedAnswerId(path) ? "Shared answer"
+    : TABS.find((tab) => tab.on && tab.path === path)?.label);
   return `${name ?? "Page not found"} · ${SITE}`;
 }
 
