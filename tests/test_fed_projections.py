@@ -1,8 +1,9 @@
 """The Federal Reserve's projections, read from the projection pages the archive already holds into yearly_forecasts.
 
 tests/fixtures/collectors/fed/held/ holds the newest saved copy of every projection page and policy statement in the
-archive as it stood on 2026-12-21: the seven meetings from March 2025 to September 2026, and the fifteen statements from
-January 2025 to October 2026. The expected values below were compared by hand with each page's Table 1.
+archive as it stood on 2026-12-21: the seven meetings from March 2025 to September 2026, and the fifteen statements of a
+rate decision from January 2025 to October 2026 (statements.json). The sixteenth release saved as a statement, of 22 August
+2025, sets no rate and has a file of its own, monetary20250822a.json. The expected values below were compared by hand with each page's Table 1.
 """
 
 from contextlib import closing, redirect_stdout
