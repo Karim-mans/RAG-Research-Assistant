@@ -323,6 +323,17 @@ class CauseTests(unittest.TestCase):
         self.draft["picking"]["rejected"] = [{"id": "pick-1", "answer": pick, "reason": "has no question"}]
         self.assertEqual(self.cause(), ("selection failure", "code rejected the pick"))
 
+    def test_a_rejected_pick_whose_ids_are_not_a_list_of_names_is_read_past(self):
+        self.draft["picking"].update(accepted=[])
+        for named in (1, "snapshot-1", {"id": "snapshot-1"}, [{"id": "snapshot-1"}], [["snapshot-1"]], None, True):
+            with self.subTest(named=named):
+                self.draft["picking"]["rejected"] = [{"id": "pick-1", "answer": {"rests_on": named},
+                                                      "reason": "names no entries"}]
+                self.assertEqual(self.cause(), ("selection failure", "not picked"))
+        self.draft["picking"]["rejected"] = [{"id": "pick-1", "reason": "has no question",
+                                              "answer": {"rests_on": [7, {"a": 1}, "snapshot-1"]}}]
+        self.assertEqual(self.cause(), ("selection failure", "code rejected the pick"))
+
     def test_a_question_the_money_left_no_room_for_is_named(self):
         self.draft["research"] = []
         self.draft["picking"]["skipped_for_money"] = [{"pick": "pick-1", "question": "Why?", "reason": "cap"}]
