@@ -39,7 +39,14 @@ class _Evidence(_Model):
 class HeldEvidence(_Evidence):
     held: Literal[True]
     source: Text
-    document_id: Text
+    document_id: Text | None = None  # none when the entry rests on EIA values alone (its `figures`)
+
+
+class FigureEvidence(_Model):
+    """An EIA value a briefing could state the entry from, as the night's list offers it (observed-<series>-<day>)."""
+    series_id: Text  # its API series as the list names it (RNGWHHD), or the archive's name for it (NGHHUUS)
+    observed_on: IsoDate  # the day the value is for
+    kind: Literal["value", "move", "outlook_change"] = "value"
 
 
 class OutsideEvidence(_Evidence):
@@ -56,6 +63,17 @@ class Entry(_Model):
     grading: Text | None = None  # other wordings that are right, and what is wrong
     facts: Annotated[list[Fact], Field(min_length=1)]
     evidence: Annotated[HeldEvidence | OutsideEvidence, Field(discriminator="held")]
+    # Other archived documents that hold the same evidence, checked by hand: a briefing that tells the story from one of
+    # them has used the entry's evidence (evals/briefing/causes.py).
+    same_evidence: list[Text] = []
+    # EIA values the story could be told from, instead of or beside the document (evals/briefing/causes.py).
+    figures: list[FigureEvidence] = []
+
+    @model_validator(mode="after")
+    def _names_its_evidence(self):
+        if self.evidence.held and not self.evidence.document_id and not self.figures:
+            raise ValueError("held evidence names a document or figures")
+        return self
 
 
 class Outcome(_Model):
