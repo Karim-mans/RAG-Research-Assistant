@@ -9,4 +9,4 @@
 .method dd { margin: 0; }
 .method .result, .method svg { background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; }
 .method .result { font-variant-numeric: tabular-nums; padding: 16px; }
-.method a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); margin-right: 24px; }
+.method section > a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); margin-right: 24px; }

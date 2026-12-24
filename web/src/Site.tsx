@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { App } from "./App";
 import { BriefingPage, BriefingsPage } from "./briefing/BriefingPage";
 import { briefingAddress } from "./briefing/briefing";
@@ -13,7 +13,7 @@ import { McpServerPage } from "./McpServerPage";
 import { NotFoundPage } from "./NotFoundPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { RatesPage } from "./rates/RatesPage";
-import { usePublication } from "./publication";
+import { useHas } from "./publication";
 import { ReplayPage } from "./replay/ReplayPage";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
@@ -82,20 +82,10 @@ export function Site({ path: asked }: { path: string }) {
   const path = asked.replace(/\/+$/, "") || "/";
   useEffect(() => { document.title = titleFor(path); }, [path]);
   // Older bundles can still serve the assistant after rollback. Only link to pages whose files it has.
-  const [forecasts, setForecasts] = useState(false);
-  const [latest, setLatest] = useState(false);
-  const [inflation, setInflation] = useState(false);
-  const [rates, setRates] = useState(false);
-  const { has } = usePublication();
-  useEffect(() => {
-    let current = true;
-    has("index.json").catch(() => false).then(found => current && setForecasts(found));
-    has("documents.json").catch(() => false).then(found => current && setLatest(found));
-    has("inflation.json").catch(() => false).then(found => current && setInflation(found));
-    has("rates.json").catch(() => false).then(found => current && setRates(found));
-    return () => { current = false; };
-  }, [has]);
-  const published = { "index.json": forecasts, "documents.json": latest, "inflation.json": inflation, "rates.json": rates };
+  const published = {
+    "index.json": useHas("index.json"), "documents.json": useHas("documents.json"),
+    "inflation.json": useHas("inflation.json"), "rates.json": useHas("rates.json"),
+  };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (
     <>
