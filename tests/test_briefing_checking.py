@@ -606,9 +606,92 @@ class CodeCheckTest(unittest.TestCase):
         self.assertEqual(checking.code_problems("There were 12 rigs on December 5.",
                                                 checking.plain("On 2026-12-05 there were 12 rigs.")), [])
 
+    def assert_code(self, passes, pairs):
+        for support, sentence in pairs:
+            with self.subTest(sentence, support=support):
+                problems = checking.code_problems(sentence, checking.plain(support))
+                self.assertEqual(problems, []) if passes else self.assertNotEqual(problems, [])
+
+    def test_a_true_sentence_passes_however_its_units_are_written(self):
+        self.assert_code(True, [
+            ("Brent traded above $95 per barrel.", "Brent traded above $95/b."),
+            ("Brent averaged $95/b in May.", "Brent averaged $95 a barrel in May."),
+            ("Henry Hub was $14.80 per million British thermal units (MMBtu).", "Henry Hub was $14.80 per million Btu."),
+            ("Henry Hub was 3.98 $/MMBTU.", "Henry Hub was $3.98 per million British thermal units."),
+            ("Demand reached 759,180 megawatts (MW).", "Demand reached 759,180 MW."),
+            ("Demand reached 759,180 MW.", "Demand reached about 759 gigawatts."),
+            ("Stocks were 2,397 Bcf.", "Stocks were about 2.4 trillion cubic feet."),
+            ("The rate rose 0.25 percentage points.", "The rate rose 25 basis points."),
+            ("Output was 13.6 million barrels per day (b/d).", "Output was 13.6 million bpd."),
+            ("The scheme is worth 11 billion euros.", "The scheme is worth \u20ac11bn."),
+            ("Supply fell by 500,000 barrels a day.", "Supply fell by half a million barrels a day."),
+            ("Prices rose 6% in April.", "Prices rose six percent in April."),
+            ("Stocks are 4% below the five-year average.", "Stocks are 4% below the 5-year average."),
+            ("The Fed cut its rate by 1/4 percentage point to 3-3/4 to 4 percent.",
+             "The Fed cut its rate by a quarter point to between 3.75% and 4%."),
+            ("Prices more than doubled.", "Prices are more than twice as high.")])
+
+    def test_a_true_sentence_passes_whichever_name_of_a_country_or_publisher_it_uses(self):
+        self.assert_code(True, [
+            ("The Energy Information Administration (EIA) said U.S. stocks fell.", "EIA said US stocks fell."),
+            ("EIA said United States stocks fell.", "The Energy Information Administration said American stocks fell."),
+            ("CPI rose, the ONS said.", "UK prices rose, the Office for National Statistics said."),
+            ("Stocks in the Lower 48 states fell.", "US stocks fell."),
+            ("Germany approved the plan.", "The German plan was approved."),
+            ("The Federal Open Market Committee lowered the rate.", "The Fed lowered its rate."),
+            ("The firm E.ON raised its forecast.", "E.ON raised its forecast.")])
+
+    def test_a_word_that_opens_a_sentence_is_not_read_as_a_name(self):
+        self.assert_code(True, [
+            ("Prices rose 3% over the year in May.", "Annual inflation was 3% in May."),
+            ("Output fell 3%. Stocks rose 2%.", "Output fell 3%. Inventories rose 2%."),
+            ("The two countries cut output.", "Producers cut output.")])
+        self.assert_code(False, [("Output fell 3%.", "Output fell 3%. Norway cut most."),
+                                 ("Output fell 3%.", "Output at Annual Energy fell 3%.")])
+
+    def test_a_level_may_follow_to_or_from_and_a_change_may_not(self):
+        self.assert_code(True, [
+            ("CPI rose by 3.5% in April, up from 2.6% in March.", "Inflation rose from 2.6% in March to 3.5% in April."),
+            ("Stocks were 6% above the average in November and are 4% below it now.",
+             "Stocks went from 6% above the average in November to 4% below it."),
+            ("The forecast is $68 a barrel, $6 lower than before.", "The forecast was cut by $6 to $68 a barrel.")])
+        self.assert_code(False, [
+            ("The forecast is $68 a barrel, $6 lower than before.", "The forecast was cut to $6 a barrel."),
+            ("Stocks fell by 174 Bcf to 2,397 Bcf.", "Stocks fell to 174 Bcf."),
+            ("Stocks fell 174 Bcf to 2,397 Bcf.", "Stocks fell to about 174 Bcf."),
+            ("The price rose from $3.31 to $3.40.", "The price moved from about $3.40 to about $3.31.")])
+
+    def test_an_amount_never_changes_its_unit(self):
+        self.assert_code(False, [
+            ("Demand reached 500 megawatts.", "Demand reached 500 gigawatts."),
+            ("Demand reached 500 MW.", "Demand reached 500 GW."),
+            ("Stocks fell 321 Bcf.", "Stocks fell 321 bcm."),
+            ("Stocks fell 321 Bcf.", "Stocks fell 321 MMcf."),
+            ("The outage lasts 12 days.", "The outage lasts 12 weeks."),
+            ("The outage lasts twelve days.", "The outage lasts twelve weeks."),
+            ("Stocks are below the five-year average.", "Stocks are below the five-month average."),
+            ("The rate rose 0.25 percentage points.", "The rate rose 0.25 basis points."),
+            ("Inflation was 3%.", "Inflation was 3 basis points."),
+            ("Output was 13.6 million b/d.", "Output was 13.6 million tonnes a day."),
+            ("Output was 13.6 million b/d.", "Output was 13.6 million cf/d."),
+            ("The scheme is worth 11 billion euros.", "The scheme is worth 11 billion yuan."),
+            ("The line is 40 miles long.", "The line is 40 km long.")])
+
+    def test_an_amount_in_a_larger_unit_is_never_rounded_far(self):
+        self.assert_code(False, [("Stocks were 2,397 Bcf.", "Stocks were about 2 trillion cubic feet."),
+                                 ("Demand reached 759,180 MW.", "Demand reached 0.8 TW."),
+                                 ("Stocks were 2,397 Bcf.", "Stocks were 2.4 billion cubic feet.")])
+
+    def test_a_number_in_words_is_held_to_the_supports_number(self):
+        self.assert_code(False, [("The plan has 15 parts.", "The plan has sixteen parts."),
+                                 ("Prices rose 6%.", "Prices rose nine percent."),
+                                 ("Eleven billion euros were approved.", "Fifteen billion euros were approved."),
+                                 ("Output doubled.", "Output tripled.")])
+
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
         self.assertNotIn("checked by code already", checking.CHECK_INSTRUCTIONS)
         self.assertIn("swapped", checking.CHECK_INSTRUCTIONS)
+
 
 if __name__ == "__main__":
     unittest.main()
