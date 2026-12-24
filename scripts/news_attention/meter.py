@@ -167,6 +167,23 @@ def publish(root, public, *, registry=REGISTRY):
     return "; ".join(problems) or None
 
 
+def held(root):
+    """Whether the meter is on and has a history to show, whether or not its prices may be shown now."""
+    try:
+        return switched_on(root) and bool(history.load(Path(root) / history.FILE)["histories"])
+    except Exception:  # publish() takes the meter down for a history that cannot be read
+        return False
+
+
+def shown(public):
+    """Whether the pages show a meter, by the public file. One that still waits for more weeks counts: the page names
+    whose figures it is made from."""
+    try:
+        return bool(json.loads((Path(public) / FILE).read_text(encoding="utf-8"))["topics"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def withdraw(public):
     """Take the meter down: a file with no topic, or none at all if even that cannot be written."""
     try:

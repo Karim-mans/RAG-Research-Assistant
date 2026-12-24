@@ -88,23 +88,24 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
     """
     if not query.strip() or not 1 <= limit <= candidates:
         raise ValueError("Provide a question and choose 1 <= limit <= candidates.")
+    filters = filters or SearchFilters()
     ids, keyword, keyword_ms, periods = None, [], None, {}
     if keyword_path is not None:
         start = perf_counter()
         with open_keyword_index(keyword_path) as (model, db):
-            snapshots = (filters or SearchFilters()).snapshot_ids(db)
+            snapshots = filters.snapshot_ids(db)
             tokens = bm25s.tokenize(query, return_ids=False, **TOKEN_OPTIONS)[0]
             keyword = keyword_hits(model, db, tokens, candidates, snapshots)
             ids = None if snapshots is None else passage_ids(db, snapshots)
-            periods = reference_periods(db)
+            periods = filters.periods(reference_periods(db))
         keyword_ms = (perf_counter() - start) * 1000
-    elif filters and (filters.published_from or filters.published_through or filters.reference_months
-                      or filters.snapshots):
-        raise ValueError("Build the keyword index to use publication-date, reference-month or document filters.")
+    elif (filters.published_from or filters.published_through or filters.reference_months
+                      or filters.snapshots or filters.stand_ins):
+        raise ValueError("Build the keyword index to use publication-date, reference-month, document or stand-in "
+                         "filters.")
     start = perf_counter()
     vector = vector_hits(collection, query, candidates, ids, query_embedding,
-                         source_id=filters.source_id if filters else None,
-                         without=filters.without if filters else frozenset())
+                         source_id=filters.source_id, without=filters.without)
     vector_ms = (perf_counter() - start) * 1000
     for hit in (*keyword, *vector):
         # The edition's reference month lives in the releases table, not in each passage's metadata.

@@ -22,11 +22,11 @@ question is planned at the most a Research Assistant answer can cost,
 counting its possible fifth search; one that no longer fits in what is left of research's share is skipped and named
 in the picking record's `skipped_for_money`.
 
-Inside a step, real clients reserve each call before sending it and settle it afterwards, the same `reserve` and
-`settle` the prepared explanations' metered clients call (scripts/daily/explanations.py: metered_client,
-MeteredCollection; reranks go through briefing_reranker below, one request per search), so a step can never pass its
-own plan. A step whose calls nobody metered keeps
-its planned most as its cost.
+Inside a step, the real models' clients (models.make_models) reserve each call before sending it and settle it
+afterwards, the same `reserve` and `settle` the prepared explanations' metered clients call
+(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, one
+request per search), so a step can never pass its own plan. A step whose calls nobody metered keeps its planned most
+as its cost.
 
 A step that ended keeps what it bought: the raw answer of a picking or writing call, the run ID of a question's
 research. The night run again reuses it when its inputs are the same (`key`), instead of paying again.
@@ -72,12 +72,17 @@ MARGIN = 1e-9  # for float sums, not for spending
 ENVELOPE_BYTES = 128
 
 
+def request_bytes(instructions, text):
+    """The most bytes the request carrying these texts can have, as the metered client counts it: the texts
+    JSON-escaped as httpx encodes a body (UTF-8, compact), plus the envelope. MeteredClientTest fails if a client's
+    body outgrows it."""
+    return len(json.dumps([instructions, text], ensure_ascii=False, separators=(",", ":")).encode()) + ENVELOPE_BYTES
+
+
 def call_most(model, instructions, text, max_output_tokens):
     """The most one model call can cost: a token for every byte of the request it sends (no byte-level tokenizer makes
-    more), and every output token it may write. The texts are counted as the request carries them: JSON-escaped as
-    httpx encodes a body (UTF-8, compact); MeteredClientTest fails if a client's body outgrows this plan."""
-    texts = json.dumps([instructions, text], ensure_ascii=False, separators=(",", ":")).encode()
-    return price(model, len(texts) + ENVELOPE_BYTES, max_output_tokens)
+    more), and every output token it may write."""
+    return price(model, request_bytes(instructions, text), max_output_tokens)
 
 
 def key(*inputs):
@@ -85,16 +90,20 @@ def key(*inputs):
     return sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-class NightSpend:
-    """What one night's briefing has spent, by step, against the cap."""
+class SpendRecord:
+    """Paid steps against a cap, kept on disk: each planned at its most and written, fsynced, before it starts, its
+    cost written once it ends. A step that never ended counts at its most; a record that cannot be read counts as the
+    whole cap spent and is never written over. NightSpend is the night's; the briefing test's judge keeps one too
+    (evals/briefing/paid.py: JudgeSpend)."""
 
-    def __init__(self, store, night):
-        """`night` is the night's date as its list gives it (listing["day"]), not the run's version."""
-        self.path = Path(store) / SPEND / f"{night}.json"
-        self.night, self.steps, self.unreadable = night, [], None
-        self.current, self.lock = None, Lock()
+    def __init__(self, cap):
+        self.cap, self.path, self.steps, self.unreadable, self.lock = cap, None, [], None, Lock()
+
+    def load(self, path):
+        """Read the record at `path`, if there is one, and keep writing it there. Returns the record."""
+        self.path = Path(path)
         if not self.path.exists():
-            return
+            return self
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             steps = list(saved["steps"])
@@ -102,10 +111,9 @@ class NightSpend:
                 float(step["most"]), step["stage"]
         except (OSError, ValueError, KeyError, TypeError) as error:  # unknown spend must not read as none
             self.unreadable = f"{self.path} cannot be read ({type(error).__name__}), so the whole cap counts as spent"
-            return
+            return self
         self.steps = steps
-
-    # What is spent and what is left
+        return self
 
     @staticmethod
     def cost(step):
@@ -114,8 +122,34 @@ class NightSpend:
 
     def spent(self, stage=None):
         if self.unreadable:
-            return CAP
+            return self.cap
         return sum(self.cost(step) for step in self.steps if stage in (None, step["stage"]))
+
+    def _save(self):
+        if self.unreadable:
+            return  # never write over what could not be read
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        partial = self.path.with_suffix(".partial")
+        with open(partial, "w", encoding="utf-8") as out:
+            json.dump(self.record(), out, ensure_ascii=False, indent=1)
+            out.flush()
+            os.fsync(out.fileno())  # on disk before the call goes out, so a kill straight after it does not lose it
+        partial.replace(self.path)
+
+    def record(self):
+        raise NotImplementedError
+
+
+class NightSpend(SpendRecord):
+    """What one night's briefing has spent, by step, against the cap."""
+
+    def __init__(self, store, night):
+        """`night` is the night's date as its list gives it (listing["day"]), not the run's version."""
+        super().__init__(CAP)
+        self.night, self.current = night, None
+        self.load(Path(store) / SPEND / f"{night}.json")
+
+    # What is left
 
     def room(self, stage):
         """What a stage may still spend: what is left of its share, and of the cap."""
@@ -184,17 +218,6 @@ class NightSpend:
         with self.lock:
             if self.current is not None:
                 self.current["metered"][model] = self.current["metered"].get(model, 0.0) + cost - most
-
-    def _save(self):
-        if self.unreadable:
-            return  # never write over what could not be read
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        partial = self.path.with_suffix(".partial")
-        with open(partial, "w", encoding="utf-8") as out:
-            json.dump(self.record(), out, ensure_ascii=False, indent=1)
-            out.flush()
-            os.fsync(out.fileno())  # on disk before the call goes out, so a kill straight after it does not lose it
-        partial.replace(self.path)
 
     def record(self):
         return {"format": FORMAT, "night": self.night, "cap": CAP, "shares": dict(SHARES),

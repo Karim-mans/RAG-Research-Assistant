@@ -24,6 +24,7 @@ from scripts.rag_assistant.research_agent.utils.figures import figure_ref, is_fi
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval.corpus import SearchFilters
 
+from . import money
 from .picking import figure_of
 
 RUNS = "runs"
@@ -159,8 +160,10 @@ def research(pick, by_id, ask, *, day, cutoff, store):
         saved = ask(pick["question"], figures=[figure_of(by_id[each]) for each in figure_ids], as_of=day.isoformat(),
                     filters=SearchFilters(published_through=cutoff))
     except Exception as error:
+        # The cap's refusal inside a provider's client reads as a lost connection; record it as what it was.
+        said = money.cap_reached_inside(error) or error
         return {**record, "outcome": "failed", "counts": False, "run_id": getattr(error, "run_id", None),
-                "error": f"{type(error).__name__}: {error}"}
+                "error": f"{type(said).__name__}: {said}"}
     claims = claims_of(saved, number, refs)
     snapshots, figures = new_material(pick, by_id)
     new = {f"snapshot-{each}" for each in snapshots} | figures
