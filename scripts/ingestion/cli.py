@@ -13,7 +13,7 @@ import sqlite3
 
 from scripts.sources.registry import REGISTRY, LicenceError, check_server_source
 
-from .common import Collection, fetch, limited, paced
+from .common import Collection, fetch, limited, limited_waits, paced
 from .evidence import prepare_files
 from .pdf_tables import prepare_tables
 from .storage import ROOT, SCHEMA_VERSION, prepare_database
@@ -47,6 +47,7 @@ def extract(db, data_dir, source=None):
         f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
 
 
+@limited_waits()
 def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY, read=None):
     """Collect and prepare the source. Server STEO and Ofgem runs leave OCR and PDF tables to the Mac.
 
@@ -104,10 +105,11 @@ def refresh(source, since, until, db_path, *, recent=False, server=False, regist
         # or an interrupted request must not mark an unvisited window complete.
         next_uncollected = checkpoint + timedelta(days=1) if last else baseline
         if start <= next_uncollected and until >= checkpoint:
+            reached = min(until, date.today(), run.complete_through or until)
             with db:
                 db.execute("""INSERT INTO source_refresh_state VALUES (?, ?) ON CONFLICT(source_id)
                               DO UPDATE SET through_date=max(through_date, excluded.through_date)""",
-                           (source, min(until, date.today()).isoformat()))
+                           (source, reached.isoformat()))
         # Collection is complete and checkpointed. A preparation or extraction failure is retried by the next run.
         finish(db, data_dir)
         return run

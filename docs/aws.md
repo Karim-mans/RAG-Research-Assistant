@@ -164,6 +164,49 @@ This takes a series off every published file at once, with no deploy, index chan
 
 The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it; images built before it covered the Assistant would answer from EIA's reports again, and images built before the news list would show EIA's titles in the new documents again.
 
+## Taking a publisher off the site
+
+For a publisher whose documents are searched, such as Ofgem. Follow the steps in order: merging the change first does not work. The API refuses to start on an index that still holds the publisher, so the deploy goes back to the release before and the publisher's titles come back. The code's part is rehearsed offline (`tests/test_publisher_removed.py`); the steps have not been run on the server. This is not the way to take EIA's outlook (`eia_steo`) off: every forecast page rests on it.
+
+**What visitors notice.** The publisher stays on the site until step 5. From step 4 to the end of step 6, the pages made from forecast files (Explorer, topic pages, news list, Latest changes) say their data is not available, because a bundle packed on the Mac holds none of those files. Search answers from the Mac's index, which is older than the server's, until step 6. The Assistant is away for about 10 minutes in step 4, some minutes in step 5 and the whole run in step 6.
+
+1. **Prepare the change on a branch, and do not merge it.** In `sources.json`, set the publisher's `"public_index"` to `false`. If the nightly run collects it, add it to `PAUSED_SOURCES` in `scripts/daily/run.py`: the server refuses to collect a publisher that is not public, and every night would end as partial with an email. Add it to `TAKEN_OFF` in `tests/test_withheld_answers.py`, and never to `NEVER_PUBLIC` in `api/answer.py`, which would show old answers that rest on it. Get the tests to pass.
+2. **Switch the nightly run off.** This does not stop a run that is going: step 4 then says so and changes nothing, and `deploy/aws/site.sh bundle VERSION` serves the packed index once the run has ended. A run between steps 4 and 5 still uses the old `sources.json` and puts the publisher back in the index.
+   ```bash
+   deploy/aws/site.sh daily-off
+   ```
+   The nightly run cannot leave the publisher out by itself: its check refuses an index that lacks passages of the one being served.
+3. **Build the public index without the publisher**, on the Mac, in the main checkout (the one with `data/`), with the branch from step 1 checked out and nothing else using `data/chroma`. The first command deletes the Mac's public collection, which is made again from the full one by the second, with no paid call. Without it the packing in step 4 is refused, because deleted passages stay in the collection's files.
+   ```bash
+   uv run python -c "from scripts.indexing.public import drop_collection; from scripts.retrieval.index import PUBLIC; drop_collection(PUBLIC.chroma, PUBLIC.collection)"
+   uv run python -m scripts.indexing --build-public
+   ```
+4. **Serve that index**, from the same checkout and branch (about 35 minutes to pack, then about 10 to load). If the site does not come up on it, the command goes back to the old index; stop there.
+   ```bash
+   deploy/aws/site.sh bundle
+   ```
+5. **Merge the branch** and wait for the `Deploy` workflow to succeed. This takes the publisher's titles, dated events, briefing items and saved answers off the site. If the deploy fails, the old release is back and so are they: find out why before going on, and leave the nightly run off.
+6. **Rebuild the pages' files with one run by hand.** First leave the note that a restored archive leaves (in a session on the server: `aws ssm start-session --target SERVER_ID`):
+   ```bash
+   echo by-hand | sudo tee /data/index/archive-restored
+   ```
+   With it the run builds the server's public collection afresh, which still holds the publisher's passages in its files, and compares texts instead of document numbers, which can differ between the Mac and the server. Without it the run cannot switch, and nor can any later night. Then, on the Mac:
+   ```bash
+   deploy/aws/site.sh daily-run 1.00 allow-growth
+   ```
+   `allow-growth` is there because everything newer than the Mac's index counts as growth; what the server has embedded before is not paid for again. The run spends what a night does, at most the $1.00 named. If the run fails, the index from step 4 keeps serving and the forecast pages stay empty: read its email and run it again.
+7. **Check, then switch the nightly run on again.** The Explorer and the news list are back, the Sources page does not list the publisher, and a search for one of its titles finds nothing of it.
+   ```bash
+   deploy/aws/site.sh daily-on
+   ```
+
+**Going back can undo this:**
+
+- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it, and the command does not go back by itself: run `rollback-bundle` again. After step 6 the previous index is the Mac's, without the publisher.
+- **Rolling back the images** (`rollback`, or the workflow's) to a release from before step 5 brings back the old `sources.json`: saved answers that used the publisher are shown again, so are its titles wherever a kept bundle still lists them, and the next nightly run collects it and puts it back in the index. If you must, switch the nightly run off first, and return to the newer release as soon as you can.
+
+If the publisher also has [headlines](#headlines-from-other-outlets) on the topic pages, take them down with `deploy/aws/site.sh headlines off ID`: they follow their own switch.
+
 ## Headlines from other outlets
 
 The topic pages can end with headlines from Carbon Brief, EIA and GOV.UK ([what is shown](forecast-files.md#headlines-from-other-outlets)). Each outlet is off until you switch it on:
@@ -241,7 +284,7 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
 - **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page lists them once they are collected.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
-- **BEA's PCE prices are not collected by the nightly run** until their first collection is approved ([how](ingestion.md#collect-us-pce-prices)). Their key is stored now: register at https://apps.bea.gov/api/signup/ (BEA emails an activation link), add it to the main checkout's `.env` as `BEA_API_KEY=...`, then run `deploy/aws/site.sh secrets`; `status` lists `bea-api-key`. The run passes it on when stored, and goes ahead without it.
+- **The Treasury's forecasts, the Fed's projections and BEA's PCE prices are left out of the nightly run** until their first collection is approved and checked ([how to switch them on](ingestion.md#the-economy-pages-sources-at-night)). BEA needs a key: register at https://apps.bea.gov/api/signup/ (BEA emails an activation link), add it to the main checkout's `.env` as `BEA_API_KEY=...`, then run `deploy/aws/site.sh secrets`; `status` lists `bea-api-key`. The run passes it on when stored; without it, once BEA is switched on, that source alone fails and the run ends as partial.
 - **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page lists the department once they are collected, or once its [headlines](#headlines-from-other-outlets) are shown. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
 - **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. [How to bring one back](#restoring-the-archive).
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
@@ -357,6 +400,8 @@ What visitors see in each case, and what to do. Each case was rehearsed on a loc
 | What happened | What visitors see | What to do |
 | --- | --- | --- |
 | **A quiet night** (no email) | The sections say "Nothing new" with the night's check. | Nothing. |
+| **A page could not be read again** (email: succeeded with a notice, naming the page) | Everything is current. The copy collected earlier is still shown. | Open the page. If the publisher took it down or cut it on purpose, nothing: the notice comes back on Mondays until the page is too old to be read again. |
+| **A publisher may have changed its page** (email: succeeded with a notice, such as "has given nothing published after" a day, or fewer files than usual) | Everything collected is shown. Something newer may be missing. | Open the publisher's page. If it shows a release this site lacks, the collector needs a fix. If the publisher really was quiet, nothing: the notice comes back on Mondays until it releases again. |
 | **A source failed alone** (email: partial, naming the source) | The index switched. The sections that rest on that source say "Partly updated" or "Partly checked"; the rest are current. | Nothing if it is one night: the next night collects from the source's checkpoint. If the same source fails three nights running, read the error in the email. A key that is missing, such as `EIA_API_KEY is not set`, needs `deploy/aws/site.sh secrets`. |
 | **A failed night** (email: failed, with the step and the reason) | Yesterday's pages, which say "Update failed. This is the last good version." | Fix what the email names: disk space, a growth limit (see [Daily ingestion](#daily-ingestion)), the spend cap or a check. Then either wait for the next night or run `deploy/aws/site.sh daily-run` (the spend cap applies). |
 | **A run that was killed** (email with its exit status; 137 is out of memory) | Pages keep the last complete publication. After 36 hours without a check, they say the sections are late. | `deploy/aws/site.sh status`. If the run had switched the bundle but not published, the next start publishes it, so run `deploy/aws/site.sh restart` (not during a run). The dashboard shows the step it was killed in and the memory of the steps before it. Two kills in a row in the same step: switch the nightly run off (`daily-off`) and look at that step's memory before switching it on again. |

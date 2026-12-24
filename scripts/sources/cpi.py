@@ -26,6 +26,14 @@ def is_superseded(source, url):
     return source == "ons" and "/previous/v" in urlsplit(url).path
 
 
+def superseded_metadata(doc):
+    """The release tags of a version that a corrected ONS bulletin replaced: the bulletin's own, or none for any other
+    document. A search shows it only for a day before the correction (scripts.retrieval.corpus)."""
+    if not is_superseded(doc["source"], doc["url"]):
+        return {}
+    return monthly_metadata({**doc, "url": doc["url"].partition("/previous/v")[0]})
+
+
 def monthly_metadata(doc):
     """Leave the fields unknown when publisher identifiers disagree or are absent."""
     meta, title = doc["metadata"], doc["title"]

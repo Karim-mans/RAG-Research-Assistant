@@ -9,7 +9,7 @@ import { ShareLink } from "./ShareLink";
 import { Steps } from "./Steps";
 import type { Answer, RunEvent, Step } from "./types";
 import { HowItWorks, WorkedExample } from "./Explainer";
-import { takeQuestion } from "./home/AskBox";
+import { MAY_BE_SHARED, takeQuestion } from "./home/AskBox";
 import { usePublication } from "./publication";
 
 const UNREACHABLE = "The assistant could not be reached. Please try again.";
@@ -119,7 +119,9 @@ export function App({ retryMs }: { retryMs?: number }) {
       {unavailable && <p role="status" className="notice">{unavailable}</p>}
       <form onSubmit={submit}>
         <label htmlFor="question">Your question</label>
-        <textarea id="question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />
+        <textarea id="question" aria-describedby="question-shared" rows={3} value={question}
+          onChange={(e) => setQuestion(e.target.value)} />
+        <p id="question-shared" className="may-be-shared">{MAY_BE_SHARED}</p>
         <button type="submit" disabled={waiting || !question.trim()}>
           {waiting ? "Answering…" : "Ask"}
         </button>
