@@ -2628,6 +2628,14 @@ class ArchiveFolderTests(unittest.TestCase):
                 "the public keyword index is not whole"),
             "a keyword model cut short": ({}, lambda archive: (generation(archive) / "vocab.index.json").write_text(
                 '{"a": '), "the full keyword index is not whole"),
+            "a keyword array of 0 bytes": ({}, lambda archive: (generation(archive) / "data.csc.index.npy").write_bytes(
+                b""), "the full keyword index is not whole"),
+            "an empty keyword vocabulary": ({}, lambda archive: (generation(archive, public=True) / "vocab.index.json")
+                                            .write_bytes(b""), "the public keyword index is not whole"),
+            "an empty keyword catalog": ({}, lambda archive: catalog(archive).write_bytes(b""),
+                                         "the full keyword index's catalog .* cannot be read"),
+            "an empty passage corpus": ({}, lambda archive: public_corpus_path(archive).write_bytes(b""),
+                                        "the public index's passage corpus .* cannot be read"),
             "a CURRENT naming the folder above": ({}, lambda archive: keyword_index_path(archive).write_text(".."),
                                                   "the full keyword index's CURRENT names no generation"),
             "a CURRENT that is not text": ({}, lambda archive: keyword_index_path(archive).write_bytes(b"\xff\xfe"),

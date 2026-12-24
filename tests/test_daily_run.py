@@ -34,7 +34,7 @@ from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bls, boe_database, clew, commons_library, desnz, eia_api, eia_news, eia_steo, eia_weekly, fed, ofgem, ons
+from scripts.ingestion.collectors import bea, bls, boe_database, clew, commons_library, desnz, eia_api, eia_news, eia_steo, eia_weekly, fed, hmt_forecasts, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -88,7 +88,7 @@ def article(day, slug, text):
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
            "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz,
-           "eia_weekly": eia_weekly, "clew": clew}
+           "eia_weekly": eia_weekly, "clew": clew, "hmt_forecasts": hmt_forecasts, "bea": bea}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -103,7 +103,7 @@ class Collectors:
         self.fail = None
 
     def patches(self):
-        return [patch.object(MODULES[name], "collect", self.collector(name)) for name in self.sources]
+        return [patch.object(MODULES[name], "collect", self.collector(name)) for name in self.sources if name in MODULES]
 
     def collector(self, source):
         def collect(run):
@@ -1431,7 +1431,8 @@ class NewDailySourcesTest(unittest.TestCase):
         with closing(sqlite3.connect(archive)) as db:
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
-        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz", "eia_weekly", "clew")).patches():
+        for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz",
+                                         "eia_weekly", "clew", "hmt_forecasts", "bea")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

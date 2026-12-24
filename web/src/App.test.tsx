@@ -55,6 +55,9 @@ test("the Research Assistant page shows the question box, a worked example and h
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
   // What is stored lives on the Privacy page, not under the question box.
   expect(screen.queryByText(/stored for 90 days/i)).not.toBeInTheDocument();
+  // That a question may be listed publicly is said under the box, before it is asked.
+  expect(screen.getByLabelText(/your question/i)).toHaveAccessibleDescription(
+    "Your question and answer may appear in Shared Research. Leave out personal details.");
   expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
   expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
   expect(await screen.findByText(example.question)).toBeInTheDocument();
@@ -176,6 +179,13 @@ test("shows the busy reply when too many questions are running", async () => {
   render(<App />);
   await ask("Anything?");
   expect(await screen.findByRole("status")).toHaveTextContent("Busy. Please try again shortly.");
+});
+
+test("says that a question was too long for the web server to take", async () => {
+  stubApi(vi.fn().mockReturnValue(reply(413, { status: "too_long", message: "This text is too long to send. Please shorten it." })));
+  render(<App />);
+  await ask("q");
+  expect(await screen.findByText(/too long to send/)).toBeInTheDocument();
 });
 
 test("shows a plain message when the run failed", async () => {

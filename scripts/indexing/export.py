@@ -1,17 +1,20 @@
 """Export the archive's snapshots as the passage corpus that both search indexes are built from."""
 
 from contextlib import closing
+from datetime import date
 from itertools import groupby
 import json
 import re
 import sqlite3
 
+from scripts.dated_events.finder import EDITED, named_day
+from scripts.ingestion.availability import last_edit
 from scripts.ingestion.common import table_titles
 from scripts.ingestion.evidence import unprepared_files
 from scripts.ingestion.pdf_tables import saved_rows
 from scripts.ingestion.sections import evidence_sections, located_text, source_location
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
-from scripts.sources.cpi import MONTHS, monthly_metadata
+from scripts.sources.cpi import MONTHS, monthly_metadata, superseded_metadata
 from scripts.sources.file_dates import file_date, file_dates
 from scripts.sources.meetings import meeting_metadata
 from scripts.sources.publishers import PUBLISHERS
@@ -88,6 +91,18 @@ def labelled_tables(doc, raw):
             if len(found := labels.get(json.dumps(table["rows"], sort_keys=True), ())) == 1}
 
 
+def edited_on(doc, collected):
+    """The last day the publisher is known to have edited this copy's text, or None. An edit without a day that can be
+    read counts as made by the day the copy was collected."""
+    published = doc["published_on"]
+    days = [last_edit(doc["metadata"].get("updated_at"), doc.get("correction_notices") or [])]
+    if doc["source"] == "eia_news" and published:
+        # EIA says so only in the article's own words.
+        days += [named_day(notice, "", date.fromisoformat(published)) if notice[1] else None
+                 for paragraph in doc["paragraphs"] for notice in EDITED.finditer(paragraph)]
+    return collected[:10] if None in days else max(map(str, days)) or None
+
+
 def passages(db, encoding):
     """Yield every snapshot's passages in snapshot order, with the metadata needed to cite each one.
 
@@ -118,9 +133,12 @@ def passages(db, encoding):
         metadata.update(monthly_metadata(doc))
         if month := editions.get(doc["metadata"].get("source_sha256")):
             metadata.setdefault("reference_period", month)
-        # A meeting's month is tagged only in the releases table. Kept out of `metadata`, the context line would
-        # say the passage "reports on" it and change the text of every Bank of England and Fed passage.
-        release = meeting_metadata(doc)
+        # A meeting's month, that of a version an ONS bulletin replaced and the day of an edit go only to the releases
+        # table. In `metadata`, the context line would say that the passage "reports on" the month, and change the text
+        # of passages that are embedded already.
+        release = {**meeting_metadata(doc), **superseded_metadata(doc)}
+        if edited := edited_on(doc, row["retrieved_at"]):
+            release["edited_on"] = edited
         byline = metadata.pop("byline")
         if not metadata["document_id"]:
             raise ValueError("Document ID missing. Run uv run python -m scripts.ingestion --migrate-metadata.")
@@ -159,12 +177,12 @@ def passages(db, encoding):
                     "overlap_tokens": len(encoding.encode_ordinary(chunk.overlap)),
                 })
         if has_tables and doc["metadata"].get("pdf_text_version"):
-            yield from table_passages(db, prefix, doc, metadata, encoding, dated)
+            yield from table_passages(db, prefix, doc, metadata, encoding, {**dated, **release})
 
 
-def table_passages(db, prefix, doc, metadata, encoding, dated):
-    """One passage per detected table, split between rows to stay within the token limit. `dated` holds a
-    publication date the export gave an undated file (see passages)."""
+def table_passages(db, prefix, doc, metadata, encoding, release):
+    """One passage per detected table, split between rows to stay within the token limit. `release` holds what the
+    context line leaves out: a publication date the export gave an undated file, and the release's tags (see passages)."""
     link = doc["metadata"].get("pdf_url") or metadata["canonical_url"]
     for page, rows in saved_rows(db, doc["metadata"]["source_sha256"]):
         for table, entries in groupby(rows, key=lambda r: r["table"]):
@@ -177,7 +195,7 @@ def table_passages(db, prefix, doc, metadata, encoding, dated):
                 start += len(group)
                 rows_label = f"row {first}" if first == last else f"rows {first}\u2013{last}"
                 yield Passage(f"{prefix}:{section}.{ordinal}", with_context("\n".join([heading, "", *group]), metadata), {
-                    **metadata, **dated, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
+                    **metadata, **release, "section": section, "pdf_page": page, "table": table, "evidence_type": "pdf_table",
                     "locator": f"PDF p. {page}, detected table {table}, {rows_label}",
                     "source_link": f"{link}#page={page}", "paragraph_start": page, "paragraph_end": page,
                     "overlap_tokens": 0,
