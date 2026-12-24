@@ -141,6 +141,29 @@ class BeaCollectorTest(unittest.TestCase):
             self.collect()
         self.assertEqual(self.copies(), [])
 
+    def test_a_reply_far_larger_than_the_real_one_is_refused_and_not_saved(self):
+        self.bea.reply = REPLY + b" " * bea.MAX_BYTES
+        with self.assertRaisesRegex(ValueError, "bytes, over 1,500,000"):
+            self.collect()
+        self.assertEqual(self.copies(), [])
+
+    def test_a_month_far_from_the_one_before_is_refused_and_the_saved_copy_stays(self):
+        self.collect()
+        before = self.copies()
+        for month, value, said in (("2026M10", "1300.0", "in 2026-09 to 1300.0 in 2026-10"), ("2026M10", "13.27", "to 13.27 in 2026-10"),
+                                   ("2023M01", "1200.0", "1200.0 in 2023-01 to "), ("2025M06", "0", "to 0.0 in 2025-06")):
+            with self.subTest(month=month, value=value):
+                self.bea.reply = changed(REPLY, "DPCERG", month, value)
+                with self.assertRaisesRegex(ValueError, f"DPCERG.*{said}"):
+                    self.collect()
+                self.assertEqual(self.copies(), before)
+
+    def test_the_largest_monthly_changes_on_record_are_accepted(self):
+        # Table 2.8.4 from January 1959 to October 2026: 1.23% in March 1980 and -1.18% in November 2008.
+        latest = bea.parse(REPLY)["DPCERG"]["2026-09"]
+        for change in (1.0123, 0.9882):
+            bea.parse(changed(REPLY, "DPCERG", "2026M10", f"{latest * change:.3f}"))
+
     def test_a_copy_is_saved_again_only_when_a_kept_figure_changes(self):
         self.assertEqual(self.collect().files, 1)
         # Every reply states when it was made, so the bytes differ even when no figure does.
