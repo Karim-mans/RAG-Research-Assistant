@@ -68,7 +68,8 @@ def spend(calls, usage):
     """What the searches cost, keeping apart what a provider reported from what is priced here.
 
     The gateway reports dollars. Without it Cohere reports search units and OpenAI tokens, which are priced here
-    (an estimate from reported usage); a call that reported nothing has no cost at all."""
+    (an estimate from reported usage). A rerank that reported no units is priced by its tokens, or at the most it can
+    have cost; an embedding that reported no tokens has no cost at all."""
     lines = [f"{usage['searches']} searches, {usage['reranked']} reranked (the rest had no passage about the series)"]
     for kind, label in (("rerank", "Rerank"), ("embedding", "Embedding")):
         made = [c for c in calls if c["kind"] == kind]
@@ -80,6 +81,9 @@ def spend(calls, usage):
         if sources["estimate"]:
             reported = (f"{usage['search_units']} search units Cohere reported" if kind == "rerank"
                         else "tokens OpenAI reported")
+            if kind == "rerank" and usage["unreported_units"]:
+                reported += (f" and {usage['unreported_units']} calls it reported none for (priced by their tokens, or at "
+                             "the most they can cost)")
             parts.append(f"${sum(sources['estimate']):.6f} priced from {reported}")
         if sources[None]:
             parts.append(f"{len(sources[None])} calls reported no usage, so their cost is unknown")

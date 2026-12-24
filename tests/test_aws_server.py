@@ -20,12 +20,14 @@ FAKE_CURL = '#!/bin/bash\necho "$(basename "$0") $*" >> "$FAKE/log"\n[ -e "$FAKE
 
 class SeriesScriptTests(unittest.TestCase):
     def test_the_off_switch_runs_beside_the_site_and_stops_or_restarts_nothing(self):
+        private = " --private /srv/rag/archive/briefings"  # where the trial nights are counted
         for given, command in ((["off", "RNGWHHD"], "series off RNGWHHD"),
                                (["headlines", "off", "carbon"], "headlines off carbon"),
                                (["news-meter", "on"], "news-meter on"),
-                               (["briefings", "on"], "briefings on")):
+                               (["briefings", "on"], "briefings on" + private)):
             with self.subTest(command=command):
-                self.check(given, command)
+                self.check(given, f"scripts.deploy {command} --root /srv/rag/index --public /srv/public")
+        self.check(["answer", "remove", "ask-1"], "api.shared remove ask-1")
 
     def check(self, given, command):
         with tempfile.TemporaryDirectory() as folder:
@@ -40,8 +42,7 @@ class SeriesScriptTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((fake / "log").read_text().splitlines(), [
-                f"docker compose run --rm --no-deps -T api python -m scripts.deploy {command} "
-                "--root /srv/rag/index --public /srv/public", "r/api:tag-1 /data/public"])
+                f"docker compose run --rm --no-deps -T api python -m {command}", "r/api:tag-1 /data/public"])
 
 
 class DailyRunGuardTests(unittest.TestCase):

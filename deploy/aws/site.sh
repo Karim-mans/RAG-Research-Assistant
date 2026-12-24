@@ -39,6 +39,9 @@
 #   deploy/aws/site.sh series off|on|status [ID...]
 #                                      take data series off every page at once, put them back, or list them with their
 #                                      IDs; nothing restarts, and the decision holds until it is changed here
+#   deploy/aws/site.sh answer remove|add ADDRESS
+#                                      take a visitor's answer off the public list and close its link at once, or put it
+#                                      back; ADDRESS is its page's, https://.../answers/ID, or just the ID
 #   deploy/aws/site.sh news-trial [plan|report]
 #                                      the news-attention trial: the request a night sends, or what each night got
 #   deploy/aws/site.sh news-trial-on   ask GDELT (free) at 01:30 UTC for seven nights; visitors see nothing of it
@@ -157,9 +160,13 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
 # Like a deploy: the API restarts onto the new bundle (the pages stay up meanwhile), and if it never passes its
 # health check the bundle that was running, still installed on the server, is served again.
 serve_bundle() {
-  local version=$1 running images
+  local version=$1 running previous images
   running=$(get_parameter bundle-version)
+  previous=$(get_parameter previous-bundle-version)
   images=$(get_parameter image-tag)
+  # The way back first: cut off anywhere after this, a rollback goes back to the bundle now running, and the server,
+  # which deletes the others, keeps it.
+  [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
   printf %s "$version" | put_parameter bundle-version String
   if [ -z "$images" ]; then  # The first deploy: the server starts once the images are published.
     echo "Published bundle $version; it is served once the images are published."
@@ -168,36 +175,42 @@ serve_bundle() {
   local code=0
   restart || code=$?
   if [ "$code" = 0 ]; then
-    [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
     echo "Serving bundle $version."
     return
   fi
   if [ "$code" = 75 ]; then  # Refused during the daily run: published, not served; run bundle VERSION again later.
-    [ -z "$running" ] || printf %s "$running" | put_parameter bundle-version String
+    name_bundles "$running" "$previous"
     return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
     echo "The API never became healthy on bundle $version; going back to $running." >&2
-    printf %s "$running" | put_parameter bundle-version String
+    name_bundles "$running" "$previous"
     restart || echo "The API did not start on the previous bundle either; only the pages are up." >&2
   fi
   return 1
+}
+
+name_bundles() {  # name_bundles SERVED PREVIOUS: which bundle to serve and which to go back to; an empty one stays.
+  [ -z "$1" ] || printf %s "$1" | put_parameter bundle-version String
+  [ -z "$2" ] || printf %s "$2" | put_parameter previous-bundle-version String
 }
 
 rollback_bundle() {  # Swap the served and previous bundles, so a second rollback undoes the first.
   local running previous
   running=$(get_parameter bundle-version)
   previous=$(get_parameter previous-bundle-version)
-  [ -n "$previous" ] || { echo "No previous bundle is recorded." >&2; return 1; }
+  if [ -z "$previous" ] || [ "$previous" = "$running" ]; then echo "No previous bundle is recorded." >&2; return 1; fi
   echo "Rolling the index back from $running to $previous."
-  printf %s "$previous" | put_parameter bundle-version String
-  printf %s "$running" | put_parameter previous-bundle-version String
+  name_bundles "$previous" "$running"
   local code=0
   restart || code=$?
   [ "$code" != 0 ] || return 0
-  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
-    printf %s "$running" | put_parameter bundle-version String
-    printf %s "$previous" | put_parameter previous-bundle-version String
+  # Refused during the daily run, or not served: swapped back, as if never asked. Left named, a bundle the server cannot
+  # serve would fail every later start, a deploy's and the nightly run's too.
+  name_bundles "$running" "$previous"
+  if [ "$code" != 75 ]; then
+    echo "The site did not come up on bundle $previous; going back to $running." >&2
+    restart || echo "The API did not start on $running either; only the pages are up." >&2
   fi
   return "$code"
 }
@@ -233,8 +246,42 @@ images() {
   push_image ApiRepository deploy/api.Dockerfile "$tag" "$platform"
   push_image ProxyRepository deploy/proxy.Dockerfile "$tag" "$platform"
   server_files
-  printf %s "$tag" | put_parameter image-tag String
+  try_images "$tag"
   echo "Published images $tag; run: deploy/aws/site.sh restart"
+}
+
+# previous-image-tag names the images a rollback serves. While new ones are tried it reads "TAG new-untried OLDER":
+# TAG are the last that worked, OLDER the ones before those. The restart that sees the new ones work makes it "TAG". A
+# deploy cut off before that leaves it so: a rollback then goes back one release, not two, and the next deploy does not
+# take images nobody saw working for the ones to go back to.
+working_images() {  # working_images IMAGE_TAG PREVIOUS_IMAGE_TAG: "TAG OLDER", the last that worked and those before.
+  case "$2" in *" new-untried"*) echo "${2/ new-untried/}" ;; *) echo "$1 $2" ;; esac
+}
+
+try_images() {  # try_images TAG: name TAG as the images to serve, which the next restart has yet to see working.
+  local running previous working older
+  running=$(get_parameter image-tag)
+  previous=$(get_parameter previous-image-tag)
+  read -r working older <<<"$(working_images "$running" "$previous")"
+  if [ "$working" = "$1" ]; then  # The same images again: nothing new to try.
+    previous=$older
+  elif [ -n "$working" ]; then
+    previous="$working new-untried${older:+ $older}"
+  fi
+  [ -z "$previous" ] || printf %s "$previous" | put_parameter previous-image-tag String
+  printf %s "$1" | put_parameter image-tag String
+}
+
+images_work() {  # The site came up on the images named.
+  local previous
+  previous=$(get_parameter previous-image-tag) || return 1
+  case "$previous" in *" new-untried"*) printf %s "${previous%% *}" | put_parameter previous-image-tag String ;; esac
+}
+
+name_images() {  # name_images TAG PREVIOUS: images already published, with their server files, and what a rollback serves.
+  printf %s "$1" | put_parameter image-tag String
+  [ -z "$2" ] || printf %s "$2" | put_parameter previous-image-tag String
+  server_files "$1"
 }
 
 server_files() {  # What the server's start-up service fetches before each start, as of commit $1 (default HEAD).
@@ -264,7 +311,10 @@ restart() {
     break
   done
   echo "Restart: $state"
-  [ "$state" = Success ] && return
+  if [ "$state" = Success ]; then
+    images_work || echo "Could not record that the images work; the next restart tries again." >&2
+    return 0
+  fi
   # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
   if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
       --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
@@ -281,15 +331,19 @@ restart() {
 # seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20
 # minutes), the images and server files that were running are started again and the deploy fails.
 deploy() {
-  local running
+  local running previous working older
   running=$(get_parameter image-tag)
+  previous=$(get_parameter previous-image-tag)
+  read -r working older <<<"$(working_images "$running" "$previous")"
   if [ -n "$running" ] && git cat-file -e "$running^{commit}" 2>/dev/null; then
-    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
+    # Images whose own deploy was cut off are not skipped: this deploy sees whether they, or this commit's, work.
+    if [ "$running" = "$working" ] && git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
       echo "Nothing the site runs has changed since $running; not deploying."
       return
     fi
     # Tests for two merges can finish out of order: never replace a newer commit with an older one.
-    if git merge-base --is-ancestor HEAD "$running"; then
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$running^{commit}")" ] &&
+      git merge-base --is-ancestor HEAD "$running"; then
       echo "$running is newer than this commit and already served; not deploying."
       return
     fi
@@ -297,41 +351,32 @@ deploy() {
   images
   local code=0
   restart || code=$?
-  if [ "$code" = 0 ]; then
-    [ -z "$running" ] || printf %s "$running" | put_parameter previous-image-tag String
-    return
-  fi
+  [ "$code" != 0 ] || return 0
   if [ "$code" = 75 ] && [ -n "$running" ]; then  # Refused during the daily run: put back what was published.
-    printf %s "$running" | put_parameter image-tag String
-    server_files "$running"
+    name_images "$running" "$previous"
     return 1
   fi
-  if [ -n "$running" ]; then
-    echo "The new images never became healthy; going back to $running." >&2
-    printf %s "$running" | put_parameter image-tag String
-    server_files "$running"
+  if [ -n "$working" ]; then
+    echo "The new images never became healthy; going back to $working." >&2
+    name_images "$working" "$older"
     restart || echo "The previous images did not become healthy either; at most the pages are up." >&2
   fi
   return 1
 }
 
 rollback() {  # Swap the running and previous images, so a second rollback undoes the first.
-  local running previous
+  local running previous target older
   running=$(get_parameter image-tag)
   previous=$(get_parameter previous-image-tag)
-  [ -n "$previous" ] || { echo "No previous images are recorded." >&2; return 1; }
-  echo "Rolling back from $running to $previous."
-  printf %s "$previous" | put_parameter image-tag String
-  printf %s "$running" | put_parameter previous-image-tag String
-  server_files "$previous"
+  read -r target older <<<"$(working_images "$running" "$previous")"
+  [ "$target" != "$running" ] || target=$older  # What runs is known to work, so the ones before it.
+  if [ -z "$target" ] || [ "$target" = "$running" ]; then echo "No previous images are recorded." >&2; return 1; fi
+  echo "Rolling back from $running to $target."
+  name_images "$target" "$running"
   local code=0
   restart || code=$?
-  [ "$code" != 0 ] || return 0
-  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
-    printf %s "$running" | put_parameter image-tag String
-    printf %s "$previous" | put_parameter previous-image-tag String
-    server_files "$running"
-  fi
+  # Refused during the daily run: swapped back, as if never asked.
+  [ "$code" != 75 ] || name_images "$running" "$previous"
   return "$code"
 }
 
@@ -445,6 +490,14 @@ headlines() {  # headlines on|off|status [ID...]: the same script, for the outle
   on_server "Headlines $*" "bash /opt/rag/server/series.sh headlines $*"
 }
 
+answer() {  # answer remove|add ADDRESS: the same script, for one shared answer (python -m api.shared)
+  local id=${2:-}
+  id=${id%%[?#]*}; id=${id%/}; id=${id##*/}  # the ID in https://.../answers/ID, or the ID itself
+  [[ $# -eq 2 && "$1" =~ ^(remove|add)$ && "$id" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || {
+    echo "Usage: site.sh answer remove|add ADDRESS (the answer's page, https://.../answers/ID, or just its ID)" >&2; exit 2; }
+  on_server "Answer $id: $1" "bash /opt/rag/server/series.sh answer $1 $id"
+}
+
 briefings_usage() {
   echo "Usage: site.sh briefings on|off|status, or show DAY [--version N], correct DAY --file FILE --note TEXT," \
     "withdraw DAY --reason TEXT, restore DAY --version N (DAY as YYYY-MM-DD)" >&2
@@ -520,6 +573,7 @@ case "${1:-}" in
   series) load_outputs; shift; series "$@" ;;
   headlines) load_outputs; shift; headlines "$@" ;;
   briefings) load_outputs; shift; briefings "$@" ;;
+  answer) load_outputs; shift; answer "$@" ;;
   grow-disk) load_outputs; grow_disk ;;
   daily-on) load_outputs; daily_on ;;
   daily-off) load_outputs; daily_off ;;

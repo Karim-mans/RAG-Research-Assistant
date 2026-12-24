@@ -52,7 +52,8 @@ class SampleCase(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.archives = [
             archive(self.root / "main.sqlite3", [
-                ("eia_news", EIA_TITLES, 210), ("eia_weekly", ["Weekly Petroleum Status Report"], 12),
+                ("eia_news", EIA_TITLES, 210), ("eia_gas_storage", ["Weekly Natural Gas Storage Report"], 12),
+                ("eia_petroleum", ["Weekly Petroleum Status Report"], 12),
                 ("eia_steo", ["Short-Term Energy Outlook"], 12), ("fed", ["Minutes"], 12), ("bls", ["Consumer Price Index"], 12),
                 ("ons", ["Consumer price inflation, UK"], 12), ("ofgem", ["Energy price cap will fall"], 12),
                 ("commons_library", ["Interest rates"], 12), ("clew", ["Outlet story"], 12)]),
@@ -105,7 +106,8 @@ class LabelCheckTest(SampleCase):
         publishers = Counter(item["source_id"] for item in items)
         topics = Counter(topic for item in items for topic in item["topics"])
         regions = Counter(item["region"] for item in items)
-        for source in ("eia_news", "eia_weekly", "eia_steo", "fed", "bls", "ons", "ofgem", "commons_library", "desnz"):
+        for source in ("eia_news", "eia_gas_storage", "eia_petroleum", "eia_steo", "fed", "bls", "ons", "ofgem", "commons_library",
+                       "desnz"):
             self.assertGreaterEqual(publishers[source], 2, source)
         for topic in ("oil", "gas", "electricity", "renewables"):
             self.assertGreaterEqual(topics[topic], 8, topic)
@@ -124,13 +126,13 @@ class LabelCheckTest(SampleCase):
         private = read(folder / PRIVATE)
         self.assertLess(len(private["items"]), 50)
         short = {group["group"]: (group["chosen"], group["needed"]) for group in private["too_small"]}
-        self.assertEqual(short["publisher eia_weekly"], (0, 2))
+        self.assertEqual(short["publisher eia_petroleum"], (0, 2))
         self.assertEqual(short["topic gas"], (0, 8))
         self.assertEqual(short["region uk"], (0, 8))
         self.assertEqual(short["several topics"], (0, 5))
         self.assertEqual(short["all items"], (len(private["items"]), 50))
         self.assertNotIn("publisher fed", short)
-        self.assertIn("publisher eia_weekly: 0 of 2", self.printed)
+        self.assertIn("publisher eia_petroleum: 0 of 2", self.printed)
 
     def test_the_sheet_says_nothing_of_the_rules_labels(self):
         folder = self.sample()
@@ -259,7 +261,7 @@ class LabelCheckTest(SampleCase):
                 ("eia_news", EIA_TITLES, 210), ("desnz", UK_TITLES, 80), ("fed", ["Minutes"], 12))])
         code, result = self.compare(folder=self.sample("two", archives=[without_weekly]))
         self.assertEqual((code, result["verdict"]), (0, "passed, but not checked on every group"))
-        self.assertIn("publisher eia_weekly", self.printed)
+        self.assertIn("publisher eia_petroleum", self.printed)
 
     def test_rules_changed_since_the_sample_was_drawn_are_not_the_ones_compared(self):
         folder = self.sample()

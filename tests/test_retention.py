@@ -172,6 +172,16 @@ class RunStoreTests(RetentionCase):
         self.assertEqual(client.get("/api/runs/ask-recent").json()["status"], "finished")
         self.assertEqual(self.reduce()["runs"], 0)
 
+    def test_an_old_answer_that_was_taken_down_is_deleted_and_a_recent_one_kept(self):
+        store = self.add_run("ask-old", cited_run(), OLD)
+        self.add_run("ask-recent", replace(cited_run(), run_id="run-recent"), RECENT)
+        for ask_id in ("ask-old", "ask-recent"):
+            store.hide(ask_id)
+        self.assertEqual(self.reduce()["runs"], 1)
+        self.assertIsNone(store.get("ask-old"))
+        self.assertTrue(store.get("ask-recent").hidden)
+        self.assertEqual(self.client().get("/api/answers/ask-old").json()["status"], "not_found")
+
     def test_an_old_run_still_marked_running_is_left_for_the_api_to_fail(self):
         RunStore(self.runs).start("ask-running", "How did US gas stocks change?")
         with sqlite3.connect(self.runs) as db:

@@ -19,7 +19,7 @@ export function SharedAnswersPage() {
   return (
     <RecordPage
       title="Shared answers"
-      intro="Questions others have asked, with their verified answers. Every claim cites its source."
+      intro="Questions others have asked, with the answers they got. Every claim cites its source."
     >
       {error !== null && <LoadProblem error={error} otherwise="The shared answers could not be loaded. Please try again later." />}
       {answers?.length === 0 && <p>No answers have been shared yet. <a href="/ask">Ask the Research Assistant</a></p>}

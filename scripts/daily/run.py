@@ -97,6 +97,7 @@ from scripts.news_attention import collect as news_collect, history as news_hist
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index_apart, keyword_index_path
+from scripts.sources.file_dates import SERIES_KIND
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -106,14 +107,15 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "desnz", "eia_api", "eia_weekly",
+                 "desnz", "eia_api", "eia_gas_storage", "eia_petroleum",
                  # Figures for the Economy pages, no documents. The projections come after "fed", which saves their pages.
                  "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
                  "clew")  # an outlet, so never in the official news lists (scripts/briefing/outlets.py)
 # Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
-# EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages.
-PAUSED_SOURCES = ("bls", "desnz", "eia_weekly", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
+# EIA's weekly petroleum report must stay out until its collector is repaired: it cannot read EIA's real pages, and the
+# summary file it takes has not been renewed since September 2026 (docs/ingestion.md).
+PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
@@ -647,13 +649,19 @@ def last_published(records):
 
 
 def coverage(paths):
-    """Per publisher in the served index: the latest release date it holds, and the date collection has reached."""
+    """Per publisher in the served index: the latest release date it holds, the latest without the downloads of whole data
+    series, which are dated the day they were collected (file_dates.py), and the date collection has reached."""
     served = bundle.served(paths.bundle_root)
-    with closing(sqlite3.connect(served.corpus)) as db:
-        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
     with closing(sqlite3.connect(paths.archive)) as db:
         through = dict(db.execute("SELECT source_id, through_date FROM source_refresh_state"))
-    return {source: {"latest_release": latest[source], "collected_through": through.get(source)}
+        series = [snapshot for snapshot, in db.execute(
+            "SELECT id FROM snapshots WHERE url IN (SELECT url FROM source_assets WHERE kind = ?)", (SERIES_KIND,))]
+    with closing(sqlite3.connect(served.corpus)) as db:
+        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
+        besides = dict(db.execute("SELECT source_id, max(published_on) FROM releases WHERE snapshot_id NOT IN "
+                                  "(SELECT value FROM json_each(?)) GROUP BY source_id", (json.dumps(series),)))
+    return {source: {"latest_release": latest[source], "latest_besides_series": besides.get(source),
+                     "collected_through": through.get(source)}
             for source in sorted(latest)}
 
 
@@ -741,7 +749,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
                 entry = {"step": name, "outcome": "interrupted", "error": KILLED}
                 record["steps"].append(entry)
                 save_progress(steps, record, on_step)
-                with measured(entry):
+                with measured(entry, steps.paths.archive.parent):  # the index is on the same disk
                     run_step(getattr(steps, name), entry)
                 failed = entry["outcome"] in ("failed", "capped")
             outcomes = [entry["outcome"] for entry in record["steps"]]

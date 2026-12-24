@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
+import http.client
 import io
 import json
 import logging
@@ -18,13 +19,14 @@ from unittest.mock import DEFAULT, Mock, patch
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
+import uvicorn
 
 from api.__main__ import main as api_main
-from api.app import CAPPED, FEEDBACK_FAILED, SPEND_CAPPED, capped_reply, create_app
+from api.app import CAPPED, FEEDBACK_FAILED, SPEND_CAPPED, TAKEN_DOWN, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.events import EventStore
 from api.limits import DAILY_QUESTIONS
-from api.progress import Channel
+from api.progress import MAX_STREAMS, Channel
 from api.shared import main as shared_command
 from api.sources import source_list
 from api.store import RunStore
@@ -416,6 +418,7 @@ class ApiTests(ApiCase):
             "url": "https://www.eia.gov/todayinenergy/detail.php?id=1",
             "publisher": "U.S. Energy Information Administration (EIA), Today in Energy"}]}])
         self.assertEqual(answer["gap"], "No figure for March.")
+        self.assertEqual(answer["left_out"], 0)
         # run_question got the question, the configured index and the one collection the process holds.
         [(question, options)] = assistant.calls
         self.assertEqual((question, options["index"].name, options["collection"]),
@@ -522,6 +525,13 @@ class ApiTests(ApiCase):
 class SharedAnswerTests(ApiCase):
     """A shared answer is read from the run store by its ID: no run, no model call."""
 
+    def test_an_answer_says_how_many_statements_were_left_out_but_not_what_they_said(self):
+        missing = [{"statement": "Stocks rose 50%.", "missing": ["50%"]}]
+        client = self.client(FakeAssistant(replace(cited_run(), left_out=missing)))
+        response = self.finished(client, self.ask(client))
+        self.assertEqual(response.json()["answer"]["left_out"], 1)
+        self.assertNotIn("50%", response.text)
+
     def test_a_shared_answer_is_read_from_the_run_store_without_a_model_call(self):
         # A run saved by an earlier process: the fake assistant has no runs, so any call to it would fail.
         store = RunStore(self.folder / "runs.sqlite3")
@@ -570,7 +580,7 @@ class SharedAnswerTests(ApiCase):
 
 class SharedListTests(ApiCase):
     """The browsable list holds every finished answer that passes the shared-list check: nothing redacted, in scope,
-    and a cited answer. `python -m api.shared remove` takes one off by hand; its link keeps working either way."""
+    and a cited answer. `python -m api.shared remove` takes one down: off the list, and its link closed."""
 
     def setUp(self):
         super().setUp()
@@ -640,21 +650,76 @@ class SharedListTests(ApiCase):
                          [("ask-new", "Did prices fall?"), ("ask-old", "How did US gas stocks change?")])
         self.assertTrue(all(a["answered_at"] for a in answers))
 
-    def test_removing_by_hand_takes_an_answer_off_the_list_and_adding_puts_it_back(self):
+    def test_taking_an_answer_down_closes_all_of_it_at_once_and_adding_puts_it_back(self):
         self.finished("ask-1", in_scope(cited_run()))
-        # Named by the share-link ID or by the saved run's own ID.
-        self.assertEqual(self.command("remove", "run-cited")[0], 0)
-        self.assertEqual(self.listed(), [])
-        self.assertEqual(self.client(FakeAssistant()).get("/api/answers/ask-1").status_code, 200)
-        self.assertEqual(self.command("add", "ask-1")[0], 0)
-        self.assertEqual(self.listed(), ["ask-1"])
+        self.finished("ask-2", in_scope(replace(cited_run(), run_id="run-other")))
+        client = self.client(FakeAssistant(), example_answer="ask-1")  # one API throughout: nothing restarts
+        reads = ["/api/answers/ask-1", "/api/runs/ask-1", "/api/runs/ask-1/events", "/api/example"]
+        passage = "/api/runs/ask-1/citations/P1.1"
+        for path in (*reads, passage):
+            self.assertEqual(client.get(path).status_code, 200, path)
+        # Named by the page's address, its ID or the saved run's own ID.
+        for name in ("https://site.example/answers/ask-1", "http://localhost:8080/answers/ask-1/?x=1#top", "ask-1", "run-cited"):
+            with self.subTest(name):
+                self.assertEqual(self.command("remove", name)[0], 0)
+                for path in reads:
+                    response = client.get(path)
+                    self.assertEqual((response.status_code, response.json()),
+                                     (404, {"status": "not_shown", "message": TAKEN_DOWN}), path)
+                self.assertEqual(client.get(passage).status_code, 404)
+                for path, body in (("feedback", {"reason": "Wrong."}), ("reply", {"reply": "UK"}), ("skip", None)):
+                    self.assertEqual(client.post(f"/api/runs/ask-1/{path}", json=body).status_code, 404, path)
+                self.assertEqual(self.listed(), ["ask-2"])
+                self.assertEqual(client.get("/api/answers/ask-2").status_code, 200)
+                self.assertEqual(self.command("add", name)[0], 0)
+                self.assertEqual(client.get("/api/answers/ask-1").status_code, 200)
+                self.assertEqual(self.listed(), ["ask-2", "ask-1"])
 
-    def test_unknown_runs_are_refused_and_adding_back_an_answer_the_check_keeps_off_explains_why(self):
-        self.finished("ask-refusal", in_scope(refusal_run()))
-        self.finished("ask-unchecked", cited_run())
+    def test_an_answer_taken_down_while_it_is_written_is_never_shown(self):
+        client = self.client(FakeAssistant())
+        self.store.start("ask-1", "How did US gas stocks change?")
+        self.assertEqual(self.command("remove", "ask-1")[0], 0)
+        self.store.finish("ask-1", in_scope(cited_run()))
+        self.assertEqual(client.get("/api/runs/ask-1").json()["message"], TAKEN_DOWN)
+        self.assertEqual(self.listed(), [])
+
+    def test_the_command_names_the_other_answer_to_the_same_question_until_it_is_down_too(self):
         self.finished("ask-1", in_scope(cited_run()))
-        for action, run_id in (("add", "nope"), ("remove", "nope"), ("add", "ask-refusal"), ("add", "ask-unchecked"),
-                               ("add", "ask-1")):  # ask-1 was never removed
+        self.finished("ask-2", in_scope(replace(cited_run(), run_id="run-retry")))
+        self.store.start_feedback("feedback-1", "ask-1", "Wrong.")
+        self.store.finish_feedback("feedback-1", "retried", None, "ask-2")
+        self.assertIn("another answer, which is still up: ask-2", self.command("remove", "ask-1")[1])
+        self.assertNotIn("another answer", self.command("remove", "ask-2")[1])
+        self.command("add", "ask-1")
+        self.command("add", "ask-2")
+        self.assertIn("another answer, which is still up: ask-1", self.command("remove", "ask-2")[1])
+
+    def test_a_retry_written_after_its_first_answer_was_taken_down_is_down_too(self):
+        self.finished("ask-1", in_scope(cited_run()))
+        self.store.start_feedback("feedback-1", "ask-1", "Wrong.")
+        self.command("remove", "ask-1")
+        self.finished("ask-2", in_scope(replace(cited_run(), run_id="run-retry")))
+        self.store.finish_feedback("feedback-1", "retried", None, "ask-2")
+        self.assertEqual(self.listed(), [])
+        client = self.client(FakeAssistant())
+        self.assertEqual(client.get("/api/answers/ask-2").json()["message"], TAKEN_DOWN)
+        _, end = read_events(client.get("/api/feedback/feedback-1/events").text)[-1]
+        self.assertEqual(end, {"status": "failed", "message": TAKEN_DOWN})
+
+    def test_an_answer_the_check_keeps_off_the_list_is_taken_down_and_put_back_by_its_link_alone(self):
+        self.finished("ask-unchecked", cited_run())
+        client = self.client(FakeAssistant())
+        self.assertEqual(self.command("remove", "ask-unchecked")[0], 0)
+        self.assertEqual(client.get("/api/answers/ask-unchecked").status_code, 404)
+        code, output = self.command("add", "ask-unchecked")
+        self.assertEqual(code, 0)
+        self.assertIn("not on the public list", output)
+        self.assertEqual(client.get("/api/answers/ask-unchecked").status_code, 200)
+        self.assertEqual(self.listed(), [])
+
+    def test_unknown_answers_and_adding_back_one_that_is_not_down_are_refused(self):
+        self.finished("ask-1", in_scope(cited_run()))
+        for action, run_id in (("add", "nope"), ("remove", "nope"), ("add", "ask-1")):
             code, output = self.command(action, run_id)
             self.assertNotEqual(code, 0, (action, run_id))
             self.assertIn(run_id, output)
@@ -663,7 +728,7 @@ class SharedListTests(ApiCase):
         self.finished("ask-1", in_scope(cited_run()))
         before = self.saved_row("ask-1")
         self.command("remove", "ask-1")
-        self.assertNotEqual(self.command("remove", "ask-1")[0], 0)  # already off the list
+        self.assertNotEqual(self.command("remove", "ask-1")[0], 0)  # already down
         self.command("add", "ask-1")
         self.assertEqual(self.saved_row("ask-1"), before)
 
@@ -1031,6 +1096,41 @@ class StreamTests(ApiCase):
 
     def test_streaming_an_unknown_id_is_not_found(self):
         self.assertEqual(self.client(FakeAssistant()).get("/api/runs/nope/events").status_code, 404)
+
+    def test_many_streams_on_one_question_leave_the_api_answering_everyone_else(self):
+        # On a real server: each stream waits on one of its worker threads (40), which every other request needs too.
+        release = threading.Event()
+
+        def answer(question, **options):
+            release.wait(60)
+            return cited_run()
+
+        app = create_app(Settings(run_store=self.folder / "runs.sqlite3", visitor_key="test-visitor-key"),
+                         answer=answer, open_collection=lambda index: "collection")
+        server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
+        thread = threading.Thread(target=server.run)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(setattr, server, "should_exit", True)
+        self.addCleanup(release.set)
+        while not server.started:
+            time.sleep(0.01)
+        address = server.servers[0].sockets[0].getsockname()
+
+        def request(method, path, body=None):
+            connection = http.client.HTTPConnection(*address, timeout=5)
+            self.addCleanup(connection.close)
+            connection.request(method, path, body, {"Content-Type": "application/json"})
+            return connection.getresponse()
+
+        ask_id = json.load(request("POST", "/api/questions", '{"question": "How did US gas stocks change?"}'))["id"]
+        streams = [request("GET", f"/api/runs/{ask_id}/events") for _ in range(45)]
+        self.assertEqual(json.load(request("GET", "/api/health"))["status"], "ok")
+        # The newest stream still gets the answer; the oldest ended without one, which the page takes as a dropped
+        # connection and opens again.
+        release.set()
+        self.assertEqual([name for name, _ in read_events(streams[-1].read().decode())][-1], "end")
+        self.assertEqual({name for name, _ in read_events(streams[0].read().decode())}, {"progress"})
 
 
 class LogPrivacyTests(ApiCase):
@@ -1418,6 +1518,28 @@ class ChannelTests(unittest.TestCase):
         channel.add({"step": "read"})
         channel.close()
         self.assertEqual(list(following), [{"step": "read"}])
+
+    def test_a_stream_too_many_ends_the_oldest_one(self):
+        # A visitor who reloads the page always gets the new stream; the one left behind makes room for it.
+        channel = Channel()
+        channel.add({"step": "start"})
+        following = [channel.follow(timeout=0.01) for _ in range(MAX_STREAMS + 1)]
+        for stream in following:
+            self.assertEqual(next(stream), {"step": "start"})
+        self.assertEqual([next(stream, "ended") for stream in following], ["ended"] + [None] * MAX_STREAMS)
+        channel.close()
+        self.assertEqual([list(stream) for stream in following[1:]], [[]] * MAX_STREAMS)
+
+    def test_a_stream_that_was_closed_makes_room_for_another(self):
+        channel = Channel()
+        channel.add({"step": "start"})
+        first = channel.follow(timeout=0.01)
+        next(first)
+        for _ in range(MAX_STREAMS * 2):
+            stream = channel.follow(timeout=0.01)
+            next(stream)
+            stream.close()
+        self.assertIsNone(next(first))
 
 
 class ExampleAnswerTests(ApiCase):

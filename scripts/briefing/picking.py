@@ -15,19 +15,23 @@ Code then keeps a pick only if:
 Two picks about the same development are merged: a pick that shares any entry with one already kept is folded into
 that one, which keeps its own question and gains what the later pick named. Sharing counts an outlook change's own
 figures, the two values a move is worked out from and the official document an outlet reports on, so "the storage draw"
-and "this week's storage value" are one development. Sharing only a roundup does not count: it holds many stories. At most MAX_PICKS are kept, in the model's order; the rest are rejected.
+and "this week's storage value" are one development. A document that both picks name does not count: one release can
+hold several stories, as an edition of the outlook or a roundup does, and a merge would lose the later question. If the
+two answers turn out to tell the same thing, one is left out after research (outlets.repeats). At most MAX_PICKS are
+kept, in the model's order; the rest are rejected.
 """
 
 from hashlib import sha256
 
 from scripts.rag_assistant.research_agent.utils.figures import from_saved
 
-from .outlets import ROUNDUP
 from .screening import AS_DATA, answered_list, for_model, model_input
 
 MAX_PICKS = 5
-# The most the picking call may write; a real model is called with it, and the briefing's cap plans with it (money.py).
-MAX_OUTPUT_TOKENS = 2000
+# The most the picking call may write, its reasoning included; a real model is called with it, and the briefing's cap
+# plans with it (money.py). The same as research's calls, whose reasoning alone can pass 1,800 tokens on this model
+# (research_agent/utils/models.py): an answer cut off at the limit loses the night.
+MAX_OUTPUT_TOKENS = 4000
 LIST_FIELDS = ("id", "publisher", "title", "published_on", "class")
 OUTLET_FIELDS = ("reporting", "opening", "reports_on")  # only an outlet's document has them
 CHANGE_FIELDS = ("id", "series_id", "year", "from_edition", "to_edition", "released_on", "headline", "figures")
@@ -45,7 +49,8 @@ publications will answer about it. One development per pick: put everything abou
 A document with "reporting" is a news outlet's: "original" is its own report, "relayed" its account of
 another outlet's, "roundup" a digest of several stories other outlets reported. Prefer an official release of the same development, and put both in one pick. When a pick
 rests on an outlet, name the one story the question is about, and ask both what the outlet reported and what the
-official source says, above all for any number. Two stories of one roundup are two picks.
+official source says, above all for any number. Two stories of one roundup are two picks, and so are two separate
+developments in one official document, such as an outlook that changes both its oil and its gas forecast.
 
 Answer with JSON only: {{"picks": [{{"development": "...", "rests_on": ["id", ...], "question": "..."}}]}}.
 {AS_DATA}"""
@@ -98,6 +103,14 @@ def reach(ids, linked):
     return set(ids).union(*(linked.get(each, set()) for each in ids))
 
 
+def shared_entries(pick, other, linked, documents):
+    """The entries that make two picks one development: what both reach, apart from a document both name and neither
+    reaches through an outlet's report of it."""
+    brought = set().union(*(linked.get(each, set()) for each in (*pick, *other)))
+    both_name = set(pick) & set(other) & documents
+    return sorted(reach(pick, linked) & reach(other, linked) - (both_name - brought))
+
+
 def problem(pick, offered, new):
     """Why a pick cannot stand, or None."""
     if not isinstance(pick, dict):
@@ -120,7 +133,7 @@ def checked_picks(answer, payload, listing):
     new = {entry["id"] for entry in payload["documents"] + payload["outlook_changes"]}
     new |= {entry["id"] for entry in payload["figures"] if entry["new"]}
     linked = links(listing)
-    roundups = {entry["id"] for entry in listing["documents"] if entry.get("reporting") == ROUNDUP}
+    documents = {entry["id"] for entry in listing["documents"]}
     accepted, rejected, merged = [], [], []
     for number, pick in enumerate(answer, 1):
         pick_id = f"pick-{number}"
@@ -128,10 +141,9 @@ def checked_picks(answer, payload, listing):
             rejected.append({"id": pick_id, "answer": pick, "reason": reason})
             continue
         named = list(dict.fromkeys(pick["rests_on"]))
-        reached = reach(named, linked) - roundups
-        same = next((kept for kept in accepted if reach(kept["rests_on"], linked) & reached), None)
+        same = next((kept for kept in accepted if shared_entries(named, kept["rests_on"], linked, documents)), None)
         if same:
-            shared = sorted(reach(same["rests_on"], linked) & reached)
+            shared = shared_entries(named, same["rests_on"], linked, documents)
             same["rests_on"] += [each for each in named if each not in same["rests_on"]]
             same["merged"].append(pick_id)
             merged.append({"id": pick_id, "into": same["id"], "answer": pick,

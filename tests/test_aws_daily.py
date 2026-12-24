@@ -47,6 +47,7 @@ if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
   printf %s "$BEA_API_KEY" > "$FAKE/run-bea-key"
   echo "$*" > "$FAKE/run-arguments"
+  cp "$FAKE/swaps" "$FAKE/swaps-during-run"
   if [ -e "$FAKE/takes-backup" ]; then
     mkdir -p "$RAG_DATA/archive/backups"
     touch "$RAG_DATA/archive/backups/daily-20261216T033000Z-before-daily.sqlite3"
@@ -58,7 +59,27 @@ exit 0
 # The nightly timer is on unless $FAKE/switched-off exists, and installed unless $FAKE/not-installed does.
 FAKE_SYSTEMCTL = LOGGER.replace("\n", '\n[ "$1" = is-enabled ] && { [ ! -e "$FAKE/switched-off" ]; exit; }\n'
                                  '[ "$1" = cat ] && { [ ! -e "$FAKE/not-installed" ]; exit; }\n', 1)
-FAKE_FALLOCATE = LOGGER + 'touch "$3"\n[ ! -e "$FAKE/disk-full" ]\n'
+# $FAKE/disk-full holds how many more files there is room for.
+FAKE_FALLOCATE = LOGGER + r'''touch "$3"
+[ -e "$FAKE/disk-full" ] || exit 0
+room=$(cat "$FAKE/disk-full")
+[ "$room" -gt 0 ] && echo $((room - 1)) > "$FAKE/disk-full"
+'''
+# The swap files that are on are the lines of $FAKE/swaps. As the real ones: a file that is on cannot be switched on
+# again, nor one that is off switched off.
+FAKE_SWAPON = LOGGER + r'''[[ "$1" == --show=* ]] && { cat "$FAKE/swaps"; exit; }
+! grep -qxF "$1" "$FAKE/swaps" && [ -s "$1" ] && echo "$1" >> "$FAKE/swaps"
+'''
+FAKE_SWAPOFF = LOGGER + r'''[ ! -e "$FAKE/swap-in-use" ] || [ "$1" != "$(cat "$FAKE/swap-in-use")" ] || exit 1
+grep -qxF "$1" "$FAKE/swaps" || exit 1
+{ grep -vxF "$1" "$FAKE/swaps" || true; } > "$FAKE/swaps.new"
+mv "$FAKE/swaps.new" "$FAKE/swaps"
+'''
+FAKE_MKSWAP = LOGGER + 'echo swap > "$1"\n'
+# The data disk has as many MB free as $FAKE/free says; without the file, plenty.
+FAKE_DF = LOGGER + r'''echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/nvme1n1 41152736 1 $(( $(cat "$FAKE/free" 2>/dev/null || echo 20000) * 1024 )) 1% /data"
+'''
 
 
 class ServerScripts(unittest.TestCase):
@@ -70,10 +91,10 @@ class ServerScripts(unittest.TestCase):
         (self.data / "chroma").mkdir(parents=True)
         (self.data / "archive").mkdir()
         (self.data / "index").mkdir()
+        (self.fake / "swaps").touch()
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
-        for name in ("flock", "swapon", "swapoff", "mkswap"):
-            tools[name] = LOGGER
-        tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE}
+        tools |= {"flock": LOGGER, "swapon": FAKE_SWAPON, "swapoff": FAKE_SWAPOFF, "mkswap": FAKE_MKSWAP}
+        tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE, "df": FAKE_DF}
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
@@ -221,12 +242,102 @@ class DailyScriptTests(ServerScripts):
         self.assert_did_not_start("while reading the site's parameters")
 
     def test_a_run_with_no_room_for_its_swap_emails_every_night_until_there_is(self):
-        (self.fake / "disk-full").touch()
-        for _ in range(2):  # what the first left half made does not pass for a swap file on the second
-            self.assert_did_not_start("is the disk full?")
-        self.assertFalse(list(self.data.glob("swapfile*")))
+        for room, made in ((0, []), (1, ["swapfile"])):  # for neither file, then for one of the two
+            with self.subTest(room=room):
+                (self.fake / "disk-full").write_text(f"{room}\n")
+                for _ in range(2):  # what the first left half made does not pass for a swap file on the second
+                    self.assert_did_not_start("is the disk full?")
+                self.assertEqual([path.name for path in self.data.glob("swapfile*")], made)
+                self.assertEqual(self.swaps(), [])
         (self.fake / "disk-full").unlink()
         self.assertEqual(self.run_daily(0).returncode, 0)
+
+    def fill(self, name, megabytes):
+        path = self.data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * megabytes * 2**20)
+
+    def assert_needs(self, megabytes):
+        """The run starts with this much free, give or take 5 MB, and with less it does not."""
+        for free, starts in ((megabytes - 5, False), (megabytes + 5, True)):
+            with self.subTest(free=free):
+                (self.fake / "free").write_text(str(free))
+                (self.fake / "log").unlink(missing_ok=True)
+                result = self.run_daily(0)
+                self.assertEqual((result.returncode, "systemctl restart rag-assistant" in self.log()),
+                                 (0, True) if starts else (2, False), result.stderr)
+
+    def test_a_run_whose_new_index_would_not_fit_does_not_start(self):
+        self.fill("index/bundles/v1/chroma/chroma.sqlite3", 10)
+        self.fill("index/bundles/v1/corpus.sqlite3", 10)
+        self.fill("index/bundles/v0/corpus.sqlite3", 10)  # the bundle before: there already, so no part of the need
+        (self.data / "index/current").symlink_to("bundles/v1")
+        self.fill("chroma/chroma.sqlite3", 20)
+        self.fill("chroma/0a1b/data_level0.bin", 10)  # only the store's database is copied a second time
+        self.assert_needs(540)  # the served bundle, that database, and 500 for the night
+
+        (self.fake / "log").unlink()
+        (self.fake / "free").write_text("400")
+        self.assertEqual(self.run_daily(0).returncode, 2)
+        (email,) = self.emails()
+        self.assertIn("--subject Daily ingestion skipped: the data disk is too full", email)
+        text = (self.fake / "last-email").read_text()
+        self.assertRegex(text, r"has 400 MB free at .* a run needs about 54\d MB")
+        self.assertTrue("\n### When a disk is getting full\n" in (SERVER.parents[2] / "docs/aws.md").read_text())
+        self.assertIn("When a disk is getting full", text)
+        self.assertFalse([line for line in self.log() if line.startswith("docker")])  # the site was never touched
+        self.assertEqual(self.swaps(), [])
+        self.assertFalse((self.root / "daily.pid").exists())
+        self.assertTrue(self.ended.exists())  # Karim has been told, so the morning's check need not say it again
+
+    def test_what_a_killed_run_left_staged_does_not_keep_the_next_ones_from_starting(self):
+        self.fill("index/bundles/v1/corpus.sqlite3", 20)
+        (self.data / "index/current").symlink_to("bundles/v1")
+        self.fill("chroma/chroma.sqlite3", 20)
+        self.fill("index/.staging-a/corpus.sqlite3", 15)
+        self.fill("index/.staging-b/chroma-full/chroma.sqlite3", 15)
+        self.assert_needs(510)  # the next run deletes both before it needs the room
+
+    def test_a_server_with_no_index_yet_can_run(self):
+        self.assert_needs(500)
+
+    def swaps(self, moment="swaps"):
+        return [Path(line).name for line in (self.fake / moment).read_text().splitlines()]
+
+    def test_both_swap_files_are_on_for_the_run_and_off_however_it_ends(self):
+        for status in (0, 1, 137):
+            with self.subTest(status=status):
+                self.assertEqual(self.run_daily(status).returncode != 0, status != 0)
+                self.assertEqual(self.swaps("swaps-during-run"), ["swapfile", "swapfile-extra"])
+                self.assertEqual(self.swaps(), [])
+                log = self.log()  # off before the API, which needs none of it, loads its index again
+                self.assertLess(log.index(f"swapoff {self.data}/swapfile-extra"), log.index("systemctl restart rag-assistant"))
+                (self.fake / "log").unlink()
+        self.assertEqual(sorted(path.name for path in self.data.glob("swapfile*")), ["swapfile", "swapfile-extra"])
+
+    def test_the_swap_files_already_there_are_used_as_they_are_also_one_that_is_on(self):
+        for name in ("swapfile", "swapfile-extra"):
+            (self.data / name).write_text("made earlier")
+        for on in ("swapfile", "swapfile-extra"):  # by hand, or by a run that was killed outright
+            with self.subTest(on=on):
+                (self.fake / "swaps").write_text(f"{self.data}/{on}\n")
+                self.assertEqual(self.run_daily(0).returncode, 0)
+                self.assertEqual(sorted(self.swaps("swaps-during-run")), ["swapfile", "swapfile-extra"])
+                self.assertEqual(self.swaps(), [])
+                self.assertEqual((self.data / on).read_text(), "made earlier")
+        self.assertFalse([line for line in self.log() if line.startswith(("fallocate", "mkswap"))])
+
+    def test_a_run_that_stops_before_the_site_is_touched_switches_both_off_too(self):
+        (self.fake / "no-bundle-name").touch()
+        self.assertEqual(self.run_daily(0).returncode, 2)
+        self.assertEqual(len([line for line in self.log() if line.startswith(f"swapon {self.data}")]), 2)
+        self.assertEqual(self.swaps(), [])
+
+    def test_a_swap_file_that_will_not_go_off_leaves_neither_the_other_on_nor_the_site_down(self):
+        (self.fake / "swap-in-use").write_text(f"{self.data}/swapfile")
+        self.assertEqual(self.run_daily(0).returncode, 0)
+        self.assertEqual(self.swaps(), ["swapfile"])
+        self.assertIn("systemctl restart rag-assistant", self.log())
 
     def test_a_run_that_cannot_stop_the_api_emails_and_restarts_the_site(self):
         (self.fake / "api-will-not-stop").touch()
