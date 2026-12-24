@@ -97,6 +97,7 @@ from scripts.news_attention import collect as news_collect, history as news_hist
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_index, public_name
 from scripts.retrieval.keyword import build_keyword_index_apart, keyword_index_path
+from scripts.sources.file_dates import SERIES_KIND
 from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers
 
@@ -647,13 +648,19 @@ def last_published(records):
 
 
 def coverage(paths):
-    """Per publisher in the served index: the latest release date it holds, and the date collection has reached."""
+    """Per publisher in the served index: the latest release date it holds, the latest without the downloads of whole data
+    series, which are dated the day they were collected (file_dates.py), and the date collection has reached."""
     served = bundle.served(paths.bundle_root)
-    with closing(sqlite3.connect(served.corpus)) as db:
-        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
     with closing(sqlite3.connect(paths.archive)) as db:
         through = dict(db.execute("SELECT source_id, through_date FROM source_refresh_state"))
-    return {source: {"latest_release": latest[source], "collected_through": through.get(source)}
+        series = [snapshot for snapshot, in db.execute(
+            "SELECT id FROM snapshots WHERE url IN (SELECT url FROM source_assets WHERE kind = ?)", (SERIES_KIND,))]
+    with closing(sqlite3.connect(served.corpus)) as db:
+        latest = dict(db.execute("SELECT source_id, max(published_on) FROM releases GROUP BY source_id"))
+        besides = dict(db.execute("SELECT source_id, max(published_on) FROM releases WHERE snapshot_id NOT IN "
+                                  "(SELECT value FROM json_each(?)) GROUP BY source_id", (json.dumps(series),)))
+    return {source: {"latest_release": latest[source], "latest_besides_series": besides.get(source),
+                     "collected_through": through.get(source)}
             for source in sorted(latest)}
 
 
