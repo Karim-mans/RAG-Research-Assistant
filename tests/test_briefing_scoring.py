@@ -25,7 +25,7 @@ from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
-from scripts.briefing import money, picking
+from scripts.briefing import carried, money, picking
 from scripts.retrieval.rerank import MissingKeyError
 from evals.briefing.run import (MODEL_STAGES, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
                                 reranking_stop, saved_nights, score_part)
@@ -58,6 +58,19 @@ class ReplayTests(unittest.TestCase):
     def listing(self, sources=("eia_news", "eia_api", "clew")):
         with closing(sqlite3.connect(self.archive)) as db:
             return replay.replay_list(db, self.corpus, DAY, set(sources), version="test")
+
+    def test_a_list_too_long_for_picking_is_shortened_as_a_real_nights_is(self):
+        for n in range(1, 401):
+            save_copy(self.archive, n, "clew" if n > 200 else "eia_news", f"document:{n}", "2026-06-16",
+                      "2026-06-16T20:00:00+00:00", [f"Text {n}."], title=f"Report {n} on the price of natural gas " * 4)
+            add_passages(self.corpus, n, f"document:{n}", [f"Text {n}."])
+        found = self.listing()
+        self.assertTrue(carried.fits(found, {}))
+        left = [each for each in found["left_out"] if each["rule"] == carried.TOO_LONG]
+        self.assertEqual(len(found["documents"]) + len(left), 400)
+        self.assertGreater(len(left), 100)
+        self.assertEqual({each["source_id"] for each in found["documents"]}, {"eia_news"})  # official ones first
+        self.assertEqual(replay.unlevelled(found), [])
 
     def test_a_document_of_the_day_is_offered_with_its_level_and_the_copy_available_then(self):
         save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Old text."])

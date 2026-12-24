@@ -13,7 +13,8 @@ A day runs from midnight to midnight UTC, so the cutoff is the day's last second
 
 A document is named as the nightly list names it: its publisher's name, a readable title, and for an outlet's report
 what kind it is, how it opens and which release of the day it reports on, or a roundup's stories `tells`
-(what_is_new.with_outlets), so the picking call sees of it what it would on a real night.
+(what_is_new.with_outlets), so the picking call sees of it what it would on a real night. A list longer than picking's
+share of the cap can pay for is shortened as a real night's is (carried.shortened), with the rule `list_too_long`.
 
 Every offered entry carries its availability level (confirmed or estimated) in `levels`, by its list id. The level is
 kept beside the entry and not in it, because a figure entry is read back into a checked figure field by field
@@ -38,7 +39,9 @@ from datetime import timedelta
 import json
 import sqlite3
 
+from scripts.briefing.carried import shortened
 from scripts.briefing.what_is_new import entry, with_outlets
+from scripts.indexing.summaries import current_summaries
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.ingestion.availability import (CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies,
                                             observations_at, superseded_editions)
@@ -110,12 +113,12 @@ def replay_list(db, corpus, day, sources, *, version):
             else:
                 figures.append(item)
                 levels[item["id"]] = level
-    return {"format": FORMAT, "version": version, "publishing": "off", "day": day.isoformat(),
-            "stand_ins": replaced, "later_copies": later,
-            "cutoff": cutoff_of(day), "since": f"{day.isoformat()}T00:00:00+00:00", "newest_edition": None,
-            "state": "listed" if documents or figures else "quiet", "documents": documents, "figures": figures,
-            "outlook_changes": [], "left_out": left, "levels": levels, "sources": sorted(sources),
-            "limitations": LIMITATIONS}
+    return shortened({"format": FORMAT, "version": version, "publishing": "off", "day": day.isoformat(),
+                      "stand_ins": replaced, "later_copies": later,
+                      "cutoff": cutoff_of(day), "since": f"{day.isoformat()}T00:00:00+00:00", "newest_edition": None,
+                      "state": "listed" if documents or figures else "quiet", "documents": documents,
+                      "figures": figures, "outlook_changes": [], "left_out": left, "levels": levels,
+                      "sources": sorted(sources), "limitations": LIMITATIONS}, current_summaries(db))
 
 
 def as_the_night_lists(db, documents):
