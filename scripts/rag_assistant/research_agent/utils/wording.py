@@ -25,11 +25,12 @@ from itertools import permutations
 import re
 import unicodedata
 
-from scripts.briefing.checking import MONTHS, amounts, dated_days, dated_months, month_of, plain, units_one_way
 from scripts.indexing.summaries import split_summary
 from scripts.retrieval import refs
 from scripts.security_patterns import redact_pii
+from scripts.sources.cpi import MONTHS
 
+from .amounts import amounts, dated_days, dated_months, month_of, plain, units_one_way
 from .figures import FIGURE_TYPE, is_figure_ref
 
 # The kinds of evidence whose numbers may have their unit in a heading.
@@ -204,7 +205,7 @@ def numbers_of(text, table=False):
         at, bare = each["at"], not (each["unit"] or each["scale"])
         found.append(Number(Decimal(each["number"].replace(",", "")), each["unit"], each["scale"],
                             bare and (table or within(at, rows)),
-                            _ROUGHLY.search(text[max(0, at - 30):at]) is not None, at, each["span"][1]))
+                            _ROUGHLY.search(text[max(0, at - 30):at]) is not None, at, each["end"]))
     return found
 
 
