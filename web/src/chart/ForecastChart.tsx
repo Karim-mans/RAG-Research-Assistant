@@ -73,6 +73,17 @@ export function useWidth(fallback = 720) {
   return [ref, width] as const;
 }
 
+// "Jan 2026" at the axis's 13 px and a gap, so that two names never run into one.
+const AXIS_NAME = 62;
+
+// The months named on the axis: every January and July (January alone on a phone) where the names fit side by side, else
+// every January, else that of every second year, third year and so on.
+function axisMonths(months: string[], xOf: (month: string) => number, every: number): string[] {
+  const named = months.filter((m) => (Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1) % every === 0);
+  const fits = named.every((m, i) => i === 0 || xOf(m) - xOf(named[i - 1]) >= AXIS_NAME);
+  return fits ? named : axisMonths(months, xOf, every === 6 ? 12 : every + 12);
+}
+
 export function ForecastChart({
   editions, focus, changedMonths = [], overlays, showOutcome, outcomes: given, error, observations = [], recent, published,
   monthEnd = false, periods = [], missing = [], name, unit, selected, onSelect, height = 380, format = dollars,
@@ -224,7 +235,7 @@ export function ForecastChart({
   const markerX = !name && marked && months.includes(marked) ? marker.x : null;
   // The name stands right of its marker, or left of it where the chart's edge would cut it off (13 px semibold).
   const nameFits = markerX !== null && markerX + 6 + marker.name.length * 7.6 <= innerWidth + MARGIN.right;
-  const yearStarts = months.filter((m) => m.endsWith("-01") || (!narrow && m.endsWith("-07")));
+  const axisNames = axisMonths(months, xOf, narrow ? 12 : 6);
 
   return (
     <div className={narrow ? "chart narrow" : "chart"} ref={box}>
@@ -244,7 +255,7 @@ export function ForecastChart({
               <text x={-8} y={y(v) + 4} textAnchor="end">{axis(v)}</text>
             </g>
           ))}
-          {yearStarts.map((m) => (
+          {axisNames.map((m) => (
             <text key={m} className="axis-label" x={xOf(m)} y={innerHeight + 24} textAnchor="middle">
               {monthName(m, "short")}
             </text>

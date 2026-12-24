@@ -179,6 +179,7 @@ test("a follow-up question about an item opens in the Research Assistant", async
   const first = (await screen.findAllByRole("article"))[0];
   await userEvent.click(within(first).getByRole("button", { name: "Ask a follow-up question" }));
   const field = within(first).getByLabelText("Your follow-up question");
+  expect(field).toHaveAccessibleDescription(/may appear in Shared Research\. Leave out personal details\./);
   expect(field).toHaveValue("About “US natural gas storage ended the winter above its five-year average, EIA reported on 7 April 2026.”: ");
   await userEvent.type(field, "how does that compare with last year?");
   await userEvent.click(within(first).getByRole("button", { name: "Ask in the Research Assistant" }));
