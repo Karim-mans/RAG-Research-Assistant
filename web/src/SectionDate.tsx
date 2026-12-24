@@ -47,6 +47,13 @@ export function useSectionRun(section: SectionName): { state: string; checked_at
   return run ? { state: shownState(run, null), checked_at: run.checked_at } : null;
 }
 
+/** Whether the last update read the section's sources, so that an empty list means nothing new. Not while its state loads,
+ * so no page says so above a line that then says the update failed. A site without a status has nothing against it. */
+export function useWasRead(section: SectionName) {
+  const run = useSectionRun(section);
+  return run !== undefined && run?.state !== "failed" && run?.state !== "late";
+}
+
 /** `built` is the date of the section's own file, for a publication from before there were change dates. `hidden` says
  * that the last change may be one the page leaves out (permitted.py): then it names only the checks. */
 export function SectionDate({ section, built = null, hidden = false }: { section: SectionName; built?: string | null; hidden?: boolean }) {

@@ -9,8 +9,8 @@ const item = (title: string, published_on: string, kind = "new", collected_on = 
 });
 
 /** The web server with this news file, or none. */
-function serve(news: { new: object[]; recent: object[] } | object | null) {
-  const run = { state: "partly_updated", checked_at: "2026-12-20T03:52:00Z", changed_at: "2026-12-20T04:40:00Z" };
+function serve(news: { new: object[]; recent: object[] } | object | null, state = "partly_updated", checked_at = "2026-12-20T03:52:00Z") {
+  const run = { state, checked_at, changed_at: "2026-12-20T04:40:00Z" };
   vi.stubGlobal("fetch", async (url: string) => {
     const name = url.split("/").at(-1)!;
     const found = url === "/api/status.json" ? { format: "section-status/1", sections: { news: run } } :
@@ -47,9 +47,20 @@ test("with nothing new it says so and shows the most recent items with their dat
   serve({ new: [], recent: [item("Older article", "2026-12-01"), item("Late article", "2026-11-02", "collected_late")] });
   render(<Site path="/gas" />);
   const section = await news();
-  expect(section.getByText("Nothing new was found in the last update. The most recent items:")).toBeVisible();
+  expect(await section.findByText("Nothing new was found in the last update. The most recent items:")).toBeVisible();
   expect(section.getAllByRole("listitem").map(entry => entry.textContent)).toEqual([
     "EIA · Today in Energy · Published 1 December 2026Older article ↗", "EIA · Today in Energy · Published 2 November 2026Late article ↗"]);
+});
+
+test.each([
+  ["failed", "2026-12-20T03:52:00Z", "Update failed"], ["nothing_new", "2026-12-18T03:52:00Z", "Late"],
+])("after an update that is %s, checked at %s, it does not say that nothing new was found", async (state, checked_at, label) => {
+  serve({ new: [], recent: [item("Older article", "2026-12-01")] }, state, checked_at);
+  render(<Site path="/gas" />);
+  const section = await news();
+  expect(await section.findByText(label)).toBeVisible();
+  expect(section.getByText("The most recent items:")).toBeVisible();
+  expect(section.queryByText(/Nothing new/)).toBeNull();
 });
 
 test("with no items at all it says so", async () => {
@@ -120,7 +131,7 @@ describe("with a file whose items carry topics and a region", () => {
       recent: [labelled("Solar output grew", ["electricity", "renewables"], "us", "2026-12-02"), labelled("Old gas article", ["gas"], "us", "2026-11-02")] });
     render(<Site path="/gas" />);
     const section = await news();
-    expect(section.getByText("Nothing new about gas was found in the last update. The most recent items:")).toBeVisible();
+    expect(await section.findByText("Nothing new about gas was found in the last update. The most recent items:")).toBeVisible();
     expect(titles(section)).toEqual(["Old gas article"]);
   });
 
@@ -239,7 +250,7 @@ describe("on the Economy pages", () => {
   test("a quiet night shows the page's own recent items, and says when it has none", async () => {
     serve({ economy_topics: true, new: [], recent: [about("Consumer price inflation, UK: October 2026", ["inflation"])] });
     render(<Site path="/inflation" />);
-    expect((await news()).getByText("Nothing new about inflation was found in the last update. The most recent items:")).toBeVisible();
+    expect(await (await news()).findByText("Nothing new about inflation was found in the last update. The most recent items:")).toBeVisible();
     document.body.innerHTML = "";
     openPublication();
     render(<Site path="/interest-rates" />);

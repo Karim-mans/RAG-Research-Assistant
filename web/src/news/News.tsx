@@ -3,7 +3,7 @@
 import { dayName } from "../chart/model";
 import { notShown } from "../forecast/notices";
 import { useFeed } from "../publication";
-import { SectionDate } from "../SectionDate";
+import { SectionDate, useWasRead } from "../SectionDate";
 import "./news.css";
 
 type Item = {
@@ -61,6 +61,7 @@ export function News({ topic }: { topic?: string | NewsTopic }) {
 
 function List({ file, topic }: { file: NewsFile; topic?: string | NewsTopic }) {
   const { built_at, withheld } = file;
+  const wasRead = useWasRead("news");
   const has = (item: Item) => typeof topic === "string" ? item.topics!.includes(topic) : item.economy_topics!.includes(topic!.id);
   const [fresh, listed] = [file.new, file.recent].map(list => topic ? list.filter(has) : list);
   const recent = listed.slice(0, RECENT);
@@ -73,7 +74,7 @@ function List({ file, topic }: { file: NewsFile; topic?: string | NewsTopic }) {
         {fresh.length > 0 && "Published or revised since the previous successful update of each source."}</p>
       {withheld && <p>{notShown(`News from ${withheld.join(", ")}`)}</p>}
       {!fresh.length && !withheld && <p>{recent.length
-        ? `Nothing new${about} was found in the last update. The most recent items:` : `No news${about} has been collected yet.`}</p>}
+        ? `${wasRead ? `Nothing new${about} was found in the last update. ` : ""}The most recent items:` : `No news${about} has been collected yet.`}</p>}
       {/* What was left out may have been new, so this claims nothing about the last update. */}
       {!fresh.length && withheld && recent.length > 0 && <p>The most recent items from other publishers:</p>}
       <ul>

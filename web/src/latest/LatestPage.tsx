@@ -4,7 +4,7 @@ import { dayName, monthName } from "../chart/model";
 import { useInvestigations, type Investigations } from "../forecast/investigations";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
-import { SectionDate } from "../SectionDate";
+import { SectionDate, useWasRead } from "../SectionDate";
 import { useFeed } from "../publication";
 import { Explanation } from "./Explanation";
 import "./latest.css";
@@ -125,6 +125,7 @@ export function LatestPage() {
   const moves = useCards();
   const investigations = useInvestigations();
   const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
+  const docsRead = useWasRead("new_documents");
   const today = new Date().toISOString().slice(0, 10);
   return (
     <main className="ledger latest">
@@ -154,7 +155,8 @@ export function LatestPage() {
             <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null}
               hidden={Boolean(docs.data.withheld) && !docs.data.publishers.length} />
             {docs.data.withheld && <p role="status">New documents from {docs.data.withheld.join(", ")} are not shown on this site at present.</p>}
-            {!docs.data.publishers.length && !docs.data.withheld && <p>No new documents in this run.</p>}
+            {!docs.data.publishers.length && !docs.data.withheld &&
+              <p>{docsRead ? "No new documents in this run." : "No new documents in the last update that worked."}</p>}
             {docs.data.publishers.map(group => (
               <section className="document-publisher" key={group.id}>
                 <h3>{group.publisher}</h3>

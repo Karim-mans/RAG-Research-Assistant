@@ -202,6 +202,22 @@ test.each([true, false])("documents left out are named, and no page says that th
   else expect(date).not.toHaveTextContent(/Updated|Last change/);
 });
 
+test.each([
+  ["nothing_new", 0, "No new documents in this run."],
+  ["failed", 0, "No new documents in the last update that worked."],
+  ["nothing_new", 40, "No new documents in the last update that worked."],
+])("an empty list after an update that is %s, checked %s hours ago", async (state, hours, words) => {
+  const run = { state, checked_at: new Date(Date.now() - hours * 3600_000).toISOString(), changed_at: null };
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
+    url.endsWith("/status.json") ? Response.json({ format: "section-status/1", sections: { new_documents: run } }) :
+    url.endsWith("/documents.json") ? Response.json({ format: "new-documents/1", collected_on: today, publishers: [] }) :
+    new Response(null, { status: 404 }));
+  openPublication();
+  render(<LatestPage />);
+  expect(await screen.findByText(/Last checked/)).toBeVisible();
+  expect(screen.getByText(/^No new documents/)).toHaveTextContent(words);
+});
+
 test("a broken forecast feed leaves dated documents readable without a stale badge", async () => {
   vi.stubGlobal("fetch", async (url: string) => url.endsWith("/current.json") ? Response.json({ version: "one" }) :
     url.endsWith("cards.json") ? Response.json({}, { status: 500 }) :
