@@ -683,9 +683,12 @@ class HeartbeatTests(unittest.TestCase):
             (fake / name).chmod(0o755)
         # start.sh writes the site's domain here; an empty file means the site is private.
         (fake / "site-domain").write_text(domain or "")
+        (fake / "forecasts").mkdir()
+        (fake / "forecasts" / "current.json").write_text('{"version": "v1", "previous": null}')
         result = subprocess.run(check=False, args=["bash", str(ROOT / "deploy" / "aws" / "server" / "heartbeat.sh")],
                                 env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}",
-                                     "RAG_SITE_DOMAIN_FILE": str(fake / "site-domain")}, capture_output=True)
+                                     "RAG_PUBLIC": str(fake), "RAG_SITE_DOMAIN_FILE": str(fake / "site-domain")},
+                                capture_output=True)
         self.assertEqual(result.returncode, 0)
         self.checks = (fake / "checks").read_text().splitlines()
         calls = fake / "calls"
@@ -704,16 +707,16 @@ class HeartbeatTests(unittest.TestCase):
 
     def test_a_private_site_is_checked_over_plain_http_on_the_server(self):
         self.beat(healthy=200)
-        (check,) = self.checks
-        self.assertIn("http://127.0.0.1/api/health", check)
+        self.assertEqual([check.split()[-1] for check in self.checks],
+                         ["http://127.0.0.1/", "http://127.0.0.1/api/forecasts/v1/index.json", "http://127.0.0.1/api/health"])
 
     def test_a_site_with_a_domain_is_checked_over_https_at_that_name_on_the_server(self):
         (call,) = self.beat(healthy=200, domain="askenergy.example\n")
         self.assertTrue(call.startswith("cloudwatch put-metric-data"))
-        (check,) = self.checks
         # Through the proxy on this machine, but under the domain's name, so its certificate is checked too.
-        self.assertIn("--resolve askenergy.example:443:127.0.0.1 https://askenergy.example/api/health", check)
-        self.assertNotIn("--insecure", check)
+        for check, path in zip(self.checks, ("/", "/api/forecasts/v1/index.json", "/api/health"), strict=True):
+            self.assertTrue(check.endswith(f"--resolve askenergy.example:443:127.0.0.1 https://askenergy.example{path}"), check)
+            self.assertNotIn("--insecure", check)
 
 
 if __name__ == "__main__":
