@@ -152,7 +152,9 @@ To go back to the bundle that was serving before:
 deploy/aws/site.sh rollback-bundle
 ```
 
-The server keeps the current and the previous bundle installed (about 3.8 GB each on the data disk), so going back usually needs no download. After a failed `bundle`, the previous one recorded is still the last good one before it, which the server may have removed; it is then downloaded again from the bucket. Running it again undoes it. `deploy/aws/site.sh status` shows both versions.
+The server keeps two bundles installed (about 3.8 GB each on the data disk): the one it serves and the one this would go back to, `previous-bundle-version` in `deploy/aws/site.sh status`. So going back needs no download. Running it again undoes it. After a failed `bundle` it still goes back to the bundle before the one now serving, and the server removes the failed one, which can be served again with `deploy/aws/site.sh bundle VERSION`. If a `bundle` command is cut off, it goes back to the bundle that was serving when the command began.
+
+Only bundles packed on the Mac are in the bucket. One the nightly run built exists on the server alone, so once the server has removed it, it cannot be brought back. If the site does not come up on the bundle to go back to, the command returns to the one that was serving and fails.
 
 ## Taking a data series off the site
 
@@ -202,7 +204,7 @@ For a publisher whose documents are searched, such as Ofgem. Follow the steps in
 
 **Going back can undo this:**
 
-- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it, and the command does not go back by itself: run `rollback-bundle` again. After step 6 the previous index is the Mac's, without the publisher.
+- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it: the command says so, goes back to the index from step 4 by itself and ends with an error. The API is down until then. After step 6 the previous index is the Mac's, without the publisher.
 - **Rolling back the images** (`rollback`, or the workflow's) to a release from before step 5 brings back the old `sources.json`: saved answers that used the publisher are shown again, so are its titles wherever a kept bundle still lists them, and the next nightly run collects it and puts it back in the index. If you must, switch the nightly run off first, and return to the newer release as soon as you can.
 
 If the publisher also has [headlines](#headlines-from-other-outlets) on the topic pages, take them down with `deploy/aws/site.sh headlines off ID`: they follow their own switch.

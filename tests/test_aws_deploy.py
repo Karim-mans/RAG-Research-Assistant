@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -564,16 +565,23 @@ class BundleTests(SiteTest):
     def setUp(self):
         super().setUp()
         self.store = self.repo / ".fake" / "bundles"
-        self.parameter("bundle-version", "v1")
+        self.enterContext(patch.dict(os.environ, {"RAG_BUNDLE_STORE": str(self.store)}))
+        self.names("v1", "v0")
 
-    def bundle(self, version):
+    def names(self, *values):
+        """The bundles named to serve and to go back to, set first if given."""
+        for name, value in zip(("bundle-version", "previous-bundle-version"), values, strict=False):
+            self.parameter(name, value)
+        return self.parameter("bundle-version"), self.parameter("previous-bundle-version")
+
+    def pack(self, version):
         (self.store / version).mkdir(parents=True)
         for name in ("bundle.tar", "manifest.json"):
             (self.store / version / name).write_text(version)
-        env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
-               "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true", "RAG_BUNDLE_STORE": str(self.store)}
-        return subprocess.run(check=False, args=["bash", "deploy/aws/site.sh", "bundle", version], cwd=self.repo, env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def bundle(self, version):
+        self.pack(version)
+        return self.site("bundle", version)
 
     def test_a_new_bundle_is_uploaded_manifest_last_and_served(self):
         result = self.bundle("v2")
@@ -591,7 +599,7 @@ class BundleTests(SiteTest):
     def test_a_bundle_the_site_cannot_come_up_on_is_replaced_by_the_running_one(self):
         (self.fake / "unhealthy").write_text("v2\n")
         self.assertNotEqual(self.bundle("v2").returncode, 0)
-        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", "v0"))
         self.assertEqual([line for line in self.log() if line.startswith("serve")], ["serve v2", "serve v1"])
 
     def test_a_parameter_that_cannot_be_read_stops_the_bundle_before_it_is_served(self):
@@ -608,7 +616,7 @@ class BundleTests(SiteTest):
         result = self.bundle("v2")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("daily run", result.stderr)
-        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", None))
+        self.assertEqual((self.parameter("bundle-version"), self.parameter("previous-bundle-version")), ("v1", "v0"))
 
     def test_a_bundle_rollback_during_the_daily_run_changes_nothing(self):
         self.assertEqual(self.bundle("v2").returncode, 0)
@@ -624,8 +632,35 @@ class BundleTests(SiteTest):
         self.assertEqual([line for line in self.log() if line.startswith("restart")], [])
 
     def test_with_no_previous_bundle_rolling_back_changes_nothing(self):
-        self.assertNotEqual(self.site("rollback-bundle").returncode, 0)
-        self.assertEqual((self.parameter("bundle-version"), self.log()), ("v1", []))
+        for previous in (None, "v1"):  # "v1": what a first new bundle that failed leaves
+            with self.subTest(previous=previous):
+                (self.fake / "parameters" / "previous-bundle-version").unlink(missing_ok=True)
+                self.names("v1", *filter(None, [previous]))
+                self.assertNotEqual(self.site("rollback-bundle").returncode, 0)
+                self.assertEqual((self.names(), self.log()), (("v1", previous), []))
+
+    def test_a_bundle_command_cut_off_anywhere_leaves_the_bundle_that_was_running_to_go_back_to(self):
+        self.pack("v2")
+        served = set()
+        for at in range(1, 30):
+            self.names("v1", "v0")
+            if self.cut_off("bundle", "v2", at=at).returncode == 0:
+                break
+            left = self.names()
+            served.add(left[0])
+            with self.subTest(at=at, left=left):
+                self.assertIn(left, (("v1", "v0"), ("v1", "v1"), ("v2", "v1")))
+        self.assertEqual(self.names(), ("v2", "v1"))
+        self.assertEqual(served, {"v1", "v2"})  # cut off on both sides of the switch
+
+    def test_going_back_to_a_bundle_the_site_cannot_serve_ends_on_the_one_that_was_running(self):
+        # Left named, it would fail every later start: the next deploy's and the one after the nightly run.
+        (self.fake / "unhealthy").write_text("v0\n")
+        result = self.site("rollback-bundle")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("going back to v1", result.stderr)
+        self.assertEqual(self.names(), ("v1", "v0"))
+        self.assertEqual([line for line in self.log() if line.startswith("serve")], ["serve v0", "serve v1"])
 
     def test_rolling_the_bundle_back_twice_returns_to_where_it_started(self):
         self.assertEqual(self.bundle("v2").returncode, 0)

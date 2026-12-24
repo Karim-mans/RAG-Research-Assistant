@@ -38,7 +38,10 @@ case "$1 $2" in
   "ssm get-parameter") cat "$FAKE/parameters/${name##*/}" 2>/dev/null || echo value ;;
   "ssm put-parameter") arg --value "$@" > "$FAKE/parameters/${name##*/}" ;;
   "s3api list-objects-v2") [ ! -e "$FAKE/no-listing" ] || exit 254; cat "$FAKE/newest-copy" 2>/dev/null || echo None ;;
-  "ssm get-parameters") [[ "$*" == *site-domain* ]] && echo None || echo ;;
+  "ssm get-parameters")
+    name=$(arg --names "$@")
+    [ ! -e "$FAKE/unread-${name##*/}" ] || exit 254
+    [[ "$*" == *site-domain* ]] && echo None || cat "$FAKE/parameters/${name##*/}" 2>/dev/null || echo ;;
 esac
 exit 0
 '''
@@ -198,6 +201,18 @@ class StartTests(ServerTest):
         (self.fake / "no-listing").touch()
         self.assertNotEqual(self.script("start.sh").returncode, 0)
         self.assertNotIn("archive/eia.sqlite3 ", (self.fake / "log").read_text())
+
+    def test_the_server_keeps_the_bundle_a_rollback_would_serve(self):
+        prune = "docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index"
+        for named, unread, expected in ((None, False, [prune]), ("v0", False, [f"{prune} --rollback-to v0"]), ("v0", True, [])):
+            with self.subTest(named=named, unread=unread):
+                if named:
+                    (self.fake / "parameters" / "previous-bundle-version").write_text(named + "\n")
+                if unread:
+                    (self.fake / "unread-previous-bundle-version").touch()
+                (self.fake / "log").unlink()
+                self.assertEqual(self.script("start.sh").returncode, 0)
+                self.assertEqual([line for line in (self.fake / "log").read_text().splitlines() if " prune --root" in line], expected)
 
     def test_a_new_bundle_recreates_only_the_api(self):
         self.publish(bundle="v2")

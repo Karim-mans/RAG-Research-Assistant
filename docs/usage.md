@@ -139,7 +139,7 @@ uv run python -m scripts.deploy install VERSION --store STORE --root INDEX_ROOT
 uv run python -m scripts.deploy rollback --root INDEX_ROOT   # or: switch VERSION, status
 ```
 
-The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones.
+The served index is `INDEX_ROOT/current` (`scripts.deploy.bundle.served`). A process keeps the bundle it opened until it restarts, so once the app has restarted on the current bundle, `prune --root INDEX_ROOT` deletes every bundle other than the current and previous ones (with `--rollback-to VERSION`, that one is kept as the previous one instead, if it is installed).
 
 ## Production image
 

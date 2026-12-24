@@ -157,9 +157,13 @@ bundle() {  # bundle [VERSION]: publish a bundle already packed into the store, 
 # Like a deploy: the API restarts onto the new bundle (the pages stay up meanwhile), and if it never passes its
 # health check the bundle that was running, still installed on the server, is served again.
 serve_bundle() {
-  local version=$1 running images
+  local version=$1 running previous images
   running=$(get_parameter bundle-version)
+  previous=$(get_parameter previous-bundle-version)
   images=$(get_parameter image-tag)
+  # The way back first: cut off anywhere after this, a rollback goes back to the bundle now running, and the server,
+  # which deletes the others, keeps it.
+  [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
   printf %s "$version" | put_parameter bundle-version String
   if [ -z "$images" ]; then  # The first deploy: the server starts once the images are published.
     echo "Published bundle $version; it is served once the images are published."
@@ -168,36 +172,42 @@ serve_bundle() {
   local code=0
   restart || code=$?
   if [ "$code" = 0 ]; then
-    [ -z "$running" ] || [ "$running" = "$version" ] || printf %s "$running" | put_parameter previous-bundle-version String
     echo "Serving bundle $version."
     return
   fi
   if [ "$code" = 75 ]; then  # Refused during the daily run: published, not served; run bundle VERSION again later.
-    [ -z "$running" ] || printf %s "$running" | put_parameter bundle-version String
+    name_bundles "$running" "$previous"
     return 1
   fi
   if [ -n "$running" ] && [ "$running" != "$version" ]; then
     echo "The API never became healthy on bundle $version; going back to $running." >&2
-    printf %s "$running" | put_parameter bundle-version String
+    name_bundles "$running" "$previous"
     restart || echo "The API did not start on the previous bundle either; only the pages are up." >&2
   fi
   return 1
+}
+
+name_bundles() {  # name_bundles SERVED PREVIOUS: which bundle to serve and which to go back to; an empty one stays.
+  [ -z "$1" ] || printf %s "$1" | put_parameter bundle-version String
+  [ -z "$2" ] || printf %s "$2" | put_parameter previous-bundle-version String
 }
 
 rollback_bundle() {  # Swap the served and previous bundles, so a second rollback undoes the first.
   local running previous
   running=$(get_parameter bundle-version)
   previous=$(get_parameter previous-bundle-version)
-  [ -n "$previous" ] || { echo "No previous bundle is recorded." >&2; return 1; }
+  if [ -z "$previous" ] || [ "$previous" = "$running" ]; then echo "No previous bundle is recorded." >&2; return 1; fi
   echo "Rolling the index back from $running to $previous."
-  printf %s "$previous" | put_parameter bundle-version String
-  printf %s "$running" | put_parameter previous-bundle-version String
+  name_bundles "$previous" "$running"
   local code=0
   restart || code=$?
   [ "$code" != 0 ] || return 0
-  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
-    printf %s "$running" | put_parameter bundle-version String
-    printf %s "$previous" | put_parameter previous-bundle-version String
+  # Refused during the daily run, or not served: swapped back, as if never asked. Left named, a bundle the server cannot
+  # serve would fail every later start, a deploy's and the nightly run's too.
+  name_bundles "$running" "$previous"
+  if [ "$code" != 75 ]; then
+    echo "The site did not come up on bundle $previous; going back to $running." >&2
+    restart || echo "The API did not start on $running either; only the pages are up." >&2
   fi
   return "$code"
 }
