@@ -128,10 +128,15 @@ def opening_passage(db, snapshot_id):
 
 
 def page_table_passages(db, snapshot_id, section):
-    """The table passages extracted from one PDF page of a snapshot, in order: page-36 has page-36-table-1.1, ..."""
+    """The table passages extracted from one PDF page of a snapshot, in order: page-36 has page-36-table-1.1, ...
+
+    The edition's reference month is added to the metadata, as a search does.
+    """
+    period = db.execute("SELECT reference_period FROM releases WHERE snapshot_id=?", (snapshot_id,)).fetchone()
+    month = {"reference_period": period[0]} if period and period[0] else {}
     rows = db.execute("SELECT id, text, metadata FROM passages WHERE snapshot_id=? AND id GLOB ? ORDER BY position",
                       (snapshot_id, f"*:{section}-table-*"))
-    return [Passage(key, text, json.loads(metadata)) for key, text, metadata in rows]
+    return [Passage(key, text, {**json.loads(metadata), **month}) for key, text, metadata in rows]
 
 
 def corpus_path(archive: Path) -> Path:

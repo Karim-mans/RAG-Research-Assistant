@@ -2,14 +2,13 @@
 
 from datetime import date, datetime
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 import re
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
-from zipfile import ZipFile
 
 from ..common import clean_text, document, endpoints, extract_body, parse_html
+from ..evidence import file_id, prepared_files
 
 
 PERIOD = re.compile(r"1 (January|April|July|October) to (\d+ \w+) (\d{4})")
@@ -56,7 +55,8 @@ def collect(run):
     page = parse_html(run.read(archive))
     saved = set(run.db.execute(
         "SELECT url, sha256 FROM source_assets WHERE source_id='ofgem'"))
-    saved_urls = {url for url, _ in saved}
+    prepared = prepared_files(run.db)
+    saved_urls = {url for url, digest in saved if file_id("ofgem", url, digest) in prepared}
     announced = set(run.db.execute(
         "SELECT canonical_url, published_on FROM document_metadata "
         "WHERE source_id='ofgem' AND document_type='cap_announcement'"))
@@ -109,15 +109,9 @@ def collect(run):
             # without making it eligible for a historical cutoff on that unverified date.
             if late or (url, str(day)) in announced:
                 metadata["announced_on"] = metadata.pop("published_on")
-            if name.lower().endswith(".xlsx"):
-                with ZipFile(BytesIO(data)) as book:
-                    if "xl/workbook.xml" not in book.namelist() or book.testzip():
-                        raise ValueError(f"Invalid Ofgem workbook: {asset_url}")
-                kind = "rate_workbook"
-            else:
-                if not data.startswith(b"%PDF"):
-                    raise ValueError(f"Expected Ofgem PDF: {asset_url}")
-                kind = "pdf"
+            kind = "rate_workbook" if name.lower().endswith(".xlsx") else "pdf"
+            if kind == "pdf" and not data.startswith(b"%PDF"):
+                raise ValueError(f"Expected Ofgem PDF: {asset_url}")
             run.asset("ofgem", kind, asset_url, data, Path("research_sources/ofgem") / str(start), name, **metadata)
             saved.add(identity)
         if cap_files < CAP_FILES:

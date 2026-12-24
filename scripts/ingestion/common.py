@@ -1,10 +1,13 @@
 """HTTP, source registry and document extraction shared across collectors."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import cache
 from http.client import IncompleteRead
+from math import ceil
 from pathlib import Path
 import sqlite3
 import time
@@ -15,7 +18,7 @@ from urllib.request import BaseHandler, Request, build_opener
 
 from lxml import html
 
-from scripts.ingestion.refusals import explain
+from scripts.ingestion.refusals import explain, without_key
 from scripts.ingestion.storage import store_article, store_asset
 from scripts.sources.registry import sources as registry_sources
 
@@ -46,26 +49,121 @@ def urlopen(url, timeout):
     return _opener().open(url, timeout=timeout)
 
 
+ONE_WAIT = 2 * 60  # seconds: the longest wait a site may ask for that is waited out
+ALL_WAITS = 10 * 60  # and all the waits of one source's collection together
+
+
+class LeftAlone(RuntimeError):
+    """A site or source not asked any more, because it asked for longer waits than the nightly run can take: the
+    Research Assistant is stopped until the run ends."""
+
+
+_closed = {}  # host: (when it may be asked again, by time.monotonic, and why not before)
+
+
+class _Limit:
+    """What one run may ask a publisher for: so many requests, tries again included, in so many seconds."""
+
+    def __init__(self, requests, seconds):
+        self.requests, self.seconds, self.count, self.started = requests, seconds, 0, time.monotonic()
+
+    def passed(self, wait=0):
+        """Why no request may be sent after waiting this long, or None if one may."""
+        if self.count >= self.requests:
+            return f"Stopped after {self.count} requests, the most one run may make"
+        if time.monotonic() - self.started + wait > self.seconds:
+            return f"Stopped after {self.seconds} seconds, the longest one run may take"
+        return None
+
+
+class _Waits:
+    """The waits of one source's collection between tries, and its limit on requests if it has one (limited)."""
+
+    def __init__(self):
+        self.spent, self.over, self.limit = 0, None, None
+
+    def check(self, url):
+        until, reason = _closed.get(urlsplit(url).hostname, (0, None))
+        if reason := self.over or (reason if time.monotonic() < until else None):
+            raise LeftAlone(reason)
+
+    def wait(self, url, seconds, error):
+        """Wait before the next try, or raise LeftAlone if that is too long."""
+        refused = isinstance(error, HTTPError)
+        host = urlsplit((error.url if refused else None) or url).hostname  # after a redirect, where it led
+        if seconds > ONE_WAIT:
+            reason = (f"{host} asked us to wait {_minutes(seconds)}, more than the {_minutes(ONE_WAIT)} allowed, so it is "
+                      "left alone until then")
+            for asked in {host, urlsplit(url).hostname}:
+                _closed[asked] = time.monotonic() + seconds, reason
+        elif self.spent + seconds > ALL_WAITS:
+            reason = self.over = (f"waiting for {host} came to more than the {_minutes(ALL_WAITS)} allowed for a source, "
+                                  "so it is not asked again tonight")
+        elif self.limit and (passed := self.limit.passed(seconds)):
+            reason = self.over = passed
+        else:
+            if self.limit:
+                self.limit.count += 1  # the try that follows
+            self.spent += seconds
+            if refused:
+                error.close()  # its connection need not stay open meanwhile
+            time.sleep(seconds)
+            return
+        if refused:
+            explain(error, url)
+            said = str(error)
+        else:
+            said = without_key(str(error), url)
+        raise LeftAlone(f"{said}; {reason}")
+
+
+def _minutes(seconds):
+    return f"{ceil(seconds / 60)} minutes"
+
+
+_waits = ContextVar("waits", default=None)
+
+
+@contextmanager
+def limited_waits():
+    """Count every wait inside towards one limit, ALL_WAITS: a source's collection."""
+    token = _waits.set(_Waits())
+    try:
+        yield
+    finally:
+        _waits.reset(token)
+
+
+def _asked_wait(error):
+    """The seconds a refusal's Retry-After asks for; None if it asks for none that can be read."""
+    asked = ((error.headers or {}).get("Retry-After") or "").strip()
+    try:
+        if asked.isdecimal():
+            return int(asked[:12])  # a number with more digits is as far beyond any limit
+        return (parsedate_to_datetime(asked) - datetime.now(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def fetch(url):
     request = Request(url)
+    waits = _waits.get() or _Waits()
+    waits.check(url)
     for attempt in range(4):
         try:
             with urlopen(request, timeout=35) as response:
                 return response.read()
         except HTTPError as error:
-            if error.code not in {408, 429, 500, 502, 503, 504} or attempt == 3:
+            asked = _asked_wait(error)
+            failure, delay = error, 2 ** attempt if asked is None else asked
+            if error.code not in {408, 429, 500, 502, 503, 504} or (attempt == 3 and delay <= ONE_WAIT):
                 explain(error, url)
                 raise
-            retry = error.headers.get("Retry-After")
-            delay = 2 ** attempt
-            if retry:
-                delay = (int(retry) if retry.isdigit() else
-                         (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds())
-        except (OSError, IncompleteRead):
+        except (OSError, IncompleteRead) as error:
             if attempt == 3:
                 raise
-            delay = 2 ** attempt
-        time.sleep(max(1, delay))
+            failure, delay = error, 2 ** attempt
+        waits.wait(url, max(1, delay), failure)
 
 
 def paced(read, seconds):
@@ -85,17 +183,17 @@ def paced(read, seconds):
 
 
 def limited(read, requests, seconds):
-    """Stop a run that asks a publisher for more than it should ever need. Checked before each request, so the last
-    one may end after the time is up."""
-    started, count = time.monotonic(), 0
+    """Stop a run that asks a publisher for more than it should ever need. Inside limited_waits, each time fetch tries
+    again counts too, and a wait that would pass the time is not begun. Checked before each request, so the last one
+    may end after the time is up."""
+    limit = _Limit(requests, seconds)
+    if waits := _waits.get():
+        waits.limit = limit
 
     def wrapped(url):
-        nonlocal count
-        if count >= requests:
-            raise RuntimeError(f"Stopped after {count} requests, the most one run may make")
-        if time.monotonic() - started > seconds:
-            raise RuntimeError(f"Stopped after {seconds} seconds, the longest one run may take")
-        count += 1
+        if passed := limit.passed():
+            raise RuntimeError(passed)
+        limit.count += 1
         return read(url)
 
     return wrapped
@@ -207,6 +305,8 @@ class Collection:
     reconcile_since: date | None = None
     # The days a server run left out because they were too far back for one night ("DAY to DAY"), or None.
     not_collected: str | None = None
+    # The last day the collector can vouch for, when that is before the window's end: a resume starts from it.
+    complete_through: date | None = None
 
     def includes(self, day, since=None):
         """Whether the day is in the window, or in one that starts at `since` instead."""
@@ -223,6 +323,12 @@ class Collection:
         self.processed += 1
 
     def asset(self, source, kind, url, raw, directory, filename, **metadata):
+        """Save a file, unless it is one that could not be read (evidence.Unreadable). Saved, it would stand in the way
+        of the right one: a source goes back only over files it does not have."""
+        if kind != "archive":
+            from .evidence import check_readable  # which needs this module
+
+            check_readable(raw, url)
         result = store_asset(self.db, self.data_dir, source, kind, url, raw, directory, filename, metadata)
         self.files += 1
         return result

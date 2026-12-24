@@ -1,0 +1,138 @@
+"""What a night's list carries over from the nights before it whose briefing failed, and how long the list may be.
+
+A night that ends without a briefing (what_is_new.briefing_failed) leaves its stories to the next one, which lists them
+again. So that failed nights end by themselves:
+
+- a story is listed again on at most AGAIN nights after its first, then given up (rule `given_up`);
+- a story whose research was answered, with nothing that counts, is not listed again (`answered_with_nothing`), nor is
+  what shares an entry with it, as two picks about one development do (picking.py). A roundup is, since it holds other
+  stories too, until its nights are used up;
+- an outlet's report of a release left out by either rule goes the same way, however new the report;
+- a list longer than picking's share of the cap can pay for is shortened to what fits (`list_too_long`): outlook changes
+  first, then new values, then documents, each newest first, and of one day's an official publisher's before an
+  outlet's, and a new one before a revised one. What did not fit was on no list, so it is not counted as listed.
+
+What is left out is kept in the list's `left_out` with its rule, as everything else is. A value left out that a move on
+the list starts from stays as context, marked as not new, so no pick can rest on it alone.
+"""
+
+from bisect import bisect_right
+from collections import defaultdict
+import json
+from pathlib import Path
+
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+
+from . import money, picking
+from .outlets import ROUNDUP
+from .screening import model_input
+from .what_is_new import with_state
+
+AGAIN = 3
+# How a research run ends that no question got an answer from: it raised, the money ran out, or nothing could be searched.
+UNANSWERED = ("failed", "capped", "empty_index")
+GIVEN_UP, ANSWERED, TOO_LONG = "given_up", "answered_with_nothing", "list_too_long"
+
+
+def new_ids(listing):
+    """The ids of the entries a pick may rest on alone."""
+    return {entry["id"] for entry in listing["documents"] + listing["outlook_changes"]} | {
+        figure["id"] for figure in listing["figures"] if figure["new"]}
+
+
+def answered_with_nothing(listing, draft):
+    """The new entries of a night's list whose development its research answered, with nothing that counts."""
+    linked, new = picking.links(listing), new_ids(listing)
+    roundups = {entry["id"] for entry in listing["documents"] if entry.get("reporting") == ROUNDUP}
+    rests_on = {pick["id"]: pick["rests_on"] for pick in (draft.get("picking") or {}).get("accepted", ())}
+    reached = set()
+    for found in draft.get("research") or ():
+        if not found["counts"] and found["outcome"] not in UNANSWERED:
+            reached |= picking.reach(rests_on[found["pick"]], linked)
+    reached = (reached & new) - roundups
+    return {each for each in new - roundups if picking.reach([each], linked) & reached}
+
+
+def spent(failed, drafts, day):
+    """{id: rule} of the stories not to list again. `failed` are the lists of the nights since the last briefing that
+    made none, and `drafts` the folder of what each did. Runs of one date count as one night."""
+    nights, rules = defaultdict(set), {}
+    for listing in failed:
+        for each in new_ids(listing):
+            nights[each].add(listing["day"])
+        try:
+            draft = json.loads((Path(drafts) / f"{listing['version']}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # the night failed before it kept a draft
+            continue
+        rules |= dict.fromkeys(answered_with_nothing(listing, draft), ANSWERED)
+    return {each: GIVEN_UP for each, days in nights.items() if len(days - {day.isoformat()}) > AGAIN} | rules
+
+
+def stories(listing):
+    """The ids a list is made of, in the order they are kept when not all fit. An outlook change's figures go with it."""
+    of_changes = {each for change in listing["outlook_changes"] for each in change["figures"]}
+    figures = [figure for figure in listing["figures"] if figure["new"] and figure["id"] not in of_changes]
+    figures.sort(key=lambda figure: figure.get("day") or figure["later"], reverse=True)
+    documents = sorted(listing["documents"], key=lambda item: ("reporting" not in item, item["class"] == "new"),
+                       reverse=True)
+    documents.sort(key=lambda item: item["published_on"], reverse=True)  # stable, so the order above holds in a day
+    return [entry["id"] for entry in listing["outlook_changes"] + figures + documents]
+
+
+def described(entry, rule):
+    """An entry as `left_out` keeps it."""
+    if "type" in entry:
+        named = ("series_id", "day") if entry["type"] == "observed" else ("name", "later")
+        return {"id": entry["id"], "kind": entry["type"], **{key: entry[key] for key in named}, "rule": rule}
+    return {**{key: value for key, value in entry.items() if key != "figures"}, "rule": rule}
+
+
+def keep(listing, kept, rules):
+    """The list with only the stories in `kept`; the others are left out by their rule in `rules`."""
+    kept, all_stories = set(kept), stories(listing)
+    if kept.issuperset(all_stories):
+        return listing
+    changes = [change for change in listing["outlook_changes"] if change["id"] in kept]
+    new = kept | {each for change in changes for each in change["figures"]}
+    context = {each for figure in listing["figures"] if figure["id"] in new for each in figure.get("inputs") or ()}
+    figures = [figure if figure["id"] in new else {**figure, "new": False}
+               for figure in listing["figures"] if figure["id"] in new | context]
+    documents = []
+    for item in listing["documents"]:
+        if item["id"] not in kept:
+            continue
+        if item.get("reports_on", item["id"]) not in kept:  # its release is not on the list
+            item = {key: value for key, value in item.items() if key != "reports_on"}
+        if "tells" in item:
+            item = {**item, "tells": [story for story in item["tells"] if story["release"] in kept]}
+        documents.append(item)
+    by_id = {entry["id"]: entry for part in ("outlook_changes", "figures", "documents") for entry in listing[part]}
+    left = [described(by_id[each], rules[each]) for each in all_stories if each not in kept]
+    return with_state({**listing, "documents": documents, "figures": figures, "outlook_changes": changes,
+                       "left_out": listing["left_out"] + left})
+
+
+def without_spent(listing, rules):
+    """The list without the stories failed nights have used up (`spent`)."""
+    rules = rules | {item["id"]: rules[item["reports_on"]] for item in listing["documents"]
+                     if item.get("reports_on") in rules and item["id"] not in rules}
+    return keep(listing, [each for each in stories(listing) if each not in rules], rules)
+
+
+def fits(listing, summaries):
+    """Whether picking's share of the cap can pay for the call that is given this list."""
+    text = model_input(picking.model_list(listing, summaries)[0])
+    most = money.call_most(ANSWER_MODEL, picking.INSTRUCTIONS, text, picking.MAX_OUTPUT_TOKENS)
+    return most <= money.SHARES["picking"] + money.MARGIN
+
+
+def shortened(listing, summaries):
+    """The list, or as many of its first stories (`stories`) as picking can pay for."""
+    if fits(listing, summaries):
+        return listing
+    ordered = stories(listing)
+    rules = dict.fromkeys(ordered, TOO_LONG)
+    count = bisect_right(range(1, len(ordered) + 1), False,
+                         key=lambda n: not fits(keep(listing, ordered[:n], rules), summaries))
+    # If not even the first fits, the whole list goes on and the night says it is capped, never that nothing was new.
+    return keep(listing, ordered[:count], rules) if count else listing

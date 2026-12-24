@@ -505,7 +505,8 @@ def checked_version(label, sentences, given, sources, check_call, versions):
         version.update(model_check={"skipped": "screened out"}, passed=False,
                        reasons=["the item's text was held back by the screening, so it cannot be checked"])
         return version
-    raw = check_call(CHECK_INSTRUCTIONS, model_input(payload))
+    # An answer without a verdict for every sentence is not kept for a night run again (money.paid_call).
+    raw = check_call(CHECK_INSTRUCTIONS, model_input(payload), usable=lambda answer: verdicts_of(answer, len(shown)))
     version["model_check"] = {"received": payload, "raw_answer": raw}
     try:
         verdicts = verdicts_of(raw, len(shown))
