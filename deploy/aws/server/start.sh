@@ -16,6 +16,14 @@ if bash "$here/daily-running.sh" --not-restarting; then
   echo "The daily run is going; the site starts again when it ends." >&2
   exit 1
 fi
+# This release's files, every one. The service's own sync, before this script, passes over a file as long as the one
+# already here even when the bucket's is newer, so a change of the same length, or its rollback, would never arrive.
+# --exact-timestamps fetches those too. It is here because the service is written only when the server is made. The
+# script then starts again, as this release has it.
+if [ -z "${RAG_SERVER_FILES_CURRENT:-}" ]; then
+  aws s3 sync --delete --exact-timestamps --only-show-errors "s3://$RAG_BUCKET/server/" "$here/"
+  RAG_SERVER_FILES_CURRENT=yes exec bash "$here/start.sh"
+fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
