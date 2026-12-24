@@ -45,9 +45,19 @@ def store(path, count, threshold=None, name="passages"):
 
 
 def vector_files(path):
-    """Every file of a store but its database, with a digest of its bytes."""
-    return {str(file.relative_to(path)): hashlib.sha256(file.read_bytes()).hexdigest()
+    """Every file of a store but its database, with a digest of its bytes and when it was last written: a file written
+    again can hold the same bytes, since what Chroma puts past the vectors is whatever its memory happens to hold."""
+    return {str(file.relative_to(path)): (hashlib.sha256(file.read_bytes()).hexdigest(), file.stat().st_mtime_ns)
             for file in sorted(Path(path).rglob("*")) if file.is_file() and file.name != chroma_store.DATABASE}
+
+
+def written_by_a_read(path):
+    """The vector files of a store that reading it in place writes, whether or not their bytes change."""
+    files = [file for file in Path(path).rglob("*") if file.is_file() and file.name != chroma_store.DATABASE]
+    for file in files:
+        os.utime(file, (0, 0))
+    read(path)
+    return {file.name for file in files if file.stat().st_mtime_ns != 0}
 
 
 def tables(path):
@@ -75,10 +85,10 @@ class ChromaRewritesTests(unittest.TestCase):
     def test_reading_an_unflushed_store_in_place_rewrites_its_vector_files(self):
         # Why the rest exists: if a Chroma upgrade stops doing this, this test says so.
         with tempfile.TemporaryDirectory() as tmp:
-            path = store(Path(tmp) / "small", 150)
-            before = vector_files(path)
-            read(path)
-            self.assertNotEqual(vector_files(path), before)
+            written = written_by_a_read(store(Path(tmp) / "small", 150))
+            self.assertLessEqual({"data_level0.bin", "length.bin"}, written)
+            # The same read of a store whose vectors were flushed writes none, so the line above can fail.
+            self.assertEqual(written_by_a_read(store(Path(tmp) / "flushed", 150, threshold=2)), set())
 
     def test_only_a_store_with_unflushed_vectors_is_found_to_rewrite_on_read(self):
         with tempfile.TemporaryDirectory() as tmp:

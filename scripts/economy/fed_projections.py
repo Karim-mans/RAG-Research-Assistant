@@ -7,12 +7,12 @@ inflation", fourth quarter on fourth quarter. The row under each ("December proj
 which is read from its own page. The median is kept, and the range as its lowest and highest; the central tendency and
 the longer run have no place in the table. Tables 2 to 5 are the charts' data and are never read in place of Table 1.
 
-A page whose Table 1 is not as expected is reported and nothing of it is kept: no value is guessed or filled in. The rows
-are written again from every held page each time, so a later copy of a page replaces the earlier, and only when they
-differ from what is saved.
+A page whose Table 1 is not as expected is reported and nothing of it is kept: no value is guessed or filled in, and a
+meeting read before from an earlier copy keeps those figures. The rows are written again from every held page each time,
+so a later copy of a page replaces the earlier, and only when they differ from what is saved.
 
-Nothing runs this by itself: no collector or nightly step writes these rows yet, so the live archive changes only when
-someone runs it by hand. Like the Treasury's collector, the command first shows what it would keep and saves nothing:
+The nightly run does this after collecting the Fed's pages, once `fed_projections` is no longer paused
+(scripts/daily/run.py). By hand, the command first shows what it would keep and saves nothing:
 
     python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run, read-only
     python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # write the rows
@@ -32,6 +32,7 @@ SOURCE = "fed"
 RATE = "FED_RATE_YEAR_END"
 PCE = "FED_PCE_Q4"
 ROWS = {"Federal funds rate": (RATE, "{year}"), "PCE inflation": (PCE, "{year}-Q4")}
+MAX_FIGURES = 1_000  # the eight meetings held in December 2026 give 168, and a year of four about 90
 GROUPS = ("Median", "Central Tendency", "Range")
 TITLE = "Table 1. Economic projections of Federal Reserve Board members and Federal Reserve Bank presidents"
 
@@ -39,7 +40,7 @@ TITLE = "Table 1. Economic projections of Federal Reserve Board members and Fede
 def save(db):
     """Make the table hold what every held projection page gives. Returns how many values are new or revised, and a
     line for each page that could not be read."""
-    read, problems = {}, []
+    read, problems, unread = {}, [], set()
     for doc, content_hash, retrieved_at in held_pages(db):
         try:
             for key, (value, locator) in read_table(doc).items():
@@ -47,9 +48,13 @@ def save(db):
         except ValueError as error:
             problems.append(f"The projections of the meeting of {day_name(doc['meeting_ended_on'])} ({doc['url']}) "
                             f"were not read: {error}")
+            unread.add(doc["meeting_ended_on"][:7])
+    if len(read) > MAX_FIGURES:
+        raise ValueError(f"The held projection pages give {len(read):,} figures, over {MAX_FIGURES:,}.")
     saved = {row[:4]: row[4:] for row in db.execute(
         "SELECT series_id, edition, target_period, statistic, value, url, sha256, locator, retrieved_at "
         "FROM yearly_forecasts WHERE source_id = ?", (SOURCE,))}
+    read.update({key: rest for key, rest in saved.items() if key[1] in unread})
     if saved != read:
         with db:
             db.execute("DELETE FROM yearly_forecasts WHERE source_id = ?", (SOURCE,))
@@ -130,7 +135,7 @@ def header(rows, first_year):
 
 def row(rows, name, width):
     """The one row of that name; the meeting before's row under it has another name."""
-    found = [r for r in rows if r[0]["text"] == name]
+    found = [r for r in rows if r and r[0]["text"] == name]
     if len(found) != 1 or len(found[0]) != width:
         raise ValueError(f"Table 1 has {len(found)} rows named {name!r}" if len(found) != 1 else
                          f"the row {name!r} has {len(found[0])} cells, not {width}")
