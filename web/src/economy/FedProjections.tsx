@@ -3,9 +3,10 @@
 // different meetings are separate views, and PCE inflation must stay apart from the consumer price chart.
 import { dayName } from "../chart/model";
 import type { FedProjections, FedTarget, ForecastFigure } from "../inflation/types";
+import { finite, known } from "../known";
 
 /** The figures as Table 1 prints them, to one decimal. */
-export const tenths = (value: number) => `${value.toFixed(1)}%`;
+export const tenths = (value: number) => `${finite(value).toFixed(1)}%`;
 
 /** A rule's sentence as part of another: "Published PCE inflation" becomes "published PCE inflation". */
 export const inSentence = (text: string | null) => text ? text[0].toLowerCase() + text.slice(1) : "";
@@ -20,7 +21,7 @@ export function FedProjectionsTable({ projections, caption, column, outcome }: {
   column: (target: string) => string;
   outcome?: Outcome;
 }) {
-  const targets = [...new Set(projections.meetings.flatMap((m) => m.targets.map((t) => t.period)))].sort();
+  const targets = [...new Set(projections.meetings.flatMap((m) => m.targets.map((t) => known(t.period))))].sort();
   const median = (targets: FedTarget[], period: string) => targets.find((t) => t.period === period)?.median;
   return (
     <>

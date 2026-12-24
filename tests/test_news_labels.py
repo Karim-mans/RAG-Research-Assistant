@@ -123,8 +123,8 @@ class TopicTest(unittest.TestCase):
                          ["oil", "gas", "electricity", "renewables"])
 
     def test_the_weekly_reports_have_their_own_topic(self):
-        self.assertEqual(topics("eia_weekly", "Weekly Petroleum Status Report, week ending May 1, 2026"), ["oil"])
-        self.assertEqual(topics("eia_weekly", "Weekly Natural Gas Storage Report, week ending May 1, 2026"), ["gas"])
+        self.assertEqual(topics("eia_petroleum", "Weekly Petroleum Status Report, week ending May 1, 2026"), ["oil"])
+        self.assertEqual(topics("eia_gas_storage", "Weekly Natural Gas Storage Report, week ending May 1, 2026"), ["gas"])
 
 
 class RegionTest(unittest.TestCase):
@@ -178,7 +178,7 @@ class RegionTest(unittest.TestCase):
     def test_a_unit_named_after_britain_is_no_place(self):
         opening = "Henry Hub averaged $2.93 per million British thermal units (MMBtu) in May."
         self.assertEqual(region("eia_news", "Natural gas prices fell", opening), "us")
-        self.assertEqual(region("eia_weekly", "Weekly Natural Gas Storage Report", opening), "us")
+        self.assertEqual(region("eia_gas_storage", "Weekly Natural Gas Storage Report", opening), "us")
         self.assertEqual(region("eia_news", "Gas prices fell", "Prices were $3 per MMBtu (million British-Thermal units)."), "us")
         self.assertEqual(region("desnz", "Help for British homes", "Grants for British homes."), "uk")
         self.assertEqual(region("eia_news", "Gas prices fell", "British gas prices fell."), "uk")

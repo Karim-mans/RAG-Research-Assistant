@@ -1,6 +1,7 @@
 import { monthName } from "../chart/model";
 import { asChartOutcome } from "./display";
 import type { ForecastError, ForecastSeriesFile, Scored } from "./types";
+import { finite } from "../known";
 
 // Each forecast of the editions drawn that has an outcome, with its error as the file gives it: against the latest
 // outcome, and against the first-reported one where that differs. Latest observations are never scored.
@@ -68,6 +69,6 @@ export function errorText(error: ForecastError, file: ForecastSeriesFile, format
 /** "+$0.13 (+3.4%)": forecast minus outcome, positive when the forecast was too high. */
 function signedError(scored: Scored, format: (value: number) => string) {
   const sign = scored.error > 0 ? "+" : scored.error < 0 ? "−" : "";
-  const share = scored.percentage_error === null ? "" : ` (${sign}${Math.abs(scored.percentage_error).toFixed(1)}%)`;
-  return `${sign}${format(Math.abs(scored.error))}${share}`;
+  const share = scored.percentage_error === null ? "" : ` (${sign}${Math.abs(finite(scored.percentage_error)).toFixed(1)}%)`;
+  return `${sign}${format(Math.abs(finite(scored.error)))}${share}`;
 }

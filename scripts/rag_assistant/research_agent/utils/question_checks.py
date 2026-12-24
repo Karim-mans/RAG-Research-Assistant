@@ -8,6 +8,7 @@ reason passes the same checks before it reaches the investigator (`feedback_refu
 
 from collections.abc import Callable
 from concurrent.futures import Future, TimeoutError as Pending
+from contextvars import copy_context
 from dataclasses import dataclass
 import logging
 from threading import Thread
@@ -17,10 +18,11 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from scripts.daily.spend import price
 from scripts.gateway import reported_cost
 from scripts.security_patterns import has_instruction_override, redact_pii
 
-from .models import ANSWER_MODEL
+from .models import ANSWER_MODEL, MAX_TOKENS
 from .prompts import SCOPE_INSTRUCTIONS
 
 # The longest benchmark question (pilot, development, validation, release and visitor; 110 questions) is 186
@@ -100,6 +102,9 @@ OUT_OF_SCOPE = ("Sorry, that request is outside what this assistant does: it ans
                 "energy and economic sources.")
 # How long the run waits for the verdict once its first search is done (by then the check has usually answered).
 SCOPE_WAIT_SECONDS = 10
+# What the run is charged for a check it stopped waiting for: the most it can cost, a token for each byte of its longest
+# request (the question and a reply to a clarifying question at their length caps) and every token the model may write.
+UNREAD_CHECK_USD = price(ANSWER_MODEL, 12_000, MAX_TOKENS)
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +142,8 @@ def start_scope_check(check: Callable[[str], dict], question: str) -> Future:
     """Run check(question) on its own thread; the run carries on and reads the verdict later.
 
     A daemon thread, so a check still waiting on the provider when the run is over never holds up the process's
-    exit (a ThreadPoolExecutor's worker is joined at exit).
+    exit (a ThreadPoolExecutor's worker is joined at exit). It runs in the caller's context, so a call that is never
+    answered is charged to the run, and the run's tracing setting holds for the check too.
     """
     pending = Future()
 
@@ -150,7 +156,7 @@ def start_scope_check(check: Callable[[str], dict], question: str) -> Future:
         else:
             pending.set_result({**result, "seconds": round(perf_counter() - started, 3)})
 
-    Thread(target=timed, name="scope-check", daemon=True).start()
+    Thread(target=copy_context().run, args=(timed,), name="scope-check", daemon=True).start()
     return pending
 
 
@@ -174,6 +180,7 @@ def scope_verdict(pending: Future, wait: float) -> dict:
 def settle_scope_check(run, pending: Future, wait: float) -> dict:
     """Read the verdict into the run, and count the check's call in the run's model calls and token totals."""
     run.scope_check = scope_verdict(pending, wait)
+    cost = UNREAD_CHECK_USD if run.scope_check["verdict"] == "timed_out" else run.scope_check.get("cost_usd")
     run.usage.add_call(ANSWER_MODEL, run.scope_check.get("seconds"), run.scope_check.get("input_tokens"),
-                       run.scope_check.get("output_tokens"), run.scope_check.get("cost_usd"))
+                       run.scope_check.get("output_tokens"), cost)
     return run.scope_check

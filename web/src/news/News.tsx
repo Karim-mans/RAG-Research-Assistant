@@ -2,6 +2,7 @@
 // (scripts/daily/news.py decides what is new, revised or only collected late).
 import { dayName } from "../chart/model";
 import { notShown } from "../forecast/notices";
+import { Part } from "../Part";
 import { useFeed } from "../publication";
 import { SectionDate } from "../SectionDate";
 import "./news.css";
@@ -28,13 +29,13 @@ const REGIONS: Record<string, string> = { us: "US", uk: "UK", global: "Global" }
 const RECENT = 10;
 
 const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
-// dayName shows other text as "Invalid Date", or as a day of some other year.
+// dayName throws on other text, or shows a day of some other year.
 const isDay = (day: string) => /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Date.parse(`${day}T12:00:00Z`));
 const isItem = (item: Item | null) =>
   FIELDS.every(field => typeof item?.[field] === "string") && isDay(item!.published_on) && isDay(item!.collected_on);
 const isLabelled = (item: Item) => Array.isArray(item.topics) && Object.hasOwn(REGIONS, String(item.region));
 const hasTopics = (item: Item) => Array.isArray(item.economy_topics) && item.economy_topics.every(t => typeof t === "string");
-/** Whether both lists are as the format says: drawing a broken item would take the whole page down. */
+/** Whether both lists are as the format says: one broken item would take the whole section down. */
 const isReadable = (file: NewsFile) => [file.new, file.recent].every(list =>
   Array.isArray(list) && list.every(isItem) && (!file.labels || list.every(isLabelled))
   && (!file.economy_topics || list.every(hasTopics)));
@@ -45,6 +46,10 @@ const usable = (file: NewsFile, topic?: string | NewsTopic) =>
 /** Home lists every item, an energy topic page those on its topic and an Economy page those on its own. While the file
  * has no such topics every page has the same list. */
 export function News({ topic }: { topic?: string | NewsTopic }) {
+  return <Part name="The news from official publishers"><OfficialNews topic={topic} /></Part>;
+}
+
+function OfficialNews({ topic }: { topic?: string | NewsTopic }) {
   const feed = useFeed<NewsFile>("news.json", "news/1", "new", "built_at");
   // An older publication has no such file, and the list takes no room until it is there.
   if (feed === "loading" || feed === "missing") return null;

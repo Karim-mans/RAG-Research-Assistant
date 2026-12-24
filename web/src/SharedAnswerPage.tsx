@@ -5,6 +5,7 @@ import { AnswerView } from "./AnswerView";
 import { changePath } from "./forecast/explorerView";
 import { dayName } from "./chart/model";
 import { LoadProblem } from "./LoadProblem";
+import { Part } from "./Part";
 import { ShareLink } from "./ShareLink";
 import type { SharedAnswer } from "./types";
 
@@ -29,8 +30,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
         intro={(answer.follow_up_to ? `A follow-up to “${answer.follow_up_to}”` : "A question answered by the energy and economics research assistant.")
           + " Every claim cites its source."}
       >
-        {answer.answered_at && <p>Answered on <time dateTime={answer.answered_at}>{dayName(answer.answered_at.slice(0, 10))}</time></p>}
-        {answer.figures?.length === 2 && <p><a href={changePath(answer.figures)}>See this change in the Forecast Explorer</a></p>}
+        <Part name="The day of this answer"><Origin answer={answer} /></Part>
         <AnswerView askId={id} answer={answer} />
         <ShareLink id={id} />
       </RecordPage>
@@ -57,5 +57,15 @@ export function SharedAnswerPage({ id }: { id: string }) {
     <main className="ledger record">
       <div className="record-body" />
     </main>
+  );
+}
+
+/** The day of the answer, and the change it is about when it explains one. */
+function Origin({ answer }: { answer: SharedAnswer }) {
+  return (
+    <>
+      {answer.answered_at && <p>Answered on <time dateTime={answer.answered_at}>{dayName(answer.answered_at.slice(0, 10))}</time></p>}
+      {answer.figures?.length === 2 && <p><a href={changePath(answer.figures)}>See this change in the Forecast Explorer</a></p>}
+    </>
   );
 }

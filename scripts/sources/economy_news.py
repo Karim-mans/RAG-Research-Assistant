@@ -18,7 +18,7 @@ TOPICS = ("inflation", "interest_rates")
 
 # As in news_labels.py: EIA's articles and weekly reports start with the news, and GOV.UK gives each announcement a
 # summary line. Statistics offices and central banks open with housekeeping, and the outlook with a cover page.
-OPENS_WITH_THE_NEWS = frozenset({"eia_news", "eia_weekly", "desnz"})
+OPENS_WITH_THE_NEWS = frozenset({"eia_news", "eia_gas_storage", "eia_petroleum", "desnz"})
 OPENING_LENGTH = 500  # characters, so that a person checking the rules can be shown all they read
 NOTE_ABOUT_THE_ARTICLE = re.compile(r"(the|this)?\s*(TIE|article)\b.*\b(updated|corrected|reposted)\b", re.I)
 

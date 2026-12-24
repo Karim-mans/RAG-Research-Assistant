@@ -8,6 +8,7 @@ import { ForecastChart } from "../chart/ForecastChart";
 import { estimates, monthName } from "../chart/model";
 import type { Edition } from "../chart/types";
 import { AccuracyPanel } from "./AccuracyPanel";
+import { attempt, Part } from "../Part";
 import { SectionDate } from "../SectionDate";
 import { useFile, usePublication, type Load } from "../publication";
 import { asChartEdition, asChartOutcome, unitFormat } from "./display";
@@ -22,9 +23,32 @@ import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
 import { replayLink } from "../replay/replay";
 import { YearlyFigures } from "./YearlyFigures";
-import type { ForecastIndex, ForecastSeriesFile } from "./types";
+import type { EditionEntry, ForecastIndex, ForecastSeriesFile } from "./types";
+import { known } from "../known";
 import "../chart/chart.css";
 import "./explorer.css";
+
+/** All that the page works out from the file of the series `id`, for the view asked for. */
+function look(id: string, file: ForecastSeriesFile, stops: EditionEntry[], requested: ReturnType<typeof readView>) {
+  if (file.series.id !== id) throw new Error(`The file of ${id} holds another series`);
+  known(file.series.label);
+  const { years, view } = resolveView(requested, file, stops);
+  const editions = file.editions.map(asChartEdition);
+  const stop = stops.findIndex(e => e.edition === view.edition);
+  const previous = stops[stop - 1]?.edition;
+  const focus = editions.findIndex(e => e.id === view.edition);
+  const range = { from: `${view.from}-01`, through: `${view.to}-12` };
+  const within = (month: string) => month >= range.from && month <= range.through;
+  return {
+    view, years, editions, stop, previous, focus, range,
+    units: unitFormat(file.series.unit),
+    estimated: focus >= 0 && estimates(editions[focus]).some(p => within(p.month)),
+    changes: file.changes.filter(c => c.to_edition === view.edition && c.from_edition === previous && within(c.period)),
+    outcomes: view.revealed ? file.outcomes.map(asChartOutcome).filter(o => within(o.month)) : [],
+    observed: file.latest_observations.length > 0,
+    replay: replayLink(file, view.point),
+  };
+}
 
 export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   const published = usePublication();
@@ -37,12 +61,12 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
     ? index.series.find(s => s.id === requested.series) ?? index.series.find(s => !isOff(notices, s.id)) ?? index.series[0]
     : undefined;
   const off = Boolean(entry && notices && isOff(notices, entry.id));
-  // A series file that cannot be read affects only that series: the controls stay so another can be chosen.
-  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
-
-  const resolved = file && index && entry?.id === file.series.id ? resolveView(requested, file, index.editions) : null;
-  const available = resolved?.years ?? [];
-  const view = resolved?.view;
+  // A series file that cannot be read, or is damaged, affects only that series: the controls stay so another can be chosen.
+  const { data: file, error: unread } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
+  const seen = file && index && entry ? attempt(() => look(entry.id, file, index.editions, requested)) : undefined;
+  const missing = unread || seen === null;
+  const { view, years = [], editions = [], stop = -1, previous, focus = -1, range, units, estimated, changes = [], outcomes = [], observed, replay } = seen ?? {};
+  const { overlays, revealed, point: selected } = view ?? requested;
   const address = view && viewAddress(view);
   useEffect(() => {
     // Replacing keeps every arrow-key movement out of the visitor's Back history.
@@ -51,14 +75,6 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
     }
   }, [address]);
 
-  const editions = file ? file.editions.map(asChartEdition) : [];
-  const stop = index?.editions.findIndex(e => e.edition === view?.edition) ?? -1;
-  const previous = index?.editions[stop - 1]?.edition;
-  const focus = editions.findIndex(e => e.id === view?.edition);
-  const units = file ? unitFormat(file.series.unit) : null;
-  const { from, to, overlays, revealed, point: selected } = view ?? requested;
-  const range = { from: `${from}-01`, through: `${to}-12` };
-  const estimated = focus >= 0 && estimates(editions[focus]).some(p => p.month >= range.from && p.month <= range.through);
   // A new stop hides the outcomes again, as the time machine shows only what that edition knew. The comparison
   // editions stay chosen: resolveView draws only those earlier than the stop, and the rest return on stepping forward.
   function move(edition: string) {
@@ -67,10 +83,6 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   function pick(point: string) {
     if (view) setView({ ...view, point, outcome: null });
   }
-  const replay = file && replayLink(file, selected);
-  const changes = file?.changes.filter(c => c.to_edition === view?.edition && c.from_edition === previous &&
-    c.period >= range.from && c.period <= range.through) ?? [];
-  const outcomes = file && revealed ? file.outcomes.map(asChartOutcome).filter((o) => o.month >= range.from && o.month <= range.through) : [];
 
   return (
     <main className="ledger">
@@ -102,23 +114,20 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
               </label>
               {view && file && (
                 <>
-                  <label className="field">
-                    Edition
-                    <select value={view.edition ?? ""} onChange={e => move(e.target.value)}>
-                      {index.editions.map(e => <option key={e.edition} value={e.edition}>{monthName(e.edition)}</option>)}
-                    </select>
-                  </label>
-                  <YearPicker label="From" value={view.from} years={available.filter(y => y <= view.to)}
+                  <Part name="The choice of edition"><EditionPicker editions={index.editions} edition={view.edition} onChange={move} /></Part>
+                  <YearPicker label="From" value={view.from} years={years.filter(y => y <= view.to)}
                     onChange={from => setView({ ...view, from })} />
-                  <YearPicker label="To" value={view.to} years={available.filter(y => y >= view.from)}
+                  <YearPicker label="To" value={view.to} years={years.filter(y => y >= view.from)}
                     onChange={to => setView({ ...view, to })} />
                 </>
               )}
             </div>
-            {view && stop >= 0 && <EditionTimeline editions={index.editions} current={stop} onChange={move} />}
+            {view && stop >= 0 && (
+              <Part name="The timeline of editions"><EditionTimeline editions={index.editions} current={stop} onChange={move} /></Part>
+            )}
             {view && stop >= 0 && focus < 0 ? (
               <p role="status">This edition does not include {entry?.label}. Choose a different edition.</p>
-            ) : view && file && units && focus >= 0 ? (
+            ) : view && file && units && range && focus >= 0 ? (
               <>
                 <ForecastChart
                   key={"chart-" + file.series.id + view.edition}
@@ -144,7 +153,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                   marks={[
                     "history", ...(estimated ? ["estimate" as const] : []), "forecast", ...(overlays.length > 0 ? ["earlier" as const] : []),
                     ...(revealed ? ["outcome" as const] : []),
-                    ...(revealed && file.latest_observations.length > 0 ? ["observed" as const] : []), "edition-marker",
+                    ...(revealed && observed ? ["observed" as const] : []), "edition-marker",
                   ]}
                 />
                 <EstimateNote edition={editions[focus]} range={range} />
@@ -158,32 +167,43 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened
                 </label>
-                {revealed && <RevealNote outcomes={outcomes} observed={file.latest_observations.length > 0} seriesId={file.series.id}
+                {revealed && <RevealNote outcomes={outcomes} observed={Boolean(observed)} seriesId={file.series.id}
                   daily={notices.find(n => n.explorer_series === file.series.id)} />}
                 {previous && (file.editions.some(e => e.edition === previous) ? (
-                  <EditionChanges previous={previous} changes={changes} unit={file.series.unit}
-                    selected={selected} onSelect={pick} />
+                  <Part name="The changes since the edition before">
+                    <EditionChanges previous={previous} changes={changes} unit={file.series.unit} selected={selected} onSelect={pick} />
+                  </Part>
                 ) : <p>No comparison available. The previous edition lacks this series.</p>)}
                 {selected && (
-                  <PointDetails investigations={investigations} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} linkedOutcome={view.outcome} />
+                  <Part name="The details of this month">
+                    <PointDetails investigations={investigations} format={units.format} file={file} month={selected} focus={file.editions[focus]} overlays={overlays} revealed={revealed} linkedOutcome={view.outcome} />
+                  </Part>
                 )}
-                <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
-                <EditionReport key={file.series.id + view.edition} edition={file.editions[focus]} load={load} />
+                <Part name="The yearly figures">
+                  <YearlyFigures file={file} edition={file.editions[focus]} range={range} format={units.mean} />
+                </Part>
+                <Part key={file.series.id + view.edition} name="The edition’s report">
+                  <EditionReport edition={file.editions[focus]} load={load} />
+                </Part>
                 {focus > 0 && <Overlays
                   editions={editions.slice(0, focus)}
                   chosen={overlays}
                   onChange={overlays => setView({ ...view, overlays })}
                 />}
                 {revealed && (
-                  <ForecastErrors
-                    file={file}
-                    editions={[editions[focus].id, ...overlays]}
-                    range={range}
-                    format={units.format}
-                  />
+                  <Part name="The forecast errors">
+                    <ForecastErrors
+                      file={file}
+                      editions={[editions[focus].id, ...overlays]}
+                      range={range}
+                      format={units.format}
+                    />
+                  </Part>
                 )}
                 {revealed && <AccuracyPanel file={file} format={units.mean} first={view.first} onChange={first => setView({ ...view, first })} />}
-                <DataStamp index={index} file={file} credit={notices.find(n => n.id === file.series.id)?.credit} />
+                <Part name="Where the data comes from">
+                  <DataStamp index={index} file={file} credit={notices.find(n => n.id === file.series.id)?.credit} />
+                </Part>
               </>
             ) : (
               off ? <p role="status">{notShown(entry!.label)} Please choose another series.</p>
@@ -194,6 +214,17 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
         )}
       </div>
     </main>
+  );
+}
+
+function EditionPicker({ editions, edition, onChange }: { editions: EditionEntry[]; edition: string | null; onChange: (edition: string) => void }) {
+  return (
+    <label className="field">
+      Edition
+      <select value={edition ?? ""} onChange={e => onChange(e.target.value)}>
+        {editions.map(e => <option key={e.edition} value={e.edition}>{monthName(e.edition)}</option>)}
+      </select>
+    </label>
   );
 }
 

@@ -44,9 +44,10 @@ const figures = {
       { version: "daily-20261214T030000Z", started_at: "2026-12-14T03:00:00+00:00", status: "succeeded",
         machine: { memory_bytes: 2e9, swap_bytes: 4.2e9 },
         steps: [
-          { step: "backup", outcome: "ok", seconds: 4.23, peak_memory_bytes: 3e8, peak_swap_bytes: 0, least_free_bytes: 5.64e9 },
+          { step: "backup", outcome: "ok", seconds: 4.23, peak_memory_bytes: 3e8, peak_swap_bytes: 0, least_free_bytes: 5.64e9,
+            least_disk_bytes: 1.13e10 },
           { step: "public_index", outcome: "ok", seconds: 1200, peak_memory_bytes: 1.72e9, peak_swap_bytes: 3.4e9,
-            least_free_bytes: 5.6e8 },
+            least_free_bytes: 5.6e8, least_disk_bytes: 2.8e9 },
         ] },
       { version: "daily-20261213T030000Z", started_at: "2026-12-13T03:00:00+00:00", status: "interrupted",
         machine: { memory_bytes: 2e9, swap_bytes: 4.2e9 },
@@ -271,6 +272,9 @@ test("shows what each nightly step took in the last runs, side by side", async (
     header, ["Backup", "0.00 GB", "Not read"], ["Public index", "3.40 GB", "Not finished"], ["Server's swap", "4.20 GB", "4.20 GB"]]);
   expect(rows("Least memory and swap left per step")).toEqual([
     header, ["Backup", "5.64 GB", "5.50 GB"], ["Public index", "0.56 GB", "Not finished"]]);
+  // The earlier run is from before the disk was measured.
+  expect(rows("Least room left on the data disk per step")).toEqual([
+    header, ["Backup", "11.30 GB", "Not read"], ["Public index", "2.80 GB", "Not finished"]]);
   expect(screen.getByText("Not read: the kernel does not report the swap of a process.")).toBeInTheDocument();
 });
 

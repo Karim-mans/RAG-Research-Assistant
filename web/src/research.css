@@ -20,7 +20,7 @@
 .record .clarify { flex-flow: row wrap; align-items: center; margin: 16px 0; }
 .clarify label, .clarify .may-be-shared { flex-basis: 100%; }
 .clarify input { flex: 1 1 12rem; }
-.steps, .waiting, .asked-about { color: var(--soft); }
+.steps, .waiting, .asked-about, .left-out { color: var(--soft); }
 .steps, .how ol { padding-left: 24px; }
 .steps .current { color: var(--ink); font-weight: 600; }
 .example, .how { margin-top: 32px; }
