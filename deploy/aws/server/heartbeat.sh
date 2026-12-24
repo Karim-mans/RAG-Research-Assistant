@@ -1,7 +1,8 @@
 #!/bin/bash
-# Once a minute (rag-heartbeat.timer): when the site answers through the proxy, count one healthy minute in CloudWatch.
-# The SiteDown alarm (template.yaml) emails Karim when no healthy minute arrives, so a stopped container, a stopped
-# proxy and a dead server all raise it, and nothing is sent when the site is down.
+# Once a minute (rag-heartbeat.timer): when the site works, seen through the proxy, count one healthy minute in
+# CloudWatch: the home page and a data file answer, and, except during the nightly run, so does the API, with room on
+# the disk for a question. The SiteDown alarm (template.yaml) emails Karim when no healthy minute arrives, so a stopped
+# container, a stopped proxy, pages that are missing and a dead server all raise it; nothing is sent when the site is down.
 set -euo pipefail
 
 public=${RAG_PUBLIC:-/data/public}
@@ -27,13 +28,20 @@ data_file() {  # The forecast index the pages read first, or the pointer when th
   fi
 }
 
-if bash "$(dirname "$0")/daily-running.sh"; then
-  # The daily run has stopped the API on purpose, so its health check would email every night. The web server still
-  # serves the pages and their data files: ask for one of each.
-  answers / && answers "/api/forecasts/$(data_file)" || exit 0
-else
+disk_full() {  # Every question is saved, so with no room left each one fails, though the API's health check answers.
+  local free
+  free=$(df -Pk "$public" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }' || true)
+  [ -n "$free" ] && [ "$free" -lt 100 ]  # room that cannot be read is not a full disk
+}
+
+# The web server serves the pages and their data files whatever the API does: ask for one of each.
+pages=up
+answers / && answers "/api/forecasts/$(data_file)" || pages=down
+# While the daily run is going it has stopped the API on purpose, so its health check would email every night.
+if ! bash "$(dirname "$0")/daily-running.sh"; then
   # A run killed outright cannot end its own pause (daily.sh), and the web server would go on promising a return.
   rm -f "$public/paused"
-  answers /api/health || exit 0
+  answers /api/health && ! disk_full || exit 0
 fi
+[ "$pages" = up ] || exit 0
 aws cloudwatch put-metric-data --namespace RAGAssistant --metric-name Healthy --value 1 --unit Count

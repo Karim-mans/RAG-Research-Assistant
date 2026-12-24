@@ -41,12 +41,13 @@ from scripts.briefing import checking, money, picking, writing
 from scripts.briefing import research as briefing_research
 from scripts.briefing.night import DRAFTS, BriefingFailed, Models, make_briefing
 from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.ingestion.availability import UNKNOWN, document_at
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
 from scripts.retrieval.search import MAX_PER_DOCUMENT
 
 from . import causes, judge as judging, leakage, replay, scoring
-from .copies import DayFilters
+from .copies import DayFilters, dated_copies
 from .reference import MODEL, PARTS, _load, _read
 from .report import report
 
@@ -258,15 +259,24 @@ def unreadable(check, answer, *args):
         return {"unreadable": said or str(error)}
 
 
-def entry_result(entry, items, judge, nightly):
-    """One entry graded: its groups, level, status and, for a required one, the judge's verdict per fact."""
+def entry_level(entry, dated, day):
+    """The level of an entry's evidence: the reference list's, but unknown when the archive holds no copy of it that
+    readers are known to have had on the day, by the rule the day's list and searches go by (copies.py; `dated` is its
+    dated_copies). That rule reads an edit in the publisher's own words, which a reference list can miss."""
+    found = [copy["availability"] for each in causes.evidence_documents(entry) if (copy := document_at(dated, each, day))]
+    return UNKNOWN if found and set(found) == {UNKNOWN} else entry["evidence"]["availability"]
+
+
+def entry_result(entry, level, items, judge, nightly):
+    """One entry graded: its groups, level (entry_level), status and, for a required one, the judge's verdict per
+    fact."""
     evidence = entry["evidence"]
     groups = ["overall"] + (["archive"] if evidence["held"] else []) + (
         ["production"] if evidence["held"] and evidence["source"] in nightly else [])
-    result = {"id": entry["id"], "required": entry["required"], "level": evidence["availability"], "groups": groups}
+    result = {"id": entry["id"], "required": entry["required"], "level": level, "groups": groups}
     if not entry["required"]:
         return {**result, "status": "optional", "facts": None}
-    if evidence["availability"] == "unknown":
+    if level == UNKNOWN:
         return {**result, "status": "not_evaluable", "facts": None}
     if not items:
         facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item", "as_in_source": None}
@@ -484,7 +494,9 @@ def grade_day(day, kind, sources, *, archive, corpus, judge, nightly, folder):
             for each in (draft or {}).get("research") or [] if each.get("run_id")}
     records = causes.Records(kind, when, sources, Path(archive), corpus, listing, draft, runs)
     items = judging.judge_items(draft)
-    entries = [(entry, entry_result(entry, items, judge, nightly)) for entry in day["items"]]
+    with closing(sqlite3.connect(f"file:{archive}?mode=ro", uri=True)) as db, closing(dated_copies(db)) as dated:
+        levels = [entry_level(entry, dated, when) for entry in day["items"]]
+    entries = [(entry, entry_result(entry, level, items, judge, nightly)) for entry, level in zip(day["items"], levels)]
     found_causes = [cause for entry, graded in entries for cause in entry_causes(entry, graded, records)]
     for _, graded in entries:
         mark_provider(graded, found_causes)

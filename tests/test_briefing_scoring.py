@@ -1179,6 +1179,15 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["causes"]["generation failure"], 1)
         self.assertEqual(run["recall"]["own"]["share"], 1.0)
 
+    def test_a_story_its_publisher_edited_on_a_day_it_does_not_give_is_left_out_of_the_scores_never_missed(self):
+        note = "This article was updated to correct a figure."
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            db.execute("UPDATE snapshots SET retrieved_at = '2026-11-19T08:00:00+00:00', document_json = "
+                       "json_insert(document_json, '$.paragraphs[#]', ?) WHERE id = 1", (note,))
+        run = self.scores(self.score())["runs"]["archive"]
+        self.assertEqual((run["statuses"], run["not_evaluable"]), ({"not_evaluable": 1}, ["2026-06-16 storage-draw"]))
+        self.assertEqual((run["recall"]["own"]["of"], run["missed"]), (0, []))
+
     def test_a_wrong_figure_repeated_from_its_source_is_a_factual_error_and_a_source_error_and_keeps_its_credit(self):
         # The item's own claim quotes "80 billion", so the wrong figure is as its source gave it.
         result = self.score(judge=ScriptedJudge(wrong={"Fact 2.": "80 billion"}))

@@ -49,9 +49,10 @@ RULES = {
                      "readable verdict is left out of the facts and counted beside the factual errors; an entry with "
                      "none covered and such a fact is left out of recall. Every answer is saved whole.",
     "optional": "Optional entries are not graded: they neither earn nor cost anything.",
-    "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. Results from "
-                    "confirmed and estimated evidence are reported apart, and every figure gives the confirmed, "
-                    "estimated and unknown counts.",
+    "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. That includes "
+                    "a document whose own text says it was edited after the day or gives no day for the edit, also "
+                    "when the reference list does not say so. Results from confirmed and estimated evidence are "
+                    "reported apart, and every figure gives the confirmed, estimated and unknown counts.",
     "recall": "The archive run's recall is over the required entries the archive holds, the production run's over "
               "those the nightly sources hold; overall recall over every required entry is given beside each. A "
               "group with no required entry has no recall: not available, never 0% or 100%.",

@@ -3,7 +3,7 @@ bundles, and the change dates that go with the data. The run is the real one wit
 (tests/test_daily_run.py); the files are read where the web server reads them."""
 
 from contextlib import closing, redirect_stdout
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 import io
 import json
@@ -41,10 +41,10 @@ def projections_page():
 
 
 class SectionStatusTest(test_daily_run.DailyRunTest):
-    """Nights of December 2026, each starting at 03:30 and collecting at that moment."""
+    """Nights of December 2026, counted on past its end, each starting at 03:30 and collecting at that moment."""
 
     def night(self, day, **options):
-        now = datetime(2026, 12, day, 3, 30, tzinfo=UTC)
+        now = datetime(2026, 12, 1, 3, 30, tzinfo=UTC) + timedelta(days=day - 1)
 
         class Clock(datetime):
             @classmethod
@@ -53,7 +53,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
 
         with patch("scripts.ingestion.storage.datetime", Clock), patch.object(daily, "datetime", Clock), \
                 patch("scripts.daily.forecasts.datetime", Clock):
-            record = self.run_daily(date(2026, 12, day), **options)
+            record = self.run_daily(now.date(), **options)
         self.problems = [(each["step"], each["error"]) for each in record["steps"] if each.get("error")]
         return record
 
