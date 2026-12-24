@@ -49,6 +49,14 @@ Downloaded files are registered in the SQLite `source_assets` table. Each row id
 
 A download that cannot be read, such as a web page sent in place of a workbook, a damaged workbook or a cut-off PDF, is refused before it is saved (`check_readable` in [evidence.py](../scripts/ingestion/evidence.py)). Its source fails by the file's address, keeps its place and asks for the file again on the next run. A saved file that preparation still cannot read fails only its own source; every other file is prepared and the other sources go on. STEO and Ofgem runs ask for such a file again, and once a readable copy has come from the same address the unreadable one no longer counts. A STEO notice without any words is left out.
 
+**A publisher that changes its page.** A collector that no longer recognises anything on a page fails its source. One that still recognises the older entries would go on without the new ones, so these are noted in the run's record and emailed like the notes above, though the run succeeds:
+
+- Ofgem links fewer cap files than usual, the sitemap has no press release for an announcement, or the page has no quarter that starts within 20 days.
+- The outlook's list has a row newer than any it could read, or an edition has no tables workbook the day after its release.
+- The Federal Reserve's calendar has no statement for a meeting that has ended.
+- A daily series of EIA's data API has no value for 14 days, or a weekly one for 21.
+- A publisher has released nothing for longer than its calendar allows: 21 days for EIA news, Clean Energy Wire and the energy department, 45 for STEO, the ONS and the Federal Reserve, 60 for the Bank of England Database, 75 for the Commons Library and 100 for Ofgem ([quiet.py](../scripts/daily/quiet.py)). This rests on the newest release in the index, so it also catches a reworded page that none of the other checks knows.
+
 ## Collect latest observations
 
 `eia_api.py` reads daily Henry Hub and Brent spot prices and weekly working gas in storage from [EIA's data API](https://www.eia.gov/opendata/). They go to the archive's `latest_observations` table rather than to snapshots, so they are not indexed or searched. The Forecast Explorer shows those after the last recorded month as provisional values, the Oil and Gas pages draw the whole history beside the monthly figures, and they never count as outcomes, errors or accuracy. Each run reads a series from 30 days before its last saved day, checks those values again and replaces any that EIA revised. A revision to an older value is seen only with an explicit `--since`, which checks everything from that day. The `observation_versions` table keeps every value a date has had, each with the UTC time it was first seen.
