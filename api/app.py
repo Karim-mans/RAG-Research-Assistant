@@ -218,7 +218,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
 
     def on_show(entry):
         """Whether an entry's answer may be shown now (api/answer.py)."""
-        return entry.run is None or may_show(entry.run, withheld())
+        return entry.run is None or may_show(entry.run, withheld(), index.publishers)
 
     def stored(ask_id):
         """A question's entry in the run store, or None if it has none or its answer may not be shown."""
@@ -753,7 +753,7 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
         left_out = withheld()
         return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
                              **run_titles(entry.run)}
-                            for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out),
+                            for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out, index.publishers),
                                                       SHARED_LIST_LENGTH)]}
 
     if published:

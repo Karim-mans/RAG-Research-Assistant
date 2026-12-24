@@ -145,7 +145,8 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
         figures=checked_figures.saved(figures), cutoff=cutoff,
-        withheld=sorted(withheld.publishers) or None, elapsed_seconds=round(perf_counter() - started, 3))
+        withheld=sorted(withheld.publishers) or None,
+        publishers=sorted(index.publishers) if index and index.publishers is not None else None, elapsed_seconds=round(perf_counter() - started, 3))
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,

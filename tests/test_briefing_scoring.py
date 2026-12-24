@@ -36,7 +36,7 @@ from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import COLLECTION
 from scripts.rag_assistant.research_agent.utils.models import escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from scripts.retrieval.keyword import ARCHIVE, keyword_index_path
+from scripts.retrieval.keyword import ARCHIVE, MODEL_FILES, build_keyword_index, keyword_index_path
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_corpus_path, public_name
 
@@ -2564,9 +2564,7 @@ def separate_archive(root, *, full=((1, "p1"), (2, "p2")), public=((1, "p1"),), 
             db.executemany("INSERT INTO passages (id, text, snapshot_id, metadata) VALUES (?, 'text', ?, ?)",
                            [(passage, snapshot, json.dumps(meta[passage])) for snapshot, passage in rows])
             db.commit()
-        (keywords.parent / "g1").mkdir(parents=True)
-        shutil.copyfile(corpus, keywords.parent / "g1" / "passages.sqlite3")
-        keywords.write_text("g1")
+        build_keyword_index(keywords, corpus)
         chroma.create_collection(collection).add(
             ids=list(meta), embeddings=[[0.1, 0.2]] * len(meta),
             metadatas=[{"snapshot_id": each["snapshot_id"], "content_hash": each["content_hash"]}
@@ -2589,9 +2587,12 @@ class ArchiveFolderTests(unittest.TestCase):
     def test_a_folder_whose_pieces_do_not_match_its_archive_is_refused_and_says_which(self):
         import chromadb
 
-        def catalog(archive, public=False):
+        def generation(archive, public=False):
             keywords = keyword_index_path(public_name(archive) if public else archive)
-            return keywords.parent / "g1" / "passages.sqlite3"
+            return keywords.parent / keywords.read_text().strip()
+
+        def catalog(archive, public=False):
+            return generation(archive, public) / "passages.sqlite3"
 
         def change(path, sql):
             with closing(sqlite3.connect(path)) as db:
@@ -2620,6 +2621,21 @@ class ArchiveFolderTests(unittest.TestCase):
                 "1 of 2 sampled vectors of the full Chroma collection are not its corpus's passages \\(first: p2\\)"),
             "a vector too many": ({}, lambda archive: collection(archive, f"{COLLECTION}-public").add(
                 ids=["p9"], embeddings=[[0.3, 0.4]]), "public Chroma collection holds 2 vectors for 1 passages"),
+            "a keyword model missing a file": ({}, lambda archive: (generation(archive) / "params.index.json").unlink(),
+                                               "the full keyword index is not whole"),
+            "a keyword model of another corpus": ({}, lambda archive: [shutil.copyfile(
+                generation(archive) / name, generation(archive, public=True) / name) for name in MODEL_FILES],
+                "the public keyword index is not whole"),
+            "a keyword model cut short": ({}, lambda archive: (generation(archive) / "vocab.index.json").write_text(
+                '{"a": '), "the full keyword index is not whole"),
+            "a CURRENT naming the folder above": ({}, lambda archive: keyword_index_path(archive).write_text(".."),
+                                                  "the full keyword index's CURRENT names no generation"),
+            "a CURRENT that is not text": ({}, lambda archive: keyword_index_path(archive).write_bytes(b"\xff\xfe"),
+                                           "the full keyword index's CURRENT names no generation"),
+            "an empty CURRENT": ({}, lambda archive: keyword_index_path(archive).write_text(""),
+                                 "the full keyword index's CURRENT names no generation"),
+            "a CURRENT naming no folder": ({}, lambda archive: keyword_index_path(archive).write_text("nothing\n"),
+                                           "the full keyword index's CURRENT names no generation"),
             "no collection": ({}, lambda archive: chromadb.PersistentClient(path=str(archive.parent / "chroma"))
                               .delete_collection(COLLECTION), "no Chroma collection"),
         }
@@ -2656,6 +2672,33 @@ class ArchiveFolderTests(unittest.TestCase):
         worktree.mkdir()
         (worktree / ".git").write_text("gitdir: ../main/.git/worktrees/w\n")
         self.assertEqual(paid.data_folders(worktree)[1], (main / "data").resolve())
+
+    def test_the_data_folder_spelled_otherwise_is_caught_as_the_filesystem_sees_it(self):
+        data = self.root / "data"
+        (data / "chroma").mkdir(parents=True)
+        spellings = {"other capitals": data.with_name("DATA"),
+                     "the firmlinked volume": Path("/System/Volumes/Data") / data.resolve().relative_to("/")}
+        for name, spelled in spellings.items():
+            with self.subTest(name):
+                if not spelled.exists():
+                    self.skipTest(f"this filesystem has no {name} spelling of {data}")
+                with self.assertRaisesRegex(Refused, "nothing may be written under"):
+                    paid.separate_folder(self.root / "own" / "eia.sqlite3", spelled / "briefing-eval", data=[data])
+                with self.assertRaisesRegex(Refused, "the archive's writer lock"):
+                    paid.separate_folder(spelled / "eia.sqlite3", self.root / "results", data=[data])
+
+    def test_a_path_into_the_data_folder_through_a_missing_folder_or_a_dangling_link_is_caught(self):
+        data = self.root / "data"
+        data.mkdir()
+        (self.root / "dangling").symlink_to(data / "new")
+        for path in (self.root / "missing" / ".." / "data" / "out", self.root / "dangling" / "out"):
+            with self.subTest(str(path)), self.assertRaisesRegex(Refused, "nothing may be written under"):
+                paid.separate_folder(self.root / "own" / "eia.sqlite3", path, data=[data])
+
+    def test_a_missing_data_folder_is_compared_without_regard_to_capitals(self):
+        with self.assertRaisesRegex(Refused, "nothing may be written under"):
+            paid.separate_folder(self.root / "own" / "eia.sqlite3", self.root / "NoData" / "x",
+                                 data=[self.root / "nodata"])
 
     def test_a_worktree_protects_its_own_and_its_main_checkouts_data_folder(self):
         main = self.root / "main"
