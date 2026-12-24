@@ -34,7 +34,7 @@ from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import COLLECTION
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from scripts.retrieval.keyword import ARCHIVE, keyword_index_path
+from scripts.retrieval.keyword import ARCHIVE, MODEL_FILES, build_keyword_index, keyword_index_path
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import public_corpus_path, public_name
 
@@ -287,6 +287,11 @@ class CauseTests(unittest.TestCase):
         self.draft["picking"]["skipped_for_money"] = [{"pick": "pick-1", "question": "Why?", "reason": "cap"}]
         self.assertEqual(self.cause(), ("selection failure", "money ran out"))
 
+    def test_a_question_the_money_ran_out_during_is_named(self):
+        self.draft["research"] = [{"pick": "pick-1", "question": "Why?", "outcome": "capped", "counts": False,
+                                   "run_id": "run-9", "error": "CapReached: the step's plan could be passed"}]
+        self.assertEqual(self.cause(), ("selection failure", "money ran out"))
+
     def test_an_entry_held_back_from_the_picking_call_is_named(self):
         self.draft["picking"]["received"]["documents"] = []
         self.draft["picking"]["screened_out"] = ["snapshot-1"]
@@ -443,6 +448,15 @@ class CauseTests(unittest.TestCase):
         self.draft.update(state="failed", failed_in="research", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
         self.assertEqual(self.cause(), ("provider failure", "research"))
+
+    def test_another_questions_outage_does_not_excuse_research_that_did_not_count(self):
+        self.draft.update(state="failed", failed_in="research",
+                          error="ResearchFailed: research for pick-2 failed: APIConnectionError: Connection error.")
+        self.draft["research"][0]["counts"] = False
+        self.draft["research"].append({"pick": "pick-2", "outcome": "failed", "counts": False, "run_id": None,
+                                       "error": "APIConnectionError: Connection error."})
+        del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
     def test_the_real_clients_errors_as_saved_are_the_providers_and_their_other_errors_are_not(self):
         import cohere.errors
@@ -1024,6 +1038,18 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("2026-06-16: capped; items lost unchecked 1 (money ran out 1)", text)
 
     def test_the_problems_a_night_reports_itself_are_in_the_report(self):
+        def unpaid(question, **options):
+            raise CapReached("the step's plan could be passed")
+
+        def models(day, kind, withheld):
+            return replace(self.models(day, kind, withheld), research=unpaid)
+        result = self.score(models_for=models)
+        [night] = [each for each in self.scores(result)["runs"]["archive"]["nights"] if each["day"] == "2026-06-16"]
+        ran_out = "the money ran out during research for pick-1: CapReached: the step's plan could be passed"
+        self.assertEqual((night["state"], night["problems"][0]), ("capped", ran_out))
+        self.assertIn(f"2026-06-16: capped; problems: {ran_out}", (result / "report.md").read_text())
+
+    def test_a_night_whose_every_question_failed_is_reported_as_failed_in_research(self):
         def down(question, **options):
             raise RuntimeError("provider down")
 
@@ -1031,9 +1057,9 @@ class RunnerTests(unittest.TestCase):
             return replace(self.models(day, kind, withheld), research=down)
         result = self.score(models_for=models)
         [night] = [each for each in self.scores(result)["runs"]["archive"]["nights"] if each["day"] == "2026-06-16"]
-        self.assertEqual(night["problems"], ["research for pick-1 failed: RuntimeError: provider down"])
-        self.assertIn("2026-06-16: nothing_researched; problems: research for pick-1 failed: RuntimeError: provider "
-                      "down.", (result / "report.md").read_text())
+        self.assertEqual(night["state"], "failed")
+        self.assertIn("the research stage failed: ResearchFailed: research for pick-1 failed: RuntimeError: provider down",
+                      (result / "report.md").read_text())
 
     def test_an_entry_with_a_wrong_fact_and_none_covered_is_wrong_and_does_not_appear(self):
         run = self.scores(self.score(judge=ScriptedJudge(wrong={"Fact 1.": "80 billion"})))["runs"]["archive"]
@@ -2087,9 +2113,7 @@ def separate_archive(root, *, full=((1, "p1"), (2, "p2")), public=((1, "p1"),), 
             db.executemany("INSERT INTO passages (id, text, snapshot_id, metadata) VALUES (?, 'text', ?, ?)",
                            [(passage, snapshot, json.dumps(meta[passage])) for snapshot, passage in rows])
             db.commit()
-        (keywords.parent / "g1").mkdir(parents=True)
-        shutil.copyfile(corpus, keywords.parent / "g1" / "passages.sqlite3")
-        keywords.write_text("g1")
+        build_keyword_index(keywords, corpus)
         chroma.create_collection(collection).add(
             ids=list(meta), embeddings=[[0.1, 0.2]] * len(meta),
             metadatas=[{"snapshot_id": each["snapshot_id"], "content_hash": each["content_hash"]}
@@ -2112,9 +2136,12 @@ class ArchiveFolderTests(unittest.TestCase):
     def test_a_folder_whose_pieces_do_not_match_its_archive_is_refused_and_says_which(self):
         import chromadb
 
-        def catalog(archive, public=False):
+        def generation(archive, public=False):
             keywords = keyword_index_path(public_name(archive) if public else archive)
-            return keywords.parent / "g1" / "passages.sqlite3"
+            return keywords.parent / keywords.read_text().strip()
+
+        def catalog(archive, public=False):
+            return generation(archive, public) / "passages.sqlite3"
 
         def change(path, sql):
             with closing(sqlite3.connect(path)) as db:
@@ -2143,6 +2170,29 @@ class ArchiveFolderTests(unittest.TestCase):
                 "1 of 2 sampled vectors of the full Chroma collection are not its corpus's passages \\(first: p2\\)"),
             "a vector too many": ({}, lambda archive: collection(archive, f"{COLLECTION}-public").add(
                 ids=["p9"], embeddings=[[0.3, 0.4]]), "public Chroma collection holds 2 vectors for 1 passages"),
+            "a keyword model missing a file": ({}, lambda archive: (generation(archive) / "params.index.json").unlink(),
+                                               "the full keyword index is not whole"),
+            "a keyword model of another corpus": ({}, lambda archive: [shutil.copyfile(
+                generation(archive) / name, generation(archive, public=True) / name) for name in MODEL_FILES],
+                "the public keyword index is not whole"),
+            "a keyword model cut short": ({}, lambda archive: (generation(archive) / "vocab.index.json").write_text(
+                '{"a": '), "the full keyword index is not whole"),
+            "a keyword array of 0 bytes": ({}, lambda archive: (generation(archive) / "data.csc.index.npy").write_bytes(
+                b""), "the full keyword index is not whole"),
+            "an empty keyword vocabulary": ({}, lambda archive: (generation(archive, public=True) / "vocab.index.json")
+                                            .write_bytes(b""), "the public keyword index is not whole"),
+            "an empty keyword catalog": ({}, lambda archive: catalog(archive).write_bytes(b""),
+                                         "the full keyword index's catalog .* cannot be read"),
+            "an empty passage corpus": ({}, lambda archive: public_corpus_path(archive).write_bytes(b""),
+                                        "the public index's passage corpus .* cannot be read"),
+            "a CURRENT naming the folder above": ({}, lambda archive: keyword_index_path(archive).write_text(".."),
+                                                  "the full keyword index's CURRENT names no generation"),
+            "a CURRENT that is not text": ({}, lambda archive: keyword_index_path(archive).write_bytes(b"\xff\xfe"),
+                                           "the full keyword index's CURRENT names no generation"),
+            "an empty CURRENT": ({}, lambda archive: keyword_index_path(archive).write_text(""),
+                                 "the full keyword index's CURRENT names no generation"),
+            "a CURRENT naming no folder": ({}, lambda archive: keyword_index_path(archive).write_text("nothing\n"),
+                                           "the full keyword index's CURRENT names no generation"),
             "no collection": ({}, lambda archive: chromadb.PersistentClient(path=str(archive.parent / "chroma"))
                               .delete_collection(COLLECTION), "no Chroma collection"),
         }
@@ -2179,6 +2229,33 @@ class ArchiveFolderTests(unittest.TestCase):
         worktree.mkdir()
         (worktree / ".git").write_text("gitdir: ../main/.git/worktrees/w\n")
         self.assertEqual(paid.data_folders(worktree)[1], (main / "data").resolve())
+
+    def test_the_data_folder_spelled_otherwise_is_caught_as_the_filesystem_sees_it(self):
+        data = self.root / "data"
+        (data / "chroma").mkdir(parents=True)
+        spellings = {"other capitals": data.with_name("DATA"),
+                     "the firmlinked volume": Path("/System/Volumes/Data") / data.resolve().relative_to("/")}
+        for name, spelled in spellings.items():
+            with self.subTest(name):
+                if not spelled.exists():
+                    self.skipTest(f"this filesystem has no {name} spelling of {data}")
+                with self.assertRaisesRegex(Refused, "nothing may be written under"):
+                    paid.separate_folder(self.root / "own" / "eia.sqlite3", spelled / "briefing-eval", data=[data])
+                with self.assertRaisesRegex(Refused, "the archive's writer lock"):
+                    paid.separate_folder(spelled / "eia.sqlite3", self.root / "results", data=[data])
+
+    def test_a_path_into_the_data_folder_through_a_missing_folder_or_a_dangling_link_is_caught(self):
+        data = self.root / "data"
+        data.mkdir()
+        (self.root / "dangling").symlink_to(data / "new")
+        for path in (self.root / "missing" / ".." / "data" / "out", self.root / "dangling" / "out"):
+            with self.subTest(str(path)), self.assertRaisesRegex(Refused, "nothing may be written under"):
+                paid.separate_folder(self.root / "own" / "eia.sqlite3", path, data=[data])
+
+    def test_a_missing_data_folder_is_compared_without_regard_to_capitals(self):
+        with self.assertRaisesRegex(Refused, "nothing may be written under"):
+            paid.separate_folder(self.root / "own" / "eia.sqlite3", self.root / "NoData" / "x",
+                                 data=[self.root / "nodata"])
 
     def test_a_worktree_protects_its_own_and_its_main_checkouts_data_folder(self):
         main = self.root / "main"

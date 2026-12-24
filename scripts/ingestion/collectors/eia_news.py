@@ -1,8 +1,9 @@
 """Collect EIA Today in Energy articles from its dated archives or current RSS feed."""
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from functools import partial
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
 
@@ -11,6 +12,8 @@ from lxml import html
 from ..common import clean_text, endpoints, links, table_rows
 
 ARTICLE = "https://www.eia.gov/todayinenergy/detail.php"
+# How long an article is read again for a correction: about ten requests a night.
+READ_AGAIN = timedelta(days=14)
 
 
 def article_url(base, href):
@@ -27,6 +30,10 @@ def day(text):
     return datetime.strptime(text, "%B %d, %Y").date()
 
 
+class NoArticles(ValueError):
+    """A year's archive that lists no article."""
+
+
 def archive_articles(read, base, year):
     doc = html.fromstring(read(f"{base}?{urlencode({'my': year})}"))
     entries = []
@@ -36,30 +43,66 @@ def archive_articles(read, base, year):
         if not url or not date_node:
             raise ValueError("Archive entry has no article ID or date")
         entries.append((day(clean_text(date_node[0])), clean_text(link), url))
-    if not entries:
-        raise ValueError(f"No article entries in the {year} archive")
+    if not any(entry[0].year == year for entry in entries):
+        raise NoArticles(f"No article entries in the {year} archive")
     return entries
 
 
-def archive_window(read, archive_url, since, until):
-    """Yield dated archive entries in the inclusive publication window."""
-    for year in range(since.year, until.year + 1):
-        for entry in archive_articles(read, archive_url, year):
-            if since <= entry[0] <= until:
+# How far into January a new year's archive may still be empty. The first article of 2026 came on 5 January.
+FIRST_ARTICLE_BY = 10
+
+
+def awaiting_first_article(run, urls, year, since):
+    """Whether an empty archive for a new year only means that EIA has published nothing in it yet: it is early January,
+    last year's archive reads as before, and the feed has no article of the new year either."""
+    if (run.until.year, run.until.month) != (year, 1) or run.until.day > FIRST_ARTICLE_BY:
+        return False
+    if since.year == year:  # otherwise it was read just before this one
+        archive_articles(run.read, urls["Backfill"], year - 1)
+    for item in feed_items(run.read, urls["Discover"]):
+        stamp = item.findtext("pubDate", "")
+        published = feed_time(stamp)
+        # The feed reaches back some weeks, so an item that omits its year and names January is of this one.
+        if published.year == year if published else " Jan " in stamp:
+            return False
+    return True
+
+
+def archive_window(run, urls, since):
+    """Yield the dated archive entries from `since` to the window's end."""
+    for year in range(since.year, run.until.year + 1):
+        try:
+            entries = archive_articles(run.read, urls["Backfill"], year)
+        except NoArticles:
+            if not awaiting_first_article(run, urls, year, since):
+                raise
+            # An empty list cannot show that nothing is missing: the next run looks at these days again.
+            run.complete_through = date(year - 1, 12, 31)
+            entries = []
+        for entry in entries:
+            if run.includes(entry[0], since):
                 yield entry
 
 
-def feed_articles(read, feed_url, archive_url):
+def feed_items(read, feed_url):
     items = ElementTree.fromstring(read(feed_url)).findall("./channel/item")
     if not items:
         raise ValueError("The RSS feed contains no items")
+    return items
+
+
+def feed_time(stamp):
+    """An RSS item's publication time, or None: some items omit the year."""
+    try:
+        return parsedate_to_datetime(stamp)
+    except ValueError:
+        return None
+
+
+def feed_articles(read, feed_url, archive_url):
     archives = {}
-    for item in items:
-        try:
-            published = parsedate_to_datetime(item.findtext("pubDate", ""))
-        except ValueError:
-            # Some RSS items omit the year. Read the date on the linked article.
-            published = None
+    for item in feed_items(read, feed_url):
+        published = feed_time(item.findtext("pubDate", ""))  # without one, the date on the linked article counts
         title = " ".join(item.findtext("title", "").split())
         url = article_url(feed_url, item.findtext("link", ""))
         if published is not None:
@@ -220,18 +263,18 @@ def legacy_metadata(raw, url):
     return eia_metadata(doc, article_body(doc), url)
 
 
-def save_articles(run, entries):
+def save_articles(run, entries, since=None):
     for published, _, url in entries:
         try:
-            raw = run.read(url)
-            run.save(parse_article(raw, url, published), raw)
+            run.page(url, partial(parse_article, url=url, expected_date=published), since=since)
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"Failed to ingest {url}: {exc}") from exc
 
 
 def collect(run):
     """Collect articles from the dated yearly archives."""
-    save_articles(run, archive_window(run.read, endpoints("eia_news")["Backfill"], run.since, run.until))
+    since = run.since_again(READ_AGAIN)
+    save_articles(run, archive_window(run, endpoints("eia_news"), since), since)
 
 
 def recent(run):

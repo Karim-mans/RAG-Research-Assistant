@@ -3,6 +3,7 @@ archive is, asks for little, and adds nothing twice."""
 
 from contextlib import closing, redirect_stdout
 from datetime import date, timedelta
+from email.message import Message
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from scripts.daily import run as daily
 from scripts.deploy import bundle
@@ -91,8 +93,9 @@ class FirstNight(unittest.TestCase):
                 before = self.sql("SELECT id, document_json FROM snapshots ORDER BY id")
                 site = Site(days_to(TONIGHT, 4) + old)
                 run = self.night(site)
-                self.assertEqual((run.added, run.processed), (8, 10))  # the newest day held is read again, for changes
-                self.assertLessEqual(len(site.requested), 12)
+                # The newest day held and the three before it are read again, for changes.
+                self.assertEqual((run.added, run.processed), (8, 16))
+                self.assertLessEqual(len(site.requested), 18)
                 self.assertEqual(self.sql("SELECT id, document_json FROM snapshots ORDER BY id")[:len(before)], before)
                 self.assertEqual(self.checkpoint(), TONIGHT.isoformat())
 
@@ -100,7 +103,7 @@ class FirstNight(unittest.TestCase):
         old = days_to(TONIGHT - timedelta(days=4), 60)
         self.archived(old, checkpoint=TONIGHT - timedelta(days=20))
         run = self.night(Site(days_to(TONIGHT, 4) + old))
-        self.assertEqual((run.added, run.processed), (8, 42))
+        self.assertEqual((run.added, run.processed), (8, 48))
 
     def test_a_long_gap_or_an_empty_archive_is_caught_up_for_two_months_at_most_and_the_gap_is_reported(self):
         self.archived(days_to(TONIGHT - timedelta(days=200), 5), checkpoint=TONIGHT - timedelta(days=200))
@@ -111,7 +114,7 @@ class FirstNight(unittest.TestCase):
         self.assertEqual(self.checkpoint(), TONIGHT.isoformat())
         self.sql("DELETE FROM snapshots")
         self.sql("DELETE FROM source_refresh_state")
-        self.assertEqual(self.night(Site(days_to(TONIGHT, 205))).added, 122)
+        self.assertEqual(self.night(Site(days_to(TONIGHT, 205))).added, 122 + 6)  # with the three days read again
 
     def test_a_night_broken_off_leaves_what_it_missed_to_the_next(self):
         """The newest articles are saved first, so the start may not be worked out from them again."""
@@ -137,12 +140,55 @@ class FirstNight(unittest.TestCase):
         with patch.object(clew, "MAX_SECONDS", -1), self.assertRaisesRegex(RuntimeError, "seconds"):
             self.night(site)
 
+    def busy_night(self, tries, retry_after=None, **limits):
+        """A night over 14 new days on a site that refuses each address until its last of `tries`. Returns (requests
+        sent, seconds waited, the error the night stopped with or None). Nothing is sent and no time passes."""
+        self.archived(days_to(TONIGHT - timedelta(days=9), 5))
+        site, sent, clock = Site(days_to(TONIGHT, 14)), [], [1000.0]
+
+        def answer(request, timeout):
+            sent.append(url := request.full_url)
+            if sent.count(url) < tries:
+                headers = Message()
+                if retry_after:
+                    headers["Retry-After"] = str(retry_after)
+                raise HTTPError(url, 503, "Service Unavailable", headers, io.BytesIO(b"busy"))
+            return io.BytesIO(site(url))
+
+        def sleep(seconds):
+            clock[0] += seconds
+        with patch("scripts.ingestion.common.urlopen", answer), patch("scripts.ingestion.common.time.sleep", sleep), \
+                patch("scripts.ingestion.common.time.monotonic", lambda: clock[0]), patch.multiple(clew, REQUEST_INTERVAL=1, **limits), \
+                patch.dict("scripts.ingestion.common._closed", clear=True):
+            try:
+                self.night(None)
+            except RuntimeError as error:
+                return len(sent), clock[0] - 1000, error
+        return len(sent), clock[0] - 1000, None
+
+    def test_a_try_again_counts_as_a_request(self):
+        sent, _, stopped = self.busy_night(tries=3, MAX_REQUESTS=8)
+        self.assertEqual(sent, 8)
+        self.assertIn("8 requests", str(stopped))
+        self.assertIn("503", str(stopped))  # what the site last said is kept
+        self.assertEqual(self.checkpoint(), (TONIGHT - timedelta(days=9)).isoformat())
+
+    def test_a_wait_that_would_pass_the_longest_run_is_not_begun(self):
+        sent, waited, stopped = self.busy_night(tries=2, retry_after=60, MAX_SECONDS=150)
+        self.assertEqual((sent, waited), (5, 120))  # two addresses waited for, the third refused and left
+        self.assertIn("150 seconds", str(stopped))
+
+    def test_a_site_that_answers_at_the_second_try_is_read_within_the_limits(self):
+        sent, _, stopped = self.busy_night(tries=2)
+        self.assertIsNone(stopped)
+        self.assertLess(sent, clew.MAX_REQUESTS)
+
     def test_a_changed_text_is_still_a_revision(self):
         old = days_to(TONIGHT, 2)
         self.archived(old)
         site = Site(old)
         site.articles = [(day, address, title, text + " Updated.") for day, address, title, text in site.articles]
-        self.assertEqual(self.night(site).added, 2)
+        self.assertEqual(self.night(site).added, 4)
 
     def test_a_local_collection_still_goes_back_to_the_coverage_start(self):
         with redirect_stdout(io.StringIO()):

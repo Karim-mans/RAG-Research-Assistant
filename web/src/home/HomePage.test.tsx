@@ -107,6 +107,8 @@ test.each([404, 500])("a site without its forecast changes (%s) still takes a qu
   openHome(status);
   await (status === 404 ? screen.findByText(/No forecast changes/) : screen.findByRole("alert"));
   expect(screen.getByLabelText("Your question")).toBeVisible();
+  // Home hands the question over to be asked at once, so its own box says that it may be listed.
+  expect(screen.getByLabelText("Your question")).toHaveAccessibleDescription(/may appear in Shared Research\. Leave out personal details\./);
   expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
 });
 

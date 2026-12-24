@@ -22,7 +22,11 @@ export function Clarify({ question, onContinue }: { question: string; onContinue
   return (
     <form className="clarify" onSubmit={submit}>
       <label htmlFor="clarify-reply">{question}</label>
-      <input id="clarify-reply" type="text" value={reply} onChange={(e) => setReply(e.target.value)} />
+      {/* The reply is public too, above the shared answer, so this says of it what the question's box says (MAY_BE_SHARED). */}
+      <p id="clarify-shared" className="may-be-shared">
+        Your reply may appear in Shared Research too. Leave out personal details.
+      </p>
+      <input id="clarify-reply" aria-describedby="clarify-shared" type="text" value={reply} onChange={(e) => setReply(e.target.value)} />
       <button type="submit" disabled={sending || !reply.trim()}>Send</button>
       <button type="button" className="link" disabled={sending} onClick={() => send(null)}>Answer without it</button>
     </form>
