@@ -3,6 +3,7 @@ transport and Cohere a client over one, so every request the models send is seen
 """
 
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -175,12 +176,14 @@ class MakeModelsTest(unittest.TestCase):
             llm = self.enterContext(patch("scripts.rag_assistant.research_agent.utils.nodes.llm"))
             llm.model_copy.return_value.bind_tools.return_value.invoke.side_effect = finish(
                 {"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"})
-            with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            # Another model set for the site's assistant is not the briefing's, whose cap is planned at ANSWER_MODEL.
+            with patch.dict(os.environ, RAG_ANSWER_MODEL="another-model"), \
+                    self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
                 saved = made.research("What happened to natural gas storage?")
         self.assertEqual(clients.call_count, 1)
         chroma.assert_called_once_with(path=str(self.index.chroma))
         self.assertEqual(chroma.return_value.get_collection.call_args.args, (self.index.collection,))
-        self.assertEqual(saved.outcome, "cited_answer")
+        self.assertEqual((saved.outcome, saved.answer_model), ("cited_answer", ANSWER_MODEL))
         self.assertEqual(saved.index, self.index.name)
         self.assertTrue(self.asked_withheld)  # the night's switch is read while it runs
         root_client = llm.model_copy.call_args.kwargs["update"]["root_client"]

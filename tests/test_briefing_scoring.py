@@ -34,6 +34,7 @@ from evals.briefing.score import RESULTS, main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
 from scripts.indexing.embeddings import COLLECTION
+from scripts.rag_assistant.research_agent.utils.models import escalation_model
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.retrieval.keyword import ARCHIVE, keyword_index_path
 from scripts.retrieval.corpus import corpus_path
@@ -2279,6 +2280,13 @@ class PaidPassTests(unittest.TestCase):
         scores = json.loads((result / "scores.json").read_text())["runs"]["archive"]
         self.assertEqual((scores["reranking"]["searches"], scores["reranking"]["failed"]), (1, 0))
         self.assertIn("- Reranking (Cohere): none of 1 searches failed.", (result / "report.md").read_text())
+
+    def test_no_night_of_a_pass_escalates_to_a_stronger_model_the_settings_name(self):
+        seen = []
+        with unittest.mock.patch.dict(os.environ, RAG_ESCALATION_MODEL="stronger-model"), \
+                unittest.mock.patch("evals.briefing.paid.score_part", lambda *_, **__: seen.append(escalation_model())):
+            self.score_paid()
+        self.assertEqual(seen, [None])
 
     def test_nights_already_paid_for_cost_only_the_judge_and_need_the_same_model_version(self):
         self.reported = {False: "gpt-6-luna-2026-05-18", True: "gpt-6-luna-2026-05-18"}

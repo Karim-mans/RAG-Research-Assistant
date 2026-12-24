@@ -67,7 +67,7 @@ def make_models(index, withheld, spend, *, transport=None, rerank_client=None, s
                 index.collection, embedding_function=article_embedder())
             assistant = research.assistant(index, MeteredCollection(collection, spend), withheld=withheld,
                                            client=client, reranker=money.briefing_reranker(spend, client=rerank_client))
-        return assistant(question, **options)
+        return assistant(question, model=ANSWER_MODEL, **options)  # whatever RAG_ANSWER_MODEL gives the site's own
 
     return Models(ANSWER_MODEL, stage(picking.MAX_OUTPUT_TOKENS), stage(writing.MAX_OUTPUT_TOKENS), ask,
                   stage(checking.CHECK_MAX_OUTPUT_TOKENS), stage(checking.REPAIR_MAX_OUTPUT_TOKENS),

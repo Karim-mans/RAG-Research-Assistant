@@ -47,7 +47,7 @@ from scripts.briefing import money, screening
 from scripts.daily.checkout import archive_lock, lock_path, writer_lock
 from scripts.daily.spend import CapReached, price
 from scripts.ingestion.storage import ROOT
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, set_escalation_model
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import archive_index, public_corpus_path, public_index
 from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, open_catalog  # its own digest of a catalog's rows
@@ -524,6 +524,7 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
     (run.saved_nights) are graded again instead of being made and paid for again, and only the others are made, by the
     model version that made those."""
     archive = Path(archive)
+    set_escalation_model(None)  # every night answers with model.json's model alone, whatever .env says
     if separate:
         if corpus is not None and Path(corpus) != corpus_path(archive):
             raise Refused(f"with --archive the corpus is the one beside the archive, not {corpus}")
