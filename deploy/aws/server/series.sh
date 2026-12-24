@@ -21,4 +21,6 @@ export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 # The compose file requires the visitor key to start the API; this container never uses it.
 export RAG_API_VISITOR_KEY=not-used-here
 
+# Publishing briefings is refused before ten trial nights, which are counted in the private store beside the archive.
+[ "$what" != briefings ] || set -- "$@" --private /srv/rag/archive/briefings
 docker compose run --rm --no-deps -T api python -m scripts.deploy "$what" "$@" --root /srv/rag/index --public /srv/public

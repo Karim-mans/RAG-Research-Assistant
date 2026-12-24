@@ -10,6 +10,7 @@ import json
 from statistics import mean
 
 from scripts.briefing.money import CAP
+from scripts.deploy.briefing_ready import COVERAGE_MINIMUM
 
 from .causes import CAUSES
 from .coverage import coverage_groups
@@ -23,8 +24,13 @@ PROVIDER_STOP = 2
 # A pass stops after this many runs in a row with a failed rerank, or after a run whose every rerank failed: the night
 # keeps the fused order, which would make a Cohere outage or a wrong key look like the briefing's weakness.
 RERANK_STOP = 2
-THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP,
-              "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP}
+# A pass stops after this many nights in a row that failed because the briefing model's own answers could not be read
+# (cut off at the output limit, not JSON): they count against the briefing, but a fault that takes every night would
+# pay for a whole pass that measures nothing else.
+UNREADABLE_STOP = 2
+THRESHOLDS = {"nightly_source_coverage_minimum": COVERAGE_MINIMUM, "nightly_source_coverage_target": 0.75,
+              "cap_usd": CAP, "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP,
+              "unreadable_stop_nights": UNREADABLE_STOP}
 
 RULES = {
     "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
@@ -36,10 +42,17 @@ RULES = {
                "covered and not all (a wrong fact beside them keeps them their credit), wrong when none is covered "
                "and any is stated wrongly, and missed when none is covered or wrong. It appears (counts for recall) "
                "when complete or partial. Facts covered counts every covered fact, in partial entries too.",
+    "judge_answers": "The judge's answers are read part by part. A wrong fact counts as wrong even when the judge named "
+                     "no item for it or did not say whether its source was wrong (then it is neither a source error "
+                     "nor a fidelity error, and is listed apart), and a finding on an item counts in whatever form it "
+                     "is written. A covered fact counts only when its whole answer can be read. A fact without a "
+                     "readable verdict is left out of the facts and counted beside the factual errors; an entry with "
+                     "none covered and such a fact is left out of recall. Every answer is saved whole.",
     "optional": "Optional entries are not graded: they neither earn nor cost anything.",
-    "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. Results from "
-                    "confirmed and estimated evidence are reported apart, and every figure gives the confirmed, "
-                    "estimated and unknown counts.",
+    "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. That includes "
+                    "a document whose own text says it was edited after the day or gives no day for the edit, also "
+                    "when the reference list does not say so. Results from confirmed and estimated evidence are "
+                    "reported apart, and every figure gives the confirmed, estimated and unknown counts.",
     "recall": "The archive run's recall is over the required entries the archive holds, the production run's over "
               "those the nightly sources hold; overall recall over every required entry is given beside each. A "
               "group with no required entry has no recall: not available, never 0% or 100%.",
@@ -80,7 +93,11 @@ RULES = {
                 "lost is left out of recall, and a missing fact it lost out of the facts (the rest of a partial entry "
                 "still counts), listed apart with the nights, questions and checks the provider failed. A pass stops "
                 f"after {PROVIDER_STOP} runs in a row that lost anything to the provider; a judge call the provider "
-                "fails stops the pass at once.",
+                "still fails after two more tries stops the pass.",
+    "unreadable": "A night that failed because the briefing model's own answers could not be read (cut off at the "
+                  "output limit, or not JSON) counts against the briefing, as any night it failed. A pass stops after "
+                  f"{UNREADABLE_STOP} such nights in a row, a run that called no model neither counting nor breaking "
+                  "the row.",
     "quiet": "On a restraint day the picking call may run and nothing after it. On an empty day there is no model "
              "call, no search, no spending and no draft. A quiet day whose night failed or was capped before it "
              "broke either rule (its picking call failed, say) is not tested, never passed.",
@@ -99,9 +116,17 @@ def counted(row):
 
 
 def judged_facts(row):
-    """The entry's graded facts, less the missing ones the provider lost."""
+    """The entry's facts with a verdict, less the missing ones the provider lost."""
     lost = set(row.get("provider_facts") or ())
-    return [each for number, each in enumerate(row["facts"] or []) if number not in lost]
+    return [each for number, each in enumerate(row["facts"] or [])
+            if number not in lost and each["verdict"] != "unreadable"]
+
+
+def unread_facts(row):
+    """How many facts of an entry the judge answered for without a verdict that could be read."""
+    if row["facts"] is None:
+        return row.get("facts_asked", 0) if row["status"] == "unreadable" else 0
+    return sum(each["verdict"] == "unreadable" for each in row["facts"])
 
 
 def appeared(status):
@@ -153,10 +178,12 @@ def source_error(fact):
 
 
 def wrong_facts(rows, as_in_source=None):
-    """"<day> <entry> fact <n>" for each wrong fact; only those the judge said were (or were not) as in the source."""
+    """"<day> <entry> fact <n>" for each wrong fact; only those the judge said were (or were not) as in the source,
+    or with `as_in_source` "unknown" those it did not say of."""
+    wanted = {None: (True, False, None), "unknown": (None,)}.get(as_in_source, (as_in_source,))
     return [f"{row['day']} {row['id']} fact {number}" for row in rows
             for number, each in enumerate(row["facts"] or [], 1)
-            if each["verdict"] == "wrong" and (as_in_source is None or source_error(each) is as_in_source)]
+            if each["verdict"] == "wrong" and each["as_in_source"] in wanted]
 
 
 def day_average(rows, group):
@@ -172,7 +199,8 @@ def run_scores(kind, results):
     news = [result for result in results if not result["quiet_test"]]
     rows = [{**entry, "day": result["day"]} for result in news for entry in result["entries"] if entry["required"]]
     own = OWN_GROUP[kind]
-    evaluable = [row for row in rows if counted(row)]
+    # An entry whose appearance could not be told keeps the verdicts that could be read, wrong facts above all.
+    evaluable = [row for row in rows if counted(row) or row["status"] == "unreadable"]
     facts = [verdict for row in evaluable for verdict in judged_facts(row)]
     items = [flag for result in news for flag in result["items"]]
     outcomes = [outcome for result in results for outcome in result["outcomes"]]
@@ -206,7 +234,7 @@ def run_scores(kind, results):
                   "missing": sum(each["verdict"] == "missing" for each in facts),
                   "wrong": sum(each["verdict"] == "wrong" for each in facts),
                   "source_errors": sum(map(source_error, facts)),
-                  "of": len(facts),
+                  "of": len(facts), "unreadable": sum(unread_facts(row) for row in rows),
                   "by_level": {level: {"covered": sum(v["verdict"] == "covered" for row in evaluable
                                                       if row["level"] == level for v in judged_facts(row)),
                                        "of": sum(len(judged_facts(row)) for row in evaluable if row["level"] == level)}
@@ -219,7 +247,8 @@ def run_scores(kind, results):
         # Fidelity to the item's own evidence, whatever the truth: never part of pass, fail or recall.
         "fidelity": {"items": len(items), "unsupported": sum(len(each["unsupported"]) for each in items),
                      "wrong_figures": sum(len(each["wrong_figures"]) for each in items),
-                     "facts_unlike_source": wrong_facts(evaluable, as_in_source=False)},
+                     "facts_unlike_source": wrong_facts(evaluable, as_in_source=False),
+                     "facts_source_unknown": wrong_facts(evaluable, as_in_source="unknown")},
         "leaks": {"outcomes_leaked": [f"{each['day']} {each['entry']}" for each in outcomes if each["grade"] == "leak"],
                   "inputs": leaks,
                   "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},

@@ -99,17 +99,19 @@ def publish(root, public, *, registry=REGISTRY):
 
 
 def withdraw(root, public):
-    """Take every publication out of reach: the pages then say the forecasts are unavailable until the next publish.
-    For when a series was switched off and its files could not all be replaced, so none stays public. Renaming needs no
-    free space; the folder is then deleted."""
-    forecasts = Path(public) / FORECASTS
+    """Take every publication and every briefing out of reach until the next publish: the pages then say the forecasts
+    are unavailable, and show no briefing. For when a series was switched off and its files could not all be replaced,
+    so none stays public. Renaming needs no free space; each folder is then deleted. The briefings' own store beside
+    the bundles is untouched."""
     with publish_lock(root):
         strip.withdraw(public)  # its headlines can state the series' figures too
         meter.withdraw(public)  # it states the daily prices
-        if forecasts.exists():
-            withdrawn = forecasts.with_name(f".withdrawn-{FORECASTS}-{time.time_ns()}")
-            forecasts.rename(withdrawn)
-            shutil.rmtree(withdrawn, ignore_errors=True)
+        for name in (FORECASTS, briefings.STORE):  # a briefing's sentences and figures state them too
+            folder = Path(public) / name
+            if folder.exists():
+                withdrawn = folder.with_name(f".withdrawn-{name}-{time.time_ns()}")
+                folder.rename(withdrawn)
+                shutil.rmtree(withdrawn, ignore_errors=True)
 
 
 def publish_lock(root):

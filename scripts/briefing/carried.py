@@ -6,7 +6,7 @@ again. So that failed nights end by themselves:
 - a story is listed again on at most AGAIN nights after its first, then given up (rule `given_up`);
 - a story whose research was answered, with nothing that counts, is not listed again (`answered_with_nothing`), nor is
   what shares an entry with it, as two picks about one development do (picking.py). A roundup is, since it holds other
-  stories too, until its nights are used up;
+  stories too, until its nights are used up, and so is a document another pick rested on without getting an answer;
 - an outlet's report of a release left out by either rule goes the same way, however new the report;
 - a list longer than picking's share of the cap can pay for is shortened to what fits (`list_too_long`): outlook changes
   first, then new values, then documents, each newest first, and of one day's an official publisher's before an
@@ -41,15 +41,19 @@ def new_ids(listing):
 
 
 def answered_with_nothing(listing, draft):
-    """The new entries of a night's list whose development its research answered, with nothing that counts."""
+    """The new entries of a night's list whose development its research answered, with nothing that counts. An official
+    document may hold two developments, each a pick of its own, so one a pick still waits to be answered on stays."""
     linked, new = picking.links(listing), new_ids(listing)
     roundups = {entry["id"] for entry in listing["documents"] if entry.get("reporting") == ROUNDUP}
     rests_on = {pick["id"]: pick["rests_on"] for pick in (draft.get("picking") or {}).get("accepted", ())}
-    reached = set()
-    for found in draft.get("research") or ():
-        if not found["counts"] and found["outcome"] not in UNANSWERED:
-            reached |= picking.reach(rests_on[found["pick"]], linked)
-    reached = (reached & new) - roundups
+    answered = {found["pick"]: found for found in draft.get("research") or () if found["outcome"] not in UNANSWERED}
+    reached, waiting = set(), set()
+    for pick, named in rests_on.items():
+        if pick not in answered:
+            waiting |= picking.reach(named, linked)
+        elif not answered[pick]["counts"]:
+            reached |= picking.reach(named, linked)
+    reached = (reached & new) - roundups - waiting
     return {each for each in new - roundups if picking.reach([each], linked) & reached}
 
 
