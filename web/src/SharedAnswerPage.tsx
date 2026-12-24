@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { fetchSharedAnswer } from "./api";
 import { AnswerView } from "./AnswerView";
 import { changePath } from "./forecast/explorerView";
+import { dayName } from "./chart/model";
 import { LoadProblem } from "./LoadProblem";
 import { ShareLink } from "./ShareLink";
 import type { SharedAnswer } from "./types";
@@ -28,6 +29,7 @@ export function SharedAnswerPage({ id }: { id: string }) {
         intro={(answer.follow_up_to ? `A follow-up to “${answer.follow_up_to}”` : "A question answered by the energy and economics research assistant.")
           + " Every claim cites its source."}
       >
+        {answer.answered_at && <p>Answered on <time dateTime={answer.answered_at}>{dayName(answer.answered_at.slice(0, 10))}</time></p>}
         {answer.figures?.length === 2 && <p><a href={changePath(answer.figures)}>See this change in the Forecast Explorer</a></p>}
         <AnswerView askId={id} answer={answer} />
         <ShareLink id={id} />

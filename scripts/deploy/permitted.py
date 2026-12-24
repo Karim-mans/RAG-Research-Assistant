@@ -13,6 +13,7 @@ from scripts.dated_events.review import read_reviewed
 from scripts.forecasts import SERIES
 from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
+from scripts.sources.permissions import permissions
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
@@ -269,6 +270,12 @@ def may_quote(allowed):
     return allowed.may_all_eia("quote")
 
 
+def figures_held(files):
+    """The registered series that these files (name to bytes) hold values of, whether or not they are switched off now."""
+    notices = permitted(files, permissions()).get(NOTICES)
+    return frozenset(each["id"] for each in json.loads(notices)["series"] if each["credit"]) if notices else frozenset()
+
+
 def _notices(index, allowed, observed, economy):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
     the last day in each file of daily or weekly values; the index knows only days that no edition's month covers.
@@ -293,9 +300,8 @@ def _notices(index, allowed, observed, economy):
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []
     for terms in allowed.terms.values():
-        shown = allowed.may("show", terms.id)
+        shown = allowed.on_pages(terms.id)
         if terms.explorer_series:
-            shown = shown and allowed.shows_observations(terms.explorer_series)
             day = observed.get(terms.id) or updated.get(terms.explorer_series, {}).get("observed_through")
         else:
             day = released.get(updated.get(terms.id, {}).get("edition"))
