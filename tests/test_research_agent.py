@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, render
 from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
 from scripts.rag_assistant.research_agent.utils.objects import Search
+from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import tools
 from scripts.retrieval.corpus import Passage, corpus_path, save_corpus
@@ -171,6 +173,12 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(searched.call_args.args[2], index.keywords)
         row = saved.to_row()
         self.assertEqual((row["index"], row["archive"]), ("public", str(index.archive.resolve())))
+        self.assertNotIn("publishers", row)  # this index serves them all
+
+    def test_a_run_records_the_publishers_its_index_serves(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved, _, _ = self.run_on(replace(keyword_fixture(root, "public"), publishers=frozenset({"ons", "eia_news"})))
+        self.assertEqual(saved.to_row()["publishers"], ["eia_news", "ons"])
 
     def test_without_an_index_the_full_index_answers_and_the_row_is_unchanged(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -368,6 +376,40 @@ class AgentTests(unittest.TestCase):
         self.assertIn("P2.1 needs an exact supporting quote", repair["error"])
         self.assertEqual(repair["available_refs"], ["P2.1"])
         self.assertIn("Gas stocks increased. [P2.1]", result.actual_answer)
+
+    def test_a_statement_whose_figure_its_source_does_not_give_is_left_out_and_counted(self):
+        self.mock_model()
+        sound = dict(statement="Gas stocks increased.", ref="P2.1", quote="gas stocks increased.")
+        wrong = dict(sound, statement="Gas stocks increased by 5%.")
+        self.invoke.side_effect = [first_search(query="gas stocks"),
+                                   response("finish_answer", claims=[sound, wrong], limitation=None)]
+        with self.assertLogs(monitoring.logger) as log:
+            result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE)
+        # The rest of the answer is kept as it is, with no second model call.
+        self.assertEqual(self.invoke.call_count, 2)
+        self.assertEqual((result.outcome, [c["statement"] for c in result.cited["claims"]]),
+                         ("cited_answer", ["Gas stocks increased."]))
+        self.assertNotIn("5%", result.actual_answer)
+        self.assertEqual(result.left_out, [{"statement": "Gas stocks increased by 5%.", "missing": ["5%"]}])
+        self.assertEqual(result.trace[-1], "Finish answer. Statements left out for a figure or date their source does not give: 1.")
+        self.assertEqual(json.loads(log.records[0].getMessage())["left_out"], 1)
+        self.assertEqual(SavedRun.from_row(result.to_row()).left_out, result.left_out)
+
+    def test_an_answer_with_no_statement_left_gets_the_one_repair(self):
+        wrong = dict(statement="Gas stocks increased by 5%.", ref="P2.1", quote="gas stocks increased.")
+        finish = [response("finish_answer", claims=[claim], limitation=None)
+                  for claim in (wrong, dict(wrong, statement="Gas stocks increased."))]
+        for replies, outcome in ((finish, "cited_answer"), ([finish[0], finish[0]], "citation_failure")):
+            with self.subTest(outcome=outcome):
+                self.mock_model()
+                self.invoke.side_effect = [first_search(query="gas stocks"), *replies]
+                result = run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE)
+                repair = json.loads(self.invoke.call_args.args[0][-1].content)
+                self.assertIn('"Gas stocks increased by 5%." lacks support for: 5%.', repair["error"])
+                self.assertEqual(result.outcome, outcome)
+                self.assertNotIn("5%", result.actual_answer)
+                self.assertEqual(result.left_out is None, outcome == "cited_answer")
+                self.assertEqual("left_out" in result.to_row(), outcome != "cited_answer")
 
     def repaired_run(self, **env):
         """A run whose first answer misquotes and whose citation repair succeeds."""

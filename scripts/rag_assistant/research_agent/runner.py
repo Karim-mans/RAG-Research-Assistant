@@ -136,7 +136,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
         detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
-        trace=answer["trace"], tool_calls=answer["tool_calls"],
+        left_out=run.left_out or None, trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=shown_figures + list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
@@ -145,7 +145,8 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         rerank_ms=round(run.rerank_ms, 2), archive=str(index.archive.resolve()) if index else None,
         index=index.name if index else None, as_of=as_of.isoformat(),
         figures=checked_figures.saved(figures), cutoff=cutoff,
-        withheld=sorted(withheld.publishers) or None, elapsed_seconds=round(perf_counter() - started, 3))
+        withheld=sorted(withheld.publishers) or None,
+        publishers=sorted(index.publishers) if index and index.publishers is not None else None, elapsed_seconds=round(perf_counter() - started, 3))
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,

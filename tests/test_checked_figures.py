@@ -21,7 +21,7 @@ from scripts.rag_assistant.graph import pipeline
 from scripts.rag_assistant.investigator_agent.utils.objects import Diagnosis
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
-from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure, OTHER_EVIDENCE, THIS_OUTLOOK
+from scripts.rag_assistant.research_agent.utils.figures import CheckedFigure, FIGURES_ONLY, OTHER_SOURCES, THIS_OUTLOOK
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.index import SearchIndex
 from tests.offline_search import PretendReranker, passage, tiny_index
@@ -49,8 +49,19 @@ def records():
             passage("eia_news", 30, 1, NEWS, published_on="2026-02-01", title="Storage draw")]
 
 
-def offline_index(root):
-    keywords, collection = tiny_index(root, records())
+def page_and_table():
+    """Page 3 of the February outlook's PDF, its table, and enough news for a search to leave the table out."""
+    page = dict(month="2026-02", published_on="2026-02-10", title="STEO February", locator="PDF p. 3")
+    return [passage("eia_steo", 22, "page-3.1", "Henry Hub spot price .......... 3.46 4.31", section="page-3",
+                    evidence_type="pdf_text", **page),
+            passage("eia_steo", 22, "page-3-table-1.1", "Series | May | June\nHenry Hub spot price | 3.46 | 4.31",
+                    section="page-3-table-1", evidence_type="pdf_table", **page),
+            *(passage("eia_news", n, 1, "Henry Hub price forecast demand", published_on="2026-02-01")
+              for n in range(100, 130))]
+
+
+def offline_index(root, passages=None):
+    keywords, collection = tiny_index(root, passages or records())
     sqlite3.connect(root / "archive.sqlite3").close()
     return SearchIndex("test", root / "archive.sqlite3", keywords, "passages", root / "chroma"), collection
 
@@ -102,10 +113,29 @@ class CheckedFigureRunTests(unittest.TestCase):
             {"statement": "Demand rose and storage fell.", "ref": "P30.1", "quote": "Cold weather in January",
              "additional_sources": [{"ref": "P22.1", "quote": "Higher expected demand"}]}])
         self.assertEqual([c["label"] for c in saved.cited["claims"]],
-                         [THIS_OUTLOOK, THIS_OUTLOOK, OTHER_EVIDENCE, OTHER_EVIDENCE, THIS_OUTLOOK])
+                         [FIGURES_ONLY, THIS_OUTLOOK, OTHER_SOURCES, OTHER_SOURCES, THIS_OUTLOOK])
         lines = saved.actual_answer.splitlines()
-        self.assertTrue(lines[2].startswith(OTHER_EVIDENCE + ": Storage was drawn down"))
+        self.assertTrue(lines[2].startswith(OTHER_SOURCES + ": Storage was drawn down"))
         self.assertNotIn("EIA stated", saved.actual_answer)
+
+    def test_a_reason_given_beside_a_figure_alone_is_not_called_the_outlooks_evidence(self):
+        saved = self.ask([{"statement": "The forecast rose to $4.31 because export terminals reopened.", "ref": "figure-2",
+                           "quote": "4.31", "table_value": True}])
+        self.assertEqual([c["label"] for c in saved.cited["claims"]], ["Cites the checked figures only"])
+        # No label calls a statement evidence: a label says what is cited, not that it gives the reason.
+        self.assertNotIn("evidence", f"{FIGURES_ONLY} {THIS_OUTLOOK} {OTHER_SOURCES}".lower())
+
+    def test_a_table_row_of_the_outlooks_own_pages_is_labelled_as_from_the_outlook(self):
+        # The row is quoted as its page prints it, so the citation moves to the page's table, which no search returned.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.index, self.collection = offline_index(root, page_and_table())
+        self.enterContext(patch("scripts.rag_assistant.research_agent.runner.rerank_passages",
+                                PretendReranker(["P22.page-3.1"])))
+        saved = self.ask([{"statement": "The February outlook puts Henry Hub at $4.31 in June.", "ref": "P22.page-3.1",
+                           "quote": "Henry Hub spot price .......... 3.46 4.31", "table_value": True}])
+        claim, = saved.cited["claims"]
+        self.assertEqual((claim["citations"][0]["ref"], claim["label"]), ("P22.page-3-table-1.1", THIS_OUTLOOK))
+        self.assertEqual(saved.passages()["P22.page-3-table-1.1"].get("reference_period"), "2026-02")
 
     def test_a_run_without_figures_is_unchanged(self):
         saved = self.ask([{"statement": "Demand rose.", "ref": "P22.1", "quote": "Higher expected demand"}], figures=None)

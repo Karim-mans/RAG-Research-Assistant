@@ -19,11 +19,12 @@ from scripts.sources.publishers import PUBLISHERS
 def answer_view(run: SavedRun) -> dict:
     """The page's answer. `kind` is answer, refusal, citation_failure, out_of_scope, declined or clarify; only an
     answer has claims. A clarify run carries the fixed clarifying question as its message and the kind of detail it
-    asks for; a run that answered with the visitor's reply carries it as detail_reply."""
+    asks for; a run that answered with the visitor's reply carries it as detail_reply. `left_out` counts the claims the
+    check of numbers, units and dates took out of the answer."""
     cited = run.cited_answer()
     claims = cited.claims if cited else []
     view = {"run_id": run.run_id, "question": run.question, **run_titles(run), "kind": _kind(run, claims),
-            "claims": [], "gap": cited.gap if cited else None, "message": None,
+            "claims": [], "gap": cited.gap if cited else None, "message": None, "left_out": len(run.left_out or ()),
             "detail_kind": run.detail_kind, "detail_reply": run.detail_reply,
             # An investigation of a forecast change states its cutoff and the checked figures it explains.
             "cutoff": run.cutoff, "figures": [_figure(f) for f in run.figures or ()]}
@@ -137,20 +138,29 @@ def shared_view(entry) -> dict | None:
     return view if view["kind"] == "answer" else None
 
 
-def may_show(run: SavedRun, withheld: frozenset[str]) -> bool:
-    """Whether a saved run's answer may be shown while these publishers' text is withheld: only if its record shows that
-    the run was given none of it, cited or not. Any text it was given can be in its words, its gap or its refusal."""
-    if not withheld:
+# Publishers that no site has ever shown. A run saved before runs recorded their publishers could read all the others.
+NEVER_PUBLIC = frozenset({"boe"})
+
+
+def may_show(run: SavedRun, withheld: frozenset[str], served: frozenset[str] | None = None) -> bool:
+    """Whether a saved run's answer may be shown while these publishers' text is withheld, and once a publisher it could
+    read is no longer among those the index serves (`served`, None: all of them): only if its record shows that the run
+    was given none of that text, cited or not. Any text it was given can be in its words, its gap or its refusal."""
+    passages = run.passages()
+    if any(passage.get("source_id") and not serves(served, passage["source_id"]) for passage in passages.values()):
+        return False
+    readable = frozenset(PUBLISHERS) - NEVER_PUBLIC if run.publishers is None else frozenset(run.publishers)
+    removed = frozenset() if served is None else readable - served
+    if not withheld and not removed:
         return True
-    if run.retry_hint and not withheld <= set(run.withheld or ()):
+    if run.retry_hint and (removed or not withheld <= set(run.withheld or ())):
         return False  # the hint may repeat what the investigator looked up, which the run does not record
     if run.model_contexts is None:
         return False
     cited = run.cited_answer()
     given = {ref for call in run.model_contexts.values() for ref in call["ordered_evidence"]}
     given |= {c["ref"] for claim in (cited.claims if cited else ()) for c in claim["citations"]}
-    passages = run.passages()
-    return given <= passages.keys() and not any(is_withheld(p, withheld) for p in passages.values())
+    return given <= passages.keys() and not any(is_withheld(p, withheld | removed) for p in passages.values())
 
 
 LISTABLE_VERDICTS = ("in_scope", "needs_detail")

@@ -30,6 +30,8 @@ from ..refusals import without_key
 
 KEY_SETTING = "EIA_API_KEY"
 MAX_ROWS = 5000  # the most the API returns for one request: about twenty years of daily prices
+# The days without a newer value after which a series has stopped, by its frequency: EIA posts a week's daily prices together.
+STOPPED_AFTER = {"daily": 14, "weekly": 21}
 LOOKBACK = timedelta(days=30)  # an older value that EIA revises is seen only by a run with an explicit --since
 
 
@@ -135,6 +137,10 @@ def collect(run):
             observations = parse(download(run.read, request, key), feed)
             run.observations += save(run.db, feed, observations, request)
             run.processed += len(observations)
+            newest, = run.db.execute("SELECT max(observed_on) FROM latest_observations WHERE series_id = ?",
+                                     (feed.series_id,)).fetchone()
+            if newest and (run.until - date.fromisoformat(newest)).days > STOPPED_AFTER[feed.frequency]:
+                run.note(f"EIA's data API has given no {feed.frequency} value of {feed.api_series} after {newest}.")
         except Exception as error:
             failed.append(f"{feed.series_id}: {error}")
     if failed:

@@ -334,14 +334,15 @@ class CommandTests(unittest.TestCase):
 
     def test_the_spend_keeps_provider_reported_usage_apart_from_unknown_costs(self):
         calls = [{"kind": "rerank", "model": "r", "cost_usd": 0.0025, "cost_source": "estimate"},
-                 {"kind": "rerank", "model": "r", "cost_usd": None, "cost_source": None},
-                 {"kind": "embedding", "model": "e", "cost_usd": 0.0000003, "cost_source": "estimate"}]
+                 {"kind": "rerank", "model": "r", "cost_usd": 0.0025, "cost_source": "estimate"},
+                 {"kind": "embedding", "model": "e", "cost_usd": 0.0000003, "cost_source": "estimate"},
+                 {"kind": "embedding", "model": "e", "cost_usd": None, "cost_source": None}]
         usage = {"searches": 3, "reranked": 2, "search_units": 1, "unreported_units": 1}
         self.assertEqual(spend(calls, usage), [
             "3 searches, 2 reranked (the rest had no passage about the series)",
-            "Rerank: 2 calls, $0.002500 priced from 1 search units Cohere reported, "
-            "1 calls reported no usage, so their cost is unknown",
-            "Embedding: 1 calls, $0.000000 priced from tokens OpenAI reported"])
+            "Rerank: 2 calls, $0.005000 priced from 1 search units Cohere reported and 1 calls it reported none for",
+            "Embedding: 2 calls, $0.000000 priced from tokens OpenAI reported, "
+            "1 calls reported no usage, so their cost is unknown"])
 
 
 if __name__ == "__main__":

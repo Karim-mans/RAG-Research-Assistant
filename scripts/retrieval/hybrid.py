@@ -14,6 +14,8 @@ from .keyword import TOKEN_OPTIONS, KeywordHit, keyword_hits, open_keyword_index
 
 CANDIDATES = 20
 RESULTS = 5
+# Up to about this many spare results, asking Chroma for them is faster than naming every other passage in the index.
+MOST_SPARE = 4_000
 
 
 @dataclass
@@ -58,6 +60,19 @@ def passage_ids(db, snapshots):
                                          (json.dumps(snapshots),))]
 
 
+def vector_scope(db, snapshots):
+    """What limits a vector search to these snapshots, as options of vector_hits: spare results when they leave out few
+    passages (older copies, usually), otherwise the IDs of the passages they hold."""
+    chosen = set(snapshots)
+    others = [key for (key,) in db.execute("SELECT snapshot_id FROM releases") if key not in chosen]
+    if len(others) < len(chosen):
+        spare, = db.execute("SELECT COUNT(*) FROM (SELECT 1 FROM passages WHERE snapshot_id IN (SELECT value FROM "
+                            "json_each(?)) LIMIT ?)", (json.dumps(others), MOST_SPARE + 1)).fetchone()
+        if spare <= MOST_SPARE:
+            return {"within": chosen, "spare": spare}
+    return {"ids": passage_ids(db, snapshots)}
+
+
 def fuse(keyword, vector, limit):
     by_id = {}
     keyword_ranks = {}
@@ -89,14 +104,15 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
     if not query.strip() or not 1 <= limit <= candidates:
         raise ValueError("Provide a question and choose 1 <= limit <= candidates.")
     filters = filters or SearchFilters()
-    ids, keyword, keyword_ms, periods = None, [], None, {}
+    keyword, keyword_ms, periods = [], None, {}
+    scope = {"source_id": filters.source_id, "without": filters.without}
     if keyword_path is not None:
         start = perf_counter()
         with open_keyword_index(keyword_path) as (model, db):
             snapshots = filters.snapshot_ids(db)
             tokens = bm25s.tokenize(query, return_ids=False, **TOKEN_OPTIONS)[0]
             keyword = keyword_hits(model, db, tokens, candidates, snapshots)
-            ids = None if snapshots is None else passage_ids(db, snapshots)
+            scope = {} if snapshots is None else vector_scope(db, snapshots)
             periods = filters.periods(reference_periods(db))
         keyword_ms = (perf_counter() - start) * 1000
     elif (filters.published_from or filters.published_through or filters.reference_months
@@ -104,8 +120,7 @@ def hybrid_search(collection, query, keyword_path, *, filters=None, candidates=C
         raise ValueError("Build the keyword index to use publication-date, reference-month, document or stand-in "
                          "filters.")
     start = perf_counter()
-    vector = vector_hits(collection, query, candidates, ids, query_embedding,
-                         source_id=filters.source_id, without=filters.without)
+    vector = vector_hits(collection, query, candidates, query_embedding=query_embedding, **scope)
     vector_ms = (perf_counter() - start) * 1000
     for hit in (*keyword, *vector):
         # The edition's reference month lives in the releases table, not in each passage's metadata.

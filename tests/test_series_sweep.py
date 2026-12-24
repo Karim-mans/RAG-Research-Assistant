@@ -4,11 +4,14 @@ versions, and the news meter's weeks. Each series gets a value no other holds, i
 a value found after the switch can only be that series'. Then a rollback to a bundle that holds the value, and the
 series switched on again. After each step the public folder passes its check (scripts/deploy/audit.py)."""
 
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.briefing import corrections, publishing
 from scripts.deploy import bundle
@@ -136,6 +139,21 @@ class SweepTests(unittest.TestCase):
             self.assertIn(name, self.everywhere(VALUES["RNGWHHD"]))
         self.assertIn(meter.FILE, self.everywhere(VALUES["RBRTE"]))
         self.assertEqual(problems(self.public, self.root), [])
+
+    def test_a_series_switched_off_on_a_full_disk_leaves_every_file_briefings_included(self):
+        value, full = VALUES["RNGWHHD"], OSError("No space left on device")
+        self.assertIn("briefings/2026-04-08.json", self.everywhere(value))
+        with patch("scripts.deploy.publish._write", side_effect=full), \
+                patch("scripts.briefing.published.write", side_effect=full), \
+                patch("scripts.news_attention.history.save", side_effect=full), \
+                self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:
+            self.run_command("series", "off", "RNGWHHD")
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(self.everywhere(value), [])
+        self.assertIn("briefings", said.getvalue())  # says what is down until it is run again
+        self.run_command("series", "off", "RNGWHHD")
+        self.assertEqual(self.everywhere(value), [])
+        self.assertTrue((self.public / "briefings" / "2026-04-08.json").is_file())  # back, without the item
 
     def test_each_series_switched_off_leaves_every_file_and_a_rollback_does_not_bring_it_back(self):
         for series in SERIES_IDS:
