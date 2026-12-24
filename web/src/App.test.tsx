@@ -178,6 +178,13 @@ test("shows the busy reply when too many questions are running", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent("Busy. Please try again shortly.");
 });
 
+test("says that a question was too long for the web server to take", async () => {
+  stubApi(vi.fn().mockReturnValue(reply(413, { status: "too_long", message: "This text is too long to send. Please shorten it." })));
+  render(<App />);
+  await ask("q");
+  expect(await screen.findByText(/too long to send/)).toBeInTheDocument();
+});
+
 test("shows a plain message when the run failed", async () => {
   const stream = eventStream();
   stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));
