@@ -134,6 +134,15 @@ export RAG_API_VISITOR_KEY=not-used-by-the-daily-run
 step="adding 4 GB of swap on the data disk (is the disk full?)"
 for file in "${swaps[@]}"; do swap_on "$file"; done
 
+step="looking at the room left on the data disk"
+needs=$(bash "$here/run-needs.sh" "$data")
+free=$(df -Pk "$data" | awk 'NR == 2 { print int($4 / 1024) }')
+if [ "$free" -lt "$needs" ]; then
+  email_text "Daily ingestion skipped: the data disk is too full" \
+    "The data disk has $free MB free at $(date -u +%H:%M) UTC and a run needs about $needs MB, most of it to build the new index beside the served one, so the daily run did not start. The site was not interrupted and keeps its present index. No run starts until there is room: docs/aws.md, \"When a disk is getting full\"."
+  exit 2
+fi
+
 step="preparing the run"
 alert=$data/archive/.daily-alert.txt  # /srv/rag/archive/.daily-alert.txt in the container
 rm -f "$alert"

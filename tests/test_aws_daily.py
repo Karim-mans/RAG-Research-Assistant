@@ -76,6 +76,10 @@ grep -qxF "$1" "$FAKE/swaps" || exit 1
 mv "$FAKE/swaps.new" "$FAKE/swaps"
 '''
 FAKE_MKSWAP = LOGGER + 'echo swap > "$1"\n'
+# The data disk has as many MB free as $FAKE/free says; without the file, plenty.
+FAKE_DF = LOGGER + r'''echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/nvme1n1 41152736 1 $(( $(cat "$FAKE/free" 2>/dev/null || echo 20000) * 1024 )) 1% /data"
+'''
 
 
 class ServerScripts(unittest.TestCase):
@@ -90,7 +94,7 @@ class ServerScripts(unittest.TestCase):
         (self.fake / "swaps").touch()
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
         tools |= {"flock": LOGGER, "swapon": FAKE_SWAPON, "swapoff": FAKE_SWAPOFF, "mkswap": FAKE_MKSWAP}
-        tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE}
+        tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE, "df": FAKE_DF}
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
@@ -247,6 +251,55 @@ class DailyScriptTests(ServerScripts):
                 self.assertEqual(self.swaps(), [])
         (self.fake / "disk-full").unlink()
         self.assertEqual(self.run_daily(0).returncode, 0)
+
+    def fill(self, name, megabytes):
+        path = self.data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * megabytes * 2**20)
+
+    def assert_needs(self, megabytes):
+        """The run starts with this much free, give or take 5 MB, and with less it does not."""
+        for free, starts in ((megabytes - 5, False), (megabytes + 5, True)):
+            with self.subTest(free=free):
+                (self.fake / "free").write_text(str(free))
+                (self.fake / "log").unlink(missing_ok=True)
+                result = self.run_daily(0)
+                self.assertEqual((result.returncode, "systemctl restart rag-assistant" in self.log()),
+                                 (0, True) if starts else (2, False), result.stderr)
+
+    def test_a_run_whose_new_index_would_not_fit_does_not_start(self):
+        self.fill("index/bundles/v1/chroma/chroma.sqlite3", 10)
+        self.fill("index/bundles/v1/corpus.sqlite3", 10)
+        self.fill("index/bundles/v0/corpus.sqlite3", 10)  # the bundle before: there already, so no part of the need
+        (self.data / "index/current").symlink_to("bundles/v1")
+        self.fill("chroma/chroma.sqlite3", 20)
+        self.fill("chroma/0a1b/data_level0.bin", 10)  # only the store's database is copied a second time
+        self.assert_needs(540)  # the served bundle, that database, and 500 for the night
+
+        (self.fake / "log").unlink()
+        (self.fake / "free").write_text("400")
+        self.assertEqual(self.run_daily(0).returncode, 2)
+        (email,) = self.emails()
+        self.assertIn("--subject Daily ingestion skipped: the data disk is too full", email)
+        text = (self.fake / "last-email").read_text()
+        self.assertRegex(text, r"has 400 MB free at .* a run needs about 54\d MB")
+        self.assertTrue("\n### When a disk is getting full\n" in (SERVER.parents[2] / "docs/aws.md").read_text())
+        self.assertIn("When a disk is getting full", text)
+        self.assertFalse([line for line in self.log() if line.startswith("docker")])  # the site was never touched
+        self.assertEqual(self.swaps(), [])
+        self.assertFalse((self.root / "daily.pid").exists())
+        self.assertTrue(self.ended.exists())  # Karim has been told, so the morning's check need not say it again
+
+    def test_what_a_killed_run_left_staged_does_not_keep_the_next_ones_from_starting(self):
+        self.fill("index/bundles/v1/corpus.sqlite3", 20)
+        (self.data / "index/current").symlink_to("bundles/v1")
+        self.fill("chroma/chroma.sqlite3", 20)
+        self.fill("index/.staging-a/corpus.sqlite3", 15)
+        self.fill("index/.staging-b/chroma-full/chroma.sqlite3", 15)
+        self.assert_needs(510)  # the next run deletes both before it needs the room
+
+    def test_a_server_with_no_index_yet_can_run(self):
+        self.assert_needs(500)
 
     def swaps(self, moment="swaps"):
         return [Path(line).name for line in (self.fake / moment).read_text().splitlines()]
