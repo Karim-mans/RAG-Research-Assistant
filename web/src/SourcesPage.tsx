@@ -3,6 +3,7 @@ import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
 import { LoadProblem } from "./LoadProblem";
+import { Part } from "./Part";
 import type { Source, SourcesResponse } from "./types";
 
 const SEARCH: Record<NonNullable<Source["search"]>, string> = {
@@ -23,34 +24,46 @@ export function SourcesPage() {
     <RecordPage title="Sources" intro="This independent project is free to use and not endorsed by any publisher listed here. Check the original release before relying on a figure.">
       {error !== null && <LoadProblem error={error} otherwise="The list of sources could not be loaded. Please try again later." />}
       {!report && error === null && <p role="status">Loading sources…</p>}
-      {report && <Update run={report.last_run} />}
-      {report && <ForecastDates report={report} />}
-      {report && (
-        <ul className="sources">
-          {report.sources.map((source) => (
-            <li key={source.id} aria-label={source.publisher}>
-              <h2>{source.publisher}</h2>
-              {source.not_shown && source.not_shown.length > 0 &&
-                <p><strong>Not shown at the moment: {source.not_shown.join("; ")}</strong></p>}
-              {source.shown && source.shown.length > 0 && <p>On the pages: {source.shown.join(" and ")}</p>}
-              {source.search && <p>Research Assistant: {SEARCH[source.search]}</p>}
-              {/* Both dates are of documents in the archive, which a source of figures or headlines alone has none of. */}
-              {source.search !== "no" && <>
-                <p>Latest release: {source.latest_release ? longDate(source.latest_release) : "none yet"}</p>
-                <p>Checked through: {source.collected_through ? longDate(source.collected_through) : "none yet"}</p>
-              </>}
-              <p>Licence: {source.licence ?? "not recorded"}</p>
-              {source.credit && <p className="credit">{source.credit}</p>}
-              {source.terms_url && (
-                <a href={source.terms_url} target="_blank" rel="noopener noreferrer">
-                  Terms of reuse
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {report && <Part name="How the last nightly update went"><Update run={report.last_run} /></Part>}
+      {report && <Part name="The dates of the forecast data"><ForecastDates report={report} /></Part>}
+      {report && <Part name="The list of sources"><SourceList sources={report.sources} /></Part>}
     </RecordPage>
+  );
+}
+
+function SourceList({ sources }: { sources: Source[] }) {
+  return (
+    <ul className="sources">
+      {sources.map((source) => (
+        <li key={source.id} aria-label={source.publisher}>
+          <h2>{source.publisher}</h2>
+          <Part name="The details of this source"><Facts source={source} /></Part>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Facts({ source }: { source: Source }) {
+  return (
+    <>
+      {source.not_shown && source.not_shown.length > 0 &&
+        <p><strong>Not shown at the moment: {source.not_shown.join("; ")}</strong></p>}
+      {source.shown && source.shown.length > 0 && <p>On the pages: {source.shown.join(" and ")}</p>}
+      {source.search && <p>Research Assistant: {SEARCH[source.search]}</p>}
+      {/* Both dates are of documents in the archive, which a source of figures or headlines alone has none of. */}
+      {source.search !== "no" && <>
+        <p>Latest release: {source.latest_release ? longDate(source.latest_release) : "none yet"}</p>
+        <p>Checked through: {source.collected_through ? longDate(source.collected_through) : "none yet"}</p>
+      </>}
+      <p>Licence: {source.licence ?? "not recorded"}</p>
+      {source.credit && <p className="credit">{source.credit}</p>}
+      {source.terms_url && (
+        <a href={source.terms_url} target="_blank" rel="noopener noreferrer">
+          Terms of reuse
+        </a>
+      )}
+    </>
   );
 }
 

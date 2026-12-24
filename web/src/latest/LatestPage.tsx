@@ -4,6 +4,7 @@ import { dayName, monthName } from "../chart/model";
 import { useInvestigations, type Investigations } from "../forecast/investigations";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import type { Value, YearlyChange } from "../forecast/types";
+import { Part } from "../Part";
 import { SectionDate } from "../SectionDate";
 import { useFeed } from "../publication";
 import { Explanation } from "./Explanation";
@@ -122,10 +123,6 @@ export function Status({ state, label }: { state: string; label: string }) {
 }
 
 export function LatestPage() {
-  const moves = useCards();
-  const investigations = useInvestigations();
-  const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
-  const today = new Date().toISOString().slice(0, 10);
   return (
     <main className="ledger latest">
       <header className="band">
@@ -136,41 +133,71 @@ export function LatestPage() {
         <div className="jump"><a href="#moves">Forecast changes</a><a href="#documents">New documents</a></div>
         <section id="moves">
           <h2>Forecast changes</h2>
-          {typeof moves === "string" ? <Status state={moves} label="forecast changes" /> : <>
-            <SectionDate section="forecast_changes" built={moves.data.built_at} />
-            <Withheld names={moves.data.withheld} />
-            {!moves.data.cards.length ? !moves.data.withheld && <p>No annual changes above 2% in this outlook.</p> :
-              <div className="move-grid">{moves.data.cards.map(card =>
-                <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && moves.data.built_at.startsWith(today)} />
-              )}</div>}
-          </>}
+          <Part name="The forecast changes"><Moves /></Part>
         </section>
         <section id="documents">
           <h2>New documents</h2>
-          {typeof docs === "string" ? <Status state={docs} label="new documents" /> : <>
-            {docs.data.publishers.length > 0 && docs.data.collected_on === today &&
-              <p className="stamp"><strong>New today</strong></p>}
-            {/* The list is one night's arrivals, so the date of an empty one is not that of a change. */}
-            <SectionDate section="new_documents" built={docs.data.publishers.length ? docs.data.collected_on : null}
-              hidden={Boolean(docs.data.withheld) && !docs.data.publishers.length} />
-            {docs.data.withheld && <p role="status">New documents from {docs.data.withheld.join(", ")} are not shown on this site at present.</p>}
-            {!docs.data.publishers.length && !docs.data.withheld && <p>No new documents in this run.</p>}
-            {docs.data.publishers.map(group => (
-              <section className="document-publisher" key={group.id}>
-                <h3>{group.publisher}</h3>
-                {group.documents.map((doc, i) => (
-                  <article key={i}>
-                    <div className="stamp">{doc.published_on ? "Published " + dayName(doc.published_on) : "Publication date unknown"}</div>
-                    <a href={doc.url}>{doc.title} ↗</a>
-                    {doc.summary && <p><b>AI summary</b> · {doc.summary}</p>}
-                  </article>
-                ))}
-                <small>{group.credit}</small>
-              </section>
-            ))}
-          </>}
+          <Part name="The new documents"><NewDocuments /></Part>
         </section>
       </div>
     </main>
+  );
+}
+
+function Moves() {
+  const moves = useCards();
+  const investigations = useInvestigations();
+  if (typeof moves === "string") return <Status state={moves} label="forecast changes" />;
+  const { built_at, cards, withheld } = moves.data;
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <>
+      <SectionDate section="forecast_changes" built={built_at} />
+      <Withheld names={withheld} />
+      {!cards.length ? !withheld && <p>No annual changes above 2% in this outlook.</p> :
+        <div className="move-grid">{cards.map(card => (
+          <Part key={card.id} name="This change">
+            <Move card={card} investigations={investigations} fresh={card.new_today && built_at.startsWith(today)} />
+          </Part>
+        ))}</div>}
+    </>
+  );
+}
+
+function NewDocuments() {
+  const docs = useFeed<Documents>("documents.json", "new-documents/1", "publishers", "collected_on");
+  if (typeof docs === "string") return <Status state={docs} label="new documents" />;
+  const { collected_on, publishers, withheld } = docs.data;
+  return (
+    <>
+      {publishers.length > 0 && collected_on === new Date().toISOString().slice(0, 10) &&
+        <p className="stamp"><strong>New today</strong></p>}
+      {/* The list is one night's arrivals, so the date of an empty one is not that of a change. */}
+      <SectionDate section="new_documents" built={publishers.length ? collected_on : null}
+        hidden={Boolean(withheld) && !publishers.length} />
+      {withheld && <p role="status">New documents from {withheld.join(", ")} are not shown on this site at present.</p>}
+      {!publishers.length && !withheld && <p>No new documents in this run.</p>}
+      {publishers.map(group => (
+        <section className="document-publisher" key={group.id}>
+          <h3>{group.publisher}</h3>
+          <Part name="This publisher’s documents"><PublisherDocuments {...group} /></Part>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function PublisherDocuments({ documents, credit }: Documents["publishers"][number]) {
+  return (
+    <>
+      {documents.map((doc, i) => (
+        <article key={i}>
+          <div className="stamp">{doc.published_on ? "Published " + dayName(doc.published_on) : "Publication date unknown"}</div>
+          <a href={doc.url}>{doc.title} ↗</a>
+          {doc.summary && <p><b>AI summary</b> · {doc.summary}</p>}
+        </article>
+      ))}
+      <small>{credit}</small>
+    </>
   );
 }

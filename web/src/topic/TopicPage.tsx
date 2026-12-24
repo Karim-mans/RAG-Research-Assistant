@@ -14,6 +14,7 @@ import { OBSERVATION_SCOPE } from "../forecast/observations";
 import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
 import { LatestBriefing } from "../briefing/LatestBriefing";
 import { News } from "../news/News";
+import { Part } from "../Part";
 import { usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
 import { SectionDate } from "../SectionDate";
@@ -55,15 +56,17 @@ function missingRecent({ label, shown, credit }: SeriesNotice) {
 /** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
 async function readSeries(topic: Topic, load: Load): Promise<Read> {
   const [index, notices] = await Promise.all([load("index.json") as Promise<ForecastIndex>, readNotices(load)]);
-  const read = await Promise.all(topic.series.map(async (id) => {
+  const readOne = async (id: string) => {
     const entry = index.series.find((s) => s.id === id);
     if (!entry || isOff(notices, id)) return [];
     const notice = notices.find((n) => n.explorer_series === id);
     const [file, recent] = await Promise.all([
       load(entry.file).catch(() => null) as Promise<ForecastSeriesFile | null>, readRecent(notice, load)]);
-    const edition = file?.editions.find((e) => e.edition === file.updated.edition);
+    const edition = file?.series.id === id ? file.editions.find((e) => e.edition === file.updated.edition) : undefined;
     return file && edition ? [{ file, edition, recent, withoutRecent: notice && !recent ? missingRecent(notice) : undefined }] : [];
-  }));
+  };
+  // A damaged file costs the page its own series, like one that is missing.
+  const read = await Promise.all(topic.series.map((id) => readOne(id).catch(() => [])));
   return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label),
     built: index.built_at };
 }
@@ -91,14 +94,18 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
       topic={topic}
       charts={<>
         <SectionDate section="explorer" built={built} />
-        {shown.map((series) => <SeriesChart key={series.file.series.id} {...series} />)}
+        {shown.map((series) => (
+          <Part key={series.file.series.id} name={series.file.series.label}><SeriesChart {...series} /></Part>
+        ))}
         {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
         <NewsMeter series={topic.series} />
       </>}
       briefing={<LatestBriefing topic={topic.news} />}
       news={<News topic={topic.news} />}
-      accuracy={shown.map(({ file }) => <SeriesAccuracy key={file.series.id} file={file} />)}
+      accuracy={shown.map(({ file }) => (
+        <Part key={file.series.id} name={`The accuracy of past forecasts: ${file.series.label}`}><SeriesAccuracy file={file} /></Part>
+      ))}
       headlines={<Headlines />}
     />
   );
