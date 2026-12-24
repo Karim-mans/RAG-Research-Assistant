@@ -79,6 +79,8 @@ class ScopeCheckRunTests(unittest.TestCase):
             saved = self.ask(lambda question: release.wait(5) and {"verdict": "out_of_scope"}, "How did gas stocks change?")
         self.assertEqual(saved.outcome, "cited_answer")
         self.assertEqual(saved.scope_check["verdict"], "timed_out")
+        # Its answer may still come and be billed, so it is counted at the most it can cost.
+        self.assertEqual([call["cost_usd"] for call in saved.model_call_log], [None, question_checks.UNREAD_CHECK_USD, None])
 
     def test_the_check_does_not_delay_the_first_search(self):
         # The check is held until the search has run: if the search waited for it, this run would time out.

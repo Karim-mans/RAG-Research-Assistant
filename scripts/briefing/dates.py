@@ -34,9 +34,14 @@ def has_month(month, support):
 
 
 # Dates with a day: "December 5", "5 December", "December 5, 2026" and ISO "2026-12-05". A sentence's dated day must be
-# a dated day of its support, so a day is never read as an amount, nor an amount as a day.
+# a dated day of its support, so a day is never read as an amount, nor an amount as a day: a number right after a month
+# is no day when it goes on ("March 3.5%") or counts something ("the March 5 year average", as wording.py writes
+# "five-year"), while "December 5 day-ahead prices" still gives a day.
 _MONTH_WORD = rf"(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\.?"
-_DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (?P<year>\d{{4}})\b)?"),
+_NO_COUNT = (r"(?![.,]\d| ?%| (?:percentage points?|basis points?|cents?|pence|thousand|million|billion|trillion|years?|"
+             r"months?|weeks?|days?|hours?|MMBtu|[kMGT]Wh?|[BT]cf)\b(?!-| ahead\b))")
+_DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b{_NO_COUNT}"
+                         r"(?:,? (?P<year>\d{4})\b)?"),
               re.compile(rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?P<month>{_MONTH_WORD})(?: (?P<year>\d{{4}})\b)?"))
 # Only months 01 to 12 are months: a season such as "2025-26" is two years, not month 26.
 _MONTH_NUMBER = r"(?P<month>0[1-9]|1[0-2])"

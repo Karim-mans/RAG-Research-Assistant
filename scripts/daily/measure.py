@@ -1,7 +1,8 @@
-"""What each step of the daily run took: its time, its peak memory and swap, and the least memory the machine had left.
+"""What each step of the daily run took: its time, its peak memory and swap, and the least memory and disk space left.
 
 The server is the limit that matters: when its memory and swap run out, the kernel kills the run. The process's own
-figures show which step needs the memory, and the machine's shows how close that step came to the limit.
+figures show which step needs the memory, and the machine's shows how close that step came to the limit. The disk is the
+other limit: a run builds the new index beside the served one.
 
 A thread samples the figures while the step runs, so a peak shorter than SAMPLE_SECONDS can be missed; for memory the
 kernel's own high-water mark also counts, which misses none that set a new record for the run. A figure this system
@@ -11,6 +12,7 @@ does not report stays None with the reason beside it, never zero, and nothing he
 from contextlib import contextmanager
 from pathlib import Path
 import resource
+import shutil
 import sys
 from threading import Event, Thread
 from time import perf_counter
@@ -20,7 +22,7 @@ import psutil
 SAMPLE_SECONDS = 0.5
 LINUX = sys.platform == "linux"
 # What `measured` adds to a step's entry.
-MEASUREMENTS = ("seconds", "peak_memory_bytes", "peak_swap_bytes", "least_free_bytes", "unread")
+MEASUREMENTS = ("seconds", "peak_memory_bytes", "peak_swap_bytes", "least_free_bytes", "least_disk_bytes", "unread")
 
 
 class NotReported(Exception):
@@ -66,14 +68,18 @@ def machine():
 class Sampler:
     """Keeps the worst value seen of each figure, and why one could not be read."""
 
-    def __init__(self):
+    def __init__(self, folder):
+        self.folder = folder
         self.worst = {}
         self.unread = {}
         self.stop = Event()
 
+    def disk_free(self):
+        return shutil.disk_usage(self.folder).free
+
     def sample(self):
         for name, read, pick in (("peak_memory_bytes", process_memory, max), ("peak_swap_bytes", process_swap, max),
-                                 ("least_free_bytes", machine_free, min)):
+                                 ("least_free_bytes", machine_free, min), ("least_disk_bytes", self.disk_free, min)):
             try:
                 value = read()
             except NotReported as error:
@@ -93,9 +99,10 @@ class Sampler:
 
 
 @contextmanager
-def measured(entry):
-    """Add to a step's entry how long the block took and its figures, also when the block raises."""
-    sampler, thread = Sampler(), None
+def measured(entry, folder):
+    """Add to a step's entry how long the block took and its figures, also when the block raises. The disk is the one
+    that holds the folder."""
+    sampler, thread = Sampler(folder), None
     started, high_before = perf_counter(), high_water()
     sampler.sample()
     try:
