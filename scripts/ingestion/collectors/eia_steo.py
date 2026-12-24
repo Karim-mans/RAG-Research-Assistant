@@ -6,16 +6,19 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 
 from ..common import clean_text, endpoints, parse_html
+from ..evidence import Unreadable, file_id, prepared_files
 
 
 def collect(run):
     archive = endpoints("eia_steo")["Discover and backfill"]
     raw = run.read(archive)
     run.asset("eia_steo", "archive", archive, raw, Path("eia_steo/archive"), "outlook.php")
-    # A workbook and report can be linked on different days under the original release date.
-    saved = set(run.db.execute(
-        "SELECT metadata_json->>'$.edition', url FROM source_assets WHERE source_id='eia_steo' "
-        "AND kind IN ('report','workbook')"))
+    # A workbook and report can be linked on different days under the original release date. One that was saved but could
+    # never be read is asked for again.
+    prepared = prepared_files(run.db)
+    saved = {(edition, url) for edition, url, digest in run.db.execute(
+        "SELECT metadata_json->>'$.edition', url, sha256 FROM source_assets WHERE source_id='eia_steo' "
+        "AND kind IN ('report','workbook')") if file_id("eia_steo", url, digest) in prepared}
     found = 0
     for row in parse_html(raw).xpath("//tr[td]"):
         cells = row.xpath("./td")
@@ -48,8 +51,14 @@ def collect(run):
                     continue
                 if kind == "report" and not data.startswith(b"%PDF"):
                     raise ValueError(f"Expected STEO report PDF: {url}")
-                run.asset("eia_steo", kind, url, data, Path("eia_steo") / edition, name,
-                          edition=edition, released_on=str(day))
+                try:
+                    run.asset("eia_steo", kind, url, data, Path("eia_steo") / edition, name,
+                              edition=edition, released_on=str(day))
+                except Unreadable as error:
+                    if kind != "notice":
+                        raise
+                    print(f"STEO notice for {edition} left out. {error}")
+                    continue
                 edition_files += 1
         if not earlier and not edition_files:
             raise ValueError(f"No files linked for STEO edition {edition}")
