@@ -439,6 +439,15 @@ class MeteredCallsTest(unittest.TestCase):
             explanations.metered_reranker(spend)("query", {"P1.1": "text"}, top_n=1)
         self.assertAlmostEqual(spend.spent, unit)  # settled at what was billed
 
+    def test_a_search_keeps_its_reservation_unless_a_real_count_was_billed(self):
+        """A search that was sent was billed, so a count under one, or none, or no number, is not what it cost."""
+        unit = explanations.usd_per_search()
+        for units in (None, 0, 0.4, -1, float("nan"), float("inf"), "1"):
+            spend = self.spend(0.25)
+            with self.subTest(units), patch("scripts.daily.explanations.rerank_passages", return_value=(["P1.1"], units)):
+                explanations.metered_reranker(spend)("query", {"P1.1": "text"}, top_n=1)
+                self.assertAlmostEqual(spend.spent, 3 * unit)
+
     def test_a_query_embedding_reserves_every_attempt_its_client_may_retry(self):
         spend = self.spend(0.25)
         reserved = []
