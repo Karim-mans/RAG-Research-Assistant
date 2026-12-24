@@ -26,9 +26,12 @@ test("names the companies a question goes to, and what they are not sent", () =>
   expect(page).toHaveTextContent(/sends neither company your visitor ID or your IP address/i);
 });
 
-test("says how long the companies keep what they receive, or where they say it", () => {
+test("says how long the companies keep what they receive, where they say it, and the site's own setting", () => {
   render(<PrivacyPage />);
-  expect(screen.getByRole("main")).toHaveTextContent(/OpenAI keeps what it receives for up to 30 days, or longer/i);
+  const page = screen.getByRole("main");
+  expect(page).toHaveTextContent(/OpenAI keeps what it receives for up to 30 days, or longer/i);
+  expect(page).toHaveTextContent(/Cohere deletes what it logs after 30 days, unless the law or a contract requires it to keep it, or the use is flagged/i);
+  expect(page).toHaveTextContent(/the site has switched off the use of its data to train Cohere’s models/i);
   expect(screen.getByRole("link", { name: "OpenAI’s data controls" }))
     .toHaveAttribute("href", "https://developers.openai.com/api/docs/guides/your-data");
   expect(screen.getByRole("link", { name: "Cohere’s data commitments" }))

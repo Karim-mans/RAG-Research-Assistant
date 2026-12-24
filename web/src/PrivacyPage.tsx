@@ -29,8 +29,11 @@ export function PrivacyPage() {
       </p>
       <p>
         By default, OpenAI keeps what it receives for up to 30 days, or longer where the law or safety requires it. Cohere
-        says on its own page how long it keeps what it receives, and when it may train its models on it.
+        deletes what it logs after 30 days, unless the law or a contract requires it to keep it, or the use is flagged as
+        possibly breaking its terms.
       </p>
+      {/* The dashboard setting of the account that COHERE_API_KEY belongs to: check it again before changing accounts. */}
+      <p>In the settings of its Cohere account, the site has switched off the use of its data to train Cohere’s models.</p>
       <p><a href="https://developers.openai.com/api/docs/guides/your-data">OpenAI’s data controls</a></p>
       <p><a href="https://cohere.com/enterprise-data-commitments">Cohere’s data commitments</a></p>
       <h2>Visitor IDs</h2>
