@@ -83,7 +83,7 @@ One chart style for the whole site.
 
 Forecast and outcome are close in lightness, so they always differ in line style too (dashed and thin against solid and thick).
 
-- Axes: horizontal grid lines only, in `--rule`; units on the value axis ("$2", "$4"); month labels in short form ("Jan 2026"), fewer on phones.
+- Axes: horizontal grid lines only, in `--rule`; units on the value axis ("$2", "$4"); month labels in short form ("Jan 2026"), fewer on phones and over long ranges, so that no two touch.
 - Callouts: one per chart at most, a 1 px leader line and a 15 px semibold label, placed in clear space.
 - A legend sits under the chart as short line samples with words; where space allows, label lines in place instead.
 - Tooltip: a small `--panel` box with a `--rule` border and 2 px corners, beside the nearest point and never under the finger: month, value with unit, and the mark's name ("Forecast, Feb 2026 edition").
