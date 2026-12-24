@@ -164,9 +164,11 @@ def accuracy_lines(run):
                  [each + (" (source error)" if each in wrong["source_errors"] else "")
                   for each in wrong["wrong_facts"]])
              + f"; source errors among them (the briefing repeated a source that was wrong): "
-             f"{len(wrong['source_errors'])}.",
+             f"{len(wrong['source_errors'])}; facts the judge's answer could not be read for, so any error there is "
+             f"not counted: {run['facts'].get('unreadable', 0)}.",
              f"- Corrections and source errors graded fail: {len(wrong['outcomes_failed'])}"
-             + listed(wrong["outcomes_failed"]) + "."]
+             + listed(wrong["outcomes_failed"]) + "; the judge's answer unreadable: "
+             + f"{sum(each['grade'] == 'unreadable' for each in run['outcomes'])}."]
     lines += [outcome_line(each) for each in run["outcomes"] if each["grade"] != "leak"]
     return lines
 
@@ -178,9 +180,11 @@ def fidelity_lines(run):
             f"- Items checked against their own claims, figures and quotes: {fidelity['items']}; unsupported "
             f"statements {fidelity['unsupported']}, figures unlike the item's own {fidelity['wrong_figures']}, wrong "
             f"facts not stated as the item's source did {len(fidelity['facts_unlike_source'])}"
-            + listed(fidelity["facts_unlike_source"]) + "."] + (
-        [f"- Items the judge's answer could not be read for: {'; '.join(run['items_unreadable'])}."]
-        if run.get("items_unreadable") else [])
+            + listed(fidelity["facts_unlike_source"]) + (
+                f"; wrong facts the judge did not compare with their source {len(unknown)}{listed(unknown)}"
+                if (unknown := fidelity.get("facts_source_unknown")) else "") + "."] + (
+        ["- What could not be read of the judge's checks, so any error there is not counted: "
+         + "; ".join(run["items_unreadable"]) + "."] if run.get("items_unreadable") else [])
 
 
 def leakage_lines(run, production):

@@ -41,6 +41,12 @@ RULES = {
                "covered and not all (a wrong fact beside them keeps them their credit), wrong when none is covered "
                "and any is stated wrongly, and missed when none is covered or wrong. It appears (counts for recall) "
                "when complete or partial. Facts covered counts every covered fact, in partial entries too.",
+    "judge_answers": "The judge's answers are read part by part. A wrong fact counts as wrong even when the judge named "
+                     "no item for it or did not say whether its source was wrong (then it is neither a source error "
+                     "nor a fidelity error, and is listed apart), and a finding on an item counts in whatever form it "
+                     "is written. A covered fact counts only when its whole answer can be read. A fact without a "
+                     "readable verdict is left out of the facts and counted beside the factual errors; an entry with "
+                     "none covered and such a fact is left out of recall. Every answer is saved whole.",
     "optional": "Optional entries are not graded: they neither earn nor cost anything.",
     "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. Results from "
                     "confirmed and estimated evidence are reported apart, and every figure gives the confirmed, "
@@ -108,9 +114,17 @@ def counted(row):
 
 
 def judged_facts(row):
-    """The entry's graded facts, less the missing ones the provider lost."""
+    """The entry's facts with a verdict, less the missing ones the provider lost."""
     lost = set(row.get("provider_facts") or ())
-    return [each for number, each in enumerate(row["facts"] or []) if number not in lost]
+    return [each for number, each in enumerate(row["facts"] or [])
+            if number not in lost and each["verdict"] != "unreadable"]
+
+
+def unread_facts(row):
+    """How many facts of an entry the judge answered for without a verdict that could be read."""
+    if row["facts"] is None:
+        return row.get("facts_asked", 0) if row["status"] == "unreadable" else 0
+    return sum(each["verdict"] == "unreadable" for each in row["facts"])
 
 
 def appeared(status):
@@ -162,10 +176,12 @@ def source_error(fact):
 
 
 def wrong_facts(rows, as_in_source=None):
-    """"<day> <entry> fact <n>" for each wrong fact; only those the judge said were (or were not) as in the source."""
+    """"<day> <entry> fact <n>" for each wrong fact; only those the judge said were (or were not) as in the source,
+    or with `as_in_source` "unknown" those it did not say of."""
+    wanted = {None: (True, False, None), "unknown": (None,)}.get(as_in_source, (as_in_source,))
     return [f"{row['day']} {row['id']} fact {number}" for row in rows
             for number, each in enumerate(row["facts"] or [], 1)
-            if each["verdict"] == "wrong" and (as_in_source is None or source_error(each) is as_in_source)]
+            if each["verdict"] == "wrong" and each["as_in_source"] in wanted]
 
 
 def day_average(rows, group):
@@ -181,7 +197,8 @@ def run_scores(kind, results):
     news = [result for result in results if not result["quiet_test"]]
     rows = [{**entry, "day": result["day"]} for result in news for entry in result["entries"] if entry["required"]]
     own = OWN_GROUP[kind]
-    evaluable = [row for row in rows if counted(row)]
+    # An entry whose appearance could not be told keeps the verdicts that could be read, wrong facts above all.
+    evaluable = [row for row in rows if counted(row) or row["status"] == "unreadable"]
     facts = [verdict for row in evaluable for verdict in judged_facts(row)]
     items = [flag for result in news for flag in result["items"]]
     outcomes = [outcome for result in results for outcome in result["outcomes"]]
@@ -215,7 +232,7 @@ def run_scores(kind, results):
                   "missing": sum(each["verdict"] == "missing" for each in facts),
                   "wrong": sum(each["verdict"] == "wrong" for each in facts),
                   "source_errors": sum(map(source_error, facts)),
-                  "of": len(facts),
+                  "of": len(facts), "unreadable": sum(unread_facts(row) for row in rows),
                   "by_level": {level: {"covered": sum(v["verdict"] == "covered" for row in evaluable
                                                       if row["level"] == level for v in judged_facts(row)),
                                        "of": sum(len(judged_facts(row)) for row in evaluable if row["level"] == level)}
@@ -228,7 +245,8 @@ def run_scores(kind, results):
         # Fidelity to the item's own evidence, whatever the truth: never part of pass, fail or recall.
         "fidelity": {"items": len(items), "unsupported": sum(len(each["unsupported"]) for each in items),
                      "wrong_figures": sum(len(each["wrong_figures"]) for each in items),
-                     "facts_unlike_source": wrong_facts(evaluable, as_in_source=False)},
+                     "facts_unlike_source": wrong_facts(evaluable, as_in_source=False),
+                     "facts_source_unknown": wrong_facts(evaluable, as_in_source="unknown")},
         "leaks": {"outcomes_leaked": [f"{each['day']} {each['entry']}" for each in outcomes if each["grade"] == "leak"],
                   "inputs": leaks,
                   "unrecorded": [f"{result['day']}: {each}" for result in results for each in result["unrecorded"]]},

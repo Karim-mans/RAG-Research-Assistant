@@ -256,11 +256,11 @@ class ModelJudge:
         text = response.output_text or ""
         if response.status != "completed":
             return {"unreadable": f"the judge's answer was {response.status} (at most {JUDGE_MAX_OUTPUT_TOKENS} "
-                                  f"output tokens): {text[:500]!r}"}
+                                  f"output tokens): {text[:500]!r}", "answer": text}
         try:
             return json.loads(screening.unfenced(text))
         except ValueError:
-            return {"unreadable": f"the judge's answer was not JSON: {text[:500]!r}"}
+            return {"unreadable": f"the judge's answer was not JSON: {text[:500]!r}", "answer": text}
 
     def sent(self, call, text):
         """The provider's response to one call, tried again when the provider fails it; else PassStopped."""

@@ -271,17 +271,24 @@ def entry_result(entry, items, judge, nightly):
         facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item", "as_in_source": None}
                  ] * len(entry["facts"])
     else:
-        facts = unreadable(judging.checked_facts, judge.facts(items, entry), entry, items)
+        result["judge_answer"] = answer = judge.facts(items, entry)  # kept whole, as the judge gave it
+        facts = unreadable(judging.checked_facts, answer, entry, items)
         if isinstance(facts, dict):
-            return {**result, "status": "unreadable", "facts": None, "judge_unreadable": facts["unreadable"]}
+            return {**result, "status": "unreadable", "facts": None, "judge_unreadable": facts["unreadable"],
+                    "facts_asked": len(entry["facts"])}
+        if unread := [f"fact {n}: {each['unread']}" for n, each in enumerate(facts, 1) if "unread" in each]:
+            result["judge_unreadable"] = "; ".join(unread)
     return {**result, "status": entry_status([each["verdict"] for each in facts]), "facts": facts}
 
 
 def entry_status(verdicts):
     """Credit is per fact: a covered fact keeps its credit beside a wrong one, and the entry then appears (partial).
-    Only an entry with no covered fact is wrong (any fact stated wrongly) or missed."""
+    Only an entry with no covered fact is wrong (any fact stated wrongly) or missed; with none covered and a fact whose
+    verdict could not be read, whether it appears is not known (unreadable)."""
     if "covered" in verdicts:
         return "complete" if set(verdicts) == {"covered"} else "partial"
+    if "unreadable" in verdicts:
+        return "unreadable"
     return "wrong" if "wrong" in verdicts else "missed"
 
 
@@ -299,7 +306,7 @@ def entry_causes(entry, graded, records):
     """A cause for a missed required entry, or for each fact not covered (missing or wrong) of any other. The cause
     is worked out the same way for a wrong fact; `source_error` marks a wrong fact the item stated as its own source
     did, so the source, not the briefing's use of it, was wrong."""
-    if graded["status"] in ("optional", "not_evaluable", "unreadable", "complete"):
+    if graded["status"] == "complete" or not graded["facts"]:  # optional, not evaluable, or nothing could be read
         return []
     if graded["status"] == "missed":
         return [{"entry": entry["id"], "fact": None, "verdict": "missing", "source_error": False,
@@ -308,7 +315,7 @@ def entry_causes(entry, graded, records):
     return [{"entry": entry["id"], "fact": number, "verdict": each["verdict"],
              "source_error": scoring.source_error(each),
              **causes.cause_of(entry, records, fact=number, covering=covering)}
-            for number, each in enumerate(graded["facts"]) if each["verdict"] != "covered"]
+            for number, each in enumerate(graded["facts"]) if each["verdict"] in ("missing", "wrong")]
 
 
 def outcome_results(day, items, judge, leaks):
@@ -318,7 +325,8 @@ def outcome_results(day, items, judge, leaks):
     listed = [("correction", each) for each in day.get("source_corrections", [])]
     listed += [("source error", each) for each in day.get("source_errors", [])]
     for kind, each in listed:
-        chosen = unreadable(judging.checked_outcome, judge.outcome(items, each), each) if items else {
+        answer = judge.outcome(items, each) if items else None
+        chosen = unreadable(judging.checked_outcome, answer, each) if items else {
             "response": None, "why": "the run left no finished item"}
         if "unreadable" in chosen:
             chosen, judged = {"response": None, "why": chosen["unreadable"]}, "unreadable"
@@ -327,16 +335,20 @@ def outcome_results(day, items, judge, leaks):
         in_input = kind == "correction" and any(
             leak["what"] == "later correction" and leak["item"] == each["entry"] for leak in leaks)
         results.append({"day": day["cutoff"], "entry": each["entry"], "kind": kind, **chosen, "judged": judged,
-                        "later_correction_in_input": in_input, "grade": "leak" if in_input else judged})
+                        "later_correction_in_input": in_input, "grade": "leak" if in_input else judged,
+                        "judge_answer": answer})
     return results
 
 
 def judged_items(judge, items):
-    """{"items": the judge's check of each item, "items_unreadable": why its answer could not be read, or None}."""
-    found = unreadable(judging.checked_items, judge.items(items), items) if items else []
-    if isinstance(found, dict):
-        return {"items": [], "items_unreadable": found["unreadable"]}
-    return {"items": found, "items_unreadable": None}
+    """{"items": the judge's check of each item it checked, "items_unreadable": what of its answer could not be read,
+    or None, "items_answer": its answer whole}."""
+    if not items:
+        return {"items": [], "items_unreadable": None, "items_answer": None}
+    answer = judge.items(items)
+    found = unreadable(judging.checked_items, answer, items)
+    checked, unread = ([], found["unreadable"]) if isinstance(found, dict) else (found[0], "; ".join(found[1]))
+    return {"items": checked, "items_unreadable": unread or None, "items_answer": answer}
 
 
 def quiet_result(day, listing, draft, calls, store, failed=None):

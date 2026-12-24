@@ -917,41 +917,101 @@ class JudgeTests(unittest.TestCase):
         checked = judge.checked_facts(answer, self.entry, self.items)
         self.assertEqual([each["as_in_source"] for each in checked], [True, None])
 
-    def test_a_wrong_fact_without_a_yes_or_no_on_its_source_cannot_be_scored(self):
+    def test_a_wrong_fact_without_a_yes_or_no_on_its_source_is_still_wrong_with_its_source_unknown(self):
         for given in ({}, {"as_in_source": "yes"}, {"as_in_source": None}):
             answer = {"facts": [{"verdict": "wrong", "items": [1], **given}, {"verdict": "missing", "items": []}]}
-            with self.assertRaisesRegex(judge.BadVerdict, "as_in_source"):
-                judge.checked_facts(answer, self.entry, self.items)
+            [wrong, missing] = judge.checked_facts(answer, self.entry, self.items)
+            self.assertEqual((wrong["verdict"], wrong["as_in_source"], missing["verdict"]), ("wrong", None, "missing"))
+            self.assertIn("as_in_source", wrong["unread"])
+            self.assertNotIn("unread", missing)
 
+    def test_one_fact_that_cannot_be_read_does_not_hide_the_others(self):
+        wrong = {"verdict": "wrong", "items": [1], "as_in_source": False, "why": "80 not 98"}
+        for bad in ("covered", None, {"verdict": ["covered"], "items": [1]}, {"verdict": {"x": 1}, "items": [1]},
+                    {"verdict": "right", "items": [1]}, {"items": [1]},
+                    # Credit for an item the briefing does not have is no credit.
+                    {"verdict": "covered", "items": 1}, {"verdict": "covered", "items": ["1"]},
+                    {"verdict": "covered", "items": [True]}, {"verdict": "covered", "items": [[1]]},
+                    {"verdict": "covered", "items": [7]}):
+            with self.subTest(bad=bad):
+                [unread, read] = judge.checked_facts({"facts": [bad, wrong]}, self.entry, self.items)
+                self.assertEqual((unread["verdict"], unread["items"]), ("unreadable", []))
+                self.assertTrue(unread["unread"])
+                self.assertEqual((read["verdict"], read["as_in_source"]), ("wrong", False))
+        # A wrong fact is an error whatever its items say, and so is counted.
+        [read, _] = judge.checked_facts({"facts": [{**wrong, "items": "1"}, wrong]}, self.entry, self.items)
+        self.assertEqual((read["verdict"], read["items"]), ("wrong", []))
+        self.assertIn("'1'", read["unread"])
 
-    def test_a_facts_answer_of_any_other_shape_cannot_be_scored(self):
-        good = {"verdict": "covered", "items": [1], "why": ""}
-        for answer in ({"facts": ["covered", "covered"]},  # the checker's examples, and other shapes
-                       {"facts": [{"verdict": "covered", "items": 1}, good]},
-                       {"facts": [{"verdict": ["covered"], "items": [1]}, good]},
-                       {"facts": [{"verdict": {"x": 1}, "items": [1]}, good]},
-                       {"facts": [{"verdict": "covered", "items": ["1"]}, good]},
-                       {"facts": [{"verdict": "covered", "items": [True]}, good]},
-                       {"facts": [{"verdict": "covered", "items": [[1]]}, good]},
-                       {"facts": [None, good]}, {"facts": {"a": 1}}, {"facts": "covered"}, [1], None, "x", 3):
+    def test_a_facts_answer_without_a_verdict_for_each_fact_cannot_be_scored(self):
+        for answer in ({"facts": [{"verdict": "wrong", "items": [1]}]}, {"facts": {"a": 1}}, {"facts": "covered"}, [1],
+                       None, "x", 3):
             with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
                 judge.checked_facts(answer, self.entry, self.items)
 
-    def test_an_items_answer_of_any_other_shape_cannot_be_scored(self):
+    def test_errors_written_another_way_still_count_and_what_cannot_be_read_is_named(self):
         items = [{"number": 1}, {"number": 2}]
         good = {"item": 2, "unsupported": [], "wrong_figures": [], "repeats": None}
-        for answer in ({"items": [1, 2]}, {"items": ["a"]}, {"items": [{"item": None}, {"item": 1}]},
-                       {"items": [{"item": 1, "unsupported": 5, "wrong_figures": [], "repeats": None}, good]},
-                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": "x", "repeats": None}, good]},
-                       {"items": [{"item": 1, "unsupported": [[]], "wrong_figures": [], "repeats": None}, good]},
-                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": [], "repeats": "1"}, good]},
-                       {"items": [{"item": 1, "unsupported": [], "wrong_figures": [], "repeats": 7}, good]},
-                       {"items": [{"item": True}, good]}, {"items": [{"item": "1"}, good]},
-                       {"items": [None, good]}, {"items": "x"}, [1], None, "x"):
+        cases = [({"unsupported": [{"statement": "Prices fell because of rain.", "why": "no cause given"}]},
+                  ['{"statement": "Prices fell because of rain.", "why": "no cause given"}'], []),
+                 ({"unsupported": "Prices fell because of rain."}, ["Prices fell because of rain."], []),
+                 ({"wrong_figures": [98]}, [], ["98"]), ({"wrong_figures": {"said": 98}}, [], ['{"said": 98}']),
+                 ({"unsupported": None, "wrong_figures": ["", None]}, [], []), ({}, [], [])]
+        for given, unsupported, figures in cases:
+            with self.subTest(given=given):
+                checked, unread = judge.checked_items({"items": [{"item": 1, "repeats": None, **given}, good]}, items)
+                self.assertEqual((checked[0]["unsupported"], checked[0]["wrong_figures"], unread),
+                                 (unsupported, figures, []))
+        for given, what in (({"repeats": "one"}, "item 1: repeats 'one'"), ({"repeats": 7}, "item 1: repeats 7"),
+                            ({"repeats": 1}, "item 1: repeats 1")):
+            with self.subTest(given=given):
+                checked, unread = judge.checked_items({"items": [{"item": 1, **given, "unsupported": ["x"]}, good]},
+                                                      items)
+                self.assertEqual((checked[0]["unsupported"], checked[0]["repeats"], unread), (["x"], None, [what]))
+
+    def test_an_item_the_judge_left_out_is_named_and_the_others_still_count(self):
+        items = [{"number": 1}, {"number": 2}, {"number": 3}]
+        flagged = {"item": 2, "unsupported": ["x"], "wrong_figures": [], "repeats": 1}
+        for others in ([], [1, "a", None], [{"item": True}, {"item": "1"}, {"item": 9}]):
+            with self.subTest(others=others):
+                checked, unread = judge.checked_items({"items": [*others, flagged]}, items)
+                self.assertEqual(checked, [flagged])
+                self.assertEqual(unread, ["item 1: no check", "item 3: no check"])
+        # An item checked twice keeps what either check found.
+        checked, _ = judge.checked_items({"items": [flagged, {**flagged, "unsupported": ["y"], "repeats": None}]},
+                                         items)
+        self.assertEqual(checked, [{**flagged, "unsupported": ["x", "y"]}])
+
+    def test_an_items_answer_with_no_check_of_any_item_cannot_be_scored(self):
+        items = [{"number": 1}, {"number": 2}]
+        for answer in ({"items": [1, 2]}, {"items": ["a"]}, {"items": [{"item": None}]}, {"items": "x"}, {"items": []},
+                       [1], None, "x"):
             with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
                 judge.checked_items(answer, items)
-        checked = judge.checked_items({"items": [{"item": 1}, good]}, items)  # missing lists read as empty
-        self.assertEqual(checked[0], {"item": 1, "unsupported": [], "wrong_figures": [], "repeats": None})
+
+    def test_the_judge_sees_who_reported_a_story_and_when_and_no_unchecked_title(self):
+        quoted = {"ref": "P1.1", "quote": "fell by 98", "entry": "snapshot-1", "title": "Storage report",
+                  "date": "2026-06-16", "locator": "p. 1", "url": "https://example.org"}
+        received = {"id": "claim-1-1", "statement": "Stocks fell.", "sources": [{"title": "Storage report"}],
+                    "reported_by": "Clean Energy Wire", "reporting": "relayed", "credits": ["Reuters"]}
+        draft = {"items": [{"pick": "pick-2", "development": "Record collapse in storage",
+                            "sentences": [{"text": "Reuters reported a fall.", "rests_on": ["claim-1-1"]}],
+                            "claims": {"claim-1-1": {"statement": "Stocks fell.", "citations": [quoted]},
+                                       "claim-1-2": {"statement": "Prices rose.", "citations": [quoted]}},
+                            "figures": {"f": "3.05 $/MMBTU"}}],
+                 "writing": {"received": {"developments": [
+                     {"pick": "pick-1", "claims": [{"id": "claim-1-1", "reported_by": "another"}]},
+                     {"pick": "pick-2", "claims": [received, {"id": "claim-1-2", "statement": "Prices rose."}]}]}}}
+        [item] = judge.judge_items(draft)
+        source = {"title": "Storage report", "date": "2026-06-16"}
+        self.assertEqual(item, {"number": 1, "sentences": ["Reuters reported a fall."], "figures": ["3.05 $/MMBTU"],
+                                "claims": [{"statement": "Stocks fell.", "quotes": ["fell by 98"], "sources": [source],
+                                            "reported_by": "Clean Energy Wire", "reporting": "relayed",
+                                            "credits": ["Reuters"]},
+                                           {"statement": "Prices rose.", "quotes": ["fell by 98"],
+                                            "sources": [source]}]})
+        for instructions in (judge.FACTS, judge.ITEMS):
+            self.assertIn("reported_by", instructions)
 
     def test_an_outcome_answer_of_any_other_shape_cannot_be_scored(self):
         listed = {"outcomes": [{"grade": "pass"}, {"grade": "fail"}]}
@@ -1966,6 +2026,48 @@ class UnreadableJudgeTests(unittest.TestCase):
         self.assertEqual(entry["status"], "unreadable")
         self.assertEqual(day["items"], [])
         self.assertTrue(day["items_unreadable"])
+        # The whole answer is kept, to be read by hand.
+        self.assertEqual(entry["judge_answer"], {"facts": [{"verdict": "covered", "items": 1}, "covered"]})
+        self.assertEqual(day["items_answer"], {"items": [1, 2]})
+
+    def test_an_error_in_a_partly_unreadable_answer_counts_and_the_report_says_what_was_not_read(self):
+        class Partly(ScriptedJudge):
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98"}, "covered"]}
+
+            def items(self, items):
+                return {"items": [{"item": 1, "unsupported": [{"statement": "a cause"}], "repeats": "none"}]}
+
+        result = self.score(judge=Partly())
+        day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+        [entry] = day["entries"]
+        self.assertEqual((entry["status"], [each["verdict"] for each in entry["facts"]]),
+                         ("unreadable", ["wrong", "unreadable"]))
+        [cause] = day["causes"]
+        self.assertEqual((cause["fact"], cause["verdict"]), (0, "wrong"))
+        run = json.loads((result / "scores.json").read_text())["runs"]["archive"]
+        # Whether the story was told is not known, so it is out of recall; that a fact is wrong is known.
+        self.assertEqual((run["recall"]["own"]["of"], run["recall"]["own"]["unreadable"]), (0, 1))
+        self.assertEqual(run["wrong_answers"]["wrong_facts"], ["2026-06-16 storage-draw fact 1"])
+        self.assertEqual((run["facts"]["wrong"], run["facts"]["of"], run["facts"]["unreadable"]), (1, 1, 1))
+        # Neither a source error nor a fidelity error: the judge did not say which.
+        self.assertEqual((run["wrong_answers"]["source_errors"], run["fidelity"]["facts_unlike_source"],
+                          run["fidelity"]["facts_source_unknown"]), ([], [], ["2026-06-16 storage-draw fact 1"]))
+        self.assertEqual(run["fidelity"]["unsupported"], 1)
+        report = (result / "report.md").read_text()
+        self.assertIn("Factual errors (facts stated wrongly): 1 (2026-06-16 storage-draw fact 1); source errors among "
+                      "them (the briefing repeated a source that was wrong): 0; facts the judge's answer could not be "
+                      "read for, so any error there is not counted: 1.", report)
+        self.assertIn("item 1: repeats 'none'", report)
+
+    def test_a_covered_fact_beside_an_unreadable_one_still_tells_the_story(self):
+        class Partly(ScriptedJudge):
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered", "items": [1]}, None]}
+
+        run = json.loads((self.score(judge=Partly()) / "scores.json").read_text())["runs"]["archive"]
+        self.assertEqual((run["statuses"], run["recall"]["own"]["share"]), ({"partial": 1}, 1.0))
+        self.assertEqual((run["facts"]["covered"], run["facts"]["of"], run["causes"]["generation failure"]), (1, 1, 0))
 
     def test_unreadable_answers_are_recorded_with_why_and_left_out_of_recall(self):
         class Unreadable(ScriptedJudge):
@@ -2727,7 +2829,7 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual((run["facts"]["covered"], run["facts"]["wrong"], run["facts"]["source_errors"]), (2, 2, 1))
         self.assertEqual((run["recall"]["overall"]["hit"], run["recall"]["overall"]["of"]), (2, 2))
         self.assertEqual(run["wrong_answers"]["source_errors"], ["2026-06-01 news fact 2"])
-        self.assertEqual(run["fidelity"], {"items": 1, "unsupported": 1, "wrong_figures": 1,
+        self.assertEqual(run["fidelity"], {"items": 1, "unsupported": 1, "wrong_figures": 1, "facts_source_unknown": [],
                                            "facts_unlike_source": ["2026-06-01 clew fact 2"]})
         self.assertEqual(run["items"], {"items": 1, "repeats": 0})
         self.assertNotIn("unsupported", run["wrong_answers"])
