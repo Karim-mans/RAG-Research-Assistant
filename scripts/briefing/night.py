@@ -14,9 +14,9 @@ checking when every such item was lost to money, as any stage that cannot be pai
 checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
-when no research counts and the money left out or stopped any question. When no research counts and a question failed
-for another reason, such as a provider's outage, the night fails in research. After a capped or failed night the next
-one lists its stories again (what_is_new.NO_BRIEFING). A
+when no research counts and the money left out or stopped a question. If a question also failed for another reason,
+such as a provider's outage, the night fails in research instead. After a capped or failed night the next one lists
+its stories again (what_is_new.NO_BRIEFING). A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
 and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
@@ -232,10 +232,11 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         if not counted:
             unpaid = [each["reason"] for each in record["picking"]["skipped_for_money"]]
             unpaid += [each["error"] for each in record["research"] if each["outcome"] == "capped"]
+            # As in checking: capped when money alone was in the way, failed when anything else was too.
+            if failed := research_problems(record["research"]):
+                raise ResearchFailed("; ".join(dict.fromkeys(failed + unpaid)))
             if unpaid:
                 raise CapReached("; ".join(dict.fromkeys(unpaid)))
-            if failed := research_problems(record["research"]):
-                raise ResearchFailed("; ".join(failed))
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
