@@ -24,8 +24,9 @@ The runner refuses, before anything is paid for:
 
 Each result is a new folder, never written over. The held-out days are the final test, which counts once: a second pass
 is a repeat, wherever it is saved (final_test.py). A pass that ran partway, or lost something, is completed with --from:
-every night that ended is taken as it is, only those that never ended or in which the provider lost a required story are
-made, and the judge is asked only for the answers it had not given, or not readably (kept.py).
+every night that ended is taken as it is, only those that never ended, in which the provider lost a required story or
+whose failed reranking stopped the pass are made, and the judge is asked only for the answers it had not given, or not
+readably (kept.py).
 """
 
 from collections import Counter
@@ -471,7 +472,8 @@ def night_stopped(draft):
 
 
 def reranking_stop(results):
-    """Why the pass must stop after its latest run for reranking, or None: every search of that run failed reranking
+    """Why the pass must stop after its latest run for reranking, with the runs it stops for (which a pass that completes
+    it makes again: saved_nights), or None: every search of that run failed reranking
     (two at least: a day may offer a single document, and one timed-out search is no outage), or scoring.RERANK_STOP
     runs in a row that searched each had a failed one (a day's two runs count as two). A real night keeps the fused
     order then, which is right for it; in a pass, results without ranking would be blamed on the briefing."""
@@ -480,11 +482,11 @@ def reranking_stop(results):
         return None
     first = (last["errors"] or ["no error kept"])[0]
     if last["failed"] == last["searches"] >= 2:
-        return f"every one of its {last['searches']} searches failed reranking (first: {first})"
-    searched = [each["reranking"] for each in results if (each.get("reranking") or {}).get("searches")]
+        return f"every one of its {last['searches']} searches failed reranking (first: {first})", results[-1:]
+    searched = [each for each in results if (each.get("reranking") or {}).get("searches")]
     latest = searched[-scoring.RERANK_STOP:]
-    if len(latest) == scoring.RERANK_STOP and all(each["failed"] for each in latest):
-        return f"reranking failed in {scoring.RERANK_STOP} runs in a row that searched (last: {first})"
+    if len(latest) == scoring.RERANK_STOP and all(each["reranking"]["failed"] for each in latest):
+        return f"reranking failed in {scoring.RERANK_STOP} runs in a row that searched (last: {first})", latest
     return None
 
 
@@ -649,8 +651,9 @@ class SavedNights:
 
 def saved_nights(folder, part, days, *, model_name, repo, fingerprint, read, nightly=NIGHTLY):
     """The nights of the result in `folder` a pass of these days may take, or Refused. Every night that ended is taken
-    (taken_as_it_is), but for one in which the provider lost a required story, and one the pass left out because
-    another version of the briefing's model answered it: those are made again. The nightly sources must be the ones its
+    (taken_as_it_is), but for one in which the provider lost a required story, one the pass left out because another
+    version of the briefing's model answered it, and those whose failed reranking stopped the pass, since an outage would
+    otherwise count against the briefing: those are made again. The nightly sources must be the ones its
     production runs were offered, since coverage and recall are counted over them, and the archive and the passages the
     very ones it read (`read`, their checksums): another copy could change what counts of a story. While any night is
     still to be made, the code and settings the saved ones were made with must be the same now, or one result would
@@ -669,9 +672,11 @@ def saved_nights(folder, part, days, *, model_name, repo, fingerprint, read, nig
                       f"{', '.join(sorted(nightly))} now")
     stopped = manifest.get("stopped") or {}
     # The run a model's version changed in: a judge's change spoils its grading, not its night.
-    left_out = (stopped["day"], stopped["run"]) if stopped.get("changed") == "briefing" else None
+    left_out = {(stopped["day"], stopped["run"])} if stopped.get("changed") == "briefing" else set()
+    if stopped.get("when") == "reranking":
+        left_out |= {tuple(run) for run in stopped["runs"]}
     wanted = [(day["cutoff"], kind) for day in days for kind in RUN_KINDS]
-    runs = frozenset(run for run in wanted if run != left_out and taken_as_it_is(folder / "days", *run))
+    runs = frozenset(run for run in wanted if run not in left_out and taken_as_it_is(folder / "days", *run))
     if not runs and part != "held_out":
         raise Refused(f"{folder.name} holds no night that can be taken")
     if len(runs) < len(wanted):
@@ -693,8 +698,8 @@ def saved_nights(folder, part, days, *, model_name, repo, fingerprint, read, nig
 
 def taken_as_it_is(folder, cutoff, kind):
     """Whether a run's saved night is graded as it is, never made again: it ended, and its grading, if it had one, found
-    no required story the provider lost. Anything else that failed in it, a rerank say, is no reason to make it again,
-    since that would put its readable verdicts aside for new ones."""
+    no required story the provider lost. Anything else that failed in it, a rerank that did not stop the pass say, is no
+    reason to make it again, since that would put its readable verdicts aside for new ones."""
     here = run_store(folder, cutoff, kind).parent
     if read_json(here / "list.json") is None or read_json(here / NIGHT) is None:
         return False
@@ -837,8 +842,9 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
             made.append(results[-1])
             lost = made[-1]["provider"]
             provider_runs = provider_runs + 1 if lost["night"] or lost["questions"] or lost["checks"] else 0
-            if why := reranking_stop(made):
-                stopped = {"day": day["cutoff"], "run": kind, "when": "reranking", "why": why}
+            if stop := reranking_stop(made):
+                stopped = {"day": day["cutoff"], "run": kind, "when": "reranking", "why": stop[0],
+                           "runs": [[each["day"], each["run"]] for each in stop[1]]}
             elif provider_runs >= scoring.PROVIDER_STOP:
                 stopped = {"day": day["cutoff"], "run": kind, "when": "provider",
                            "why": f"the provider failed in {provider_runs} runs in a row (last: "

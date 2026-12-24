@@ -2538,6 +2538,27 @@ class PaidPassTests(unittest.TestCase):
         self.assertIn("- Reranking (Cohere): no run scored.", (result / "report.md").read_text())
         self.assertNotIn("not watched", (result / "report.md").read_text())
 
+    def test_the_runs_a_rerank_outage_stopped_the_pass_for_are_made_again_and_only_when_it_stopped(self):
+        self.write_days([{"cutoff": "2026-06-14", "kinds": ["quiet"], "why": "Nothing.", "items": [],
+                          "quiet_test": "empty"}, self.news], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        self.rerank_error = cohere.errors.ServiceUnavailableError(body=None)
+        stopped = self.score_paid()
+        manifest = json.loads((stopped / "result.json").read_text())
+        self.assertEqual(manifest["stopped"]["runs"], [["2026-06-16", "archive"], ["2026-06-16", "production"]])
+        self.assertIn("with --from makes the runs it stopped for again", (stopped / "report.md").read_text())
+        self.rerank_error = None
+        self.asked.clear()
+        finished = json.loads((self.score_paid(earlier=stopped) / "result.json").read_text())
+        self.assertEqual((finished["state"], len(self.asked), finished["nights_from"]["nights_made_again"]),
+                         ("complete", 2, 2))
+        self.assertEqual(finished["reranking"]["archive"]["failed"], 0)
+        # The same failures in a pass that was not stopped for them stand.
+        (stopped / "result.json").write_text(json.dumps(manifest | {"stopped": None, "state": "complete"}))
+        self.asked.clear()
+        self.score_paid(earlier=stopped)
+        self.assertEqual(self.asked, [])
+
     def test_a_pass_without_a_cohere_key_is_refused_before_anything_runs(self):
         def missing():
             raise MissingKeyError("Set COHERE_API_KEY")
@@ -2732,12 +2753,16 @@ class RerankWatchTests(unittest.TestCase):
         self.assertIsNone(reranking_stop([ran(4, 1)]))
         # One search that timed out once is not an outage: a day may offer a single document.
         self.assertIsNone(reranking_stop([ran(1, 1)]))
-        self.assertIn("every one of its 2 searches", reranking_stop([ran(2, 2)]))
-        self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)]))
-        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)]))
+        self.assertIn("every one of its 2 searches", reranking_stop([ran(2, 2)])[0])
+        self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)])[0])
+        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)])[0])
         # A quiet day or a night with no search neither stops the pass nor breaks a streak.
         self.assertIsNone(reranking_stop([ran(4, 1), {"reranking": None}]))
-        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(0, 0), {"reranking": None}, ran(4, 1)]))
+        first, last = ran(4, 1), ran(4, 2)
+        why, runs = reranking_stop([ran(4, 0), first, ran(0, 0), {"reranking": None}, last])
+        self.assertIn("2 runs in a row", why)
+        self.assertEqual(runs, [first, last])
+        self.assertEqual(reranking_stop([ran(4, 1), last, ran(2, 2)])[1], [ran(2, 2)])  # that run alone is reason enough
         self.assertIsNone(reranking_stop([ran(4, 1), ran(4, 0), ran(4, 1)]))
         self.assertIsNone(reranking_stop([ran(4, 1), {}]))
 

@@ -24,7 +24,7 @@ STOPPED = {"before": "That run did not start, nor any after it.",
            "key": "That run's night is counted in the spend but was not scored; nothing was sent after the refusal, "
                   "and no run after it started.",
            "reranking": "That run is scored, with its failed reranking counted beside its figures; no run after it "
-                        "started.",
+                        "started. Completing this pass with --from makes the runs it stopped for again.",
            "unreadable": "That run and the ones before it are scored, and count against the briefing; no run after it "
                          "started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "

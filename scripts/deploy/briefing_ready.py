@@ -55,8 +55,8 @@ def unapproved(rules, instructions, model):
         ("judge model", model, APPROVED_JUDGE_MODEL)) if found != approved]
 
 
-COMPLETED = {"nights_made_again": "nights that had lost a required story to the provider, or were answered by another "
-                                  "version of the model, made again",
+COMPLETED = {"nights_made_again": "nights that had lost a required story to the provider, stopped the test with failed "
+                                  "reranking or were answered by another version of the model, made again",
              "nights_made_later": "nights that had never ended, made then",
              "answers_asked_again": "judge's answers that could not be read, asked for again"}
 

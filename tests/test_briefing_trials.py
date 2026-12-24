@@ -285,8 +285,8 @@ class PublishingCommandTest(unittest.TestCase):
                        "nights_made_later": 2, "answers_asked_again": 3}
         self.tested(nights_from=nights_from)
         how = ("The test was completed with --from (held_out-1, then held_out-2), which keeps every other night and answer "
-               "as it was: nights that had lost a required story to the provider, or were answered by another version of the "
-               "model, made again: 1; nights that had never ended, made then: 2; "
+               "as it was: nights that had lost a required story to the provider, stopped the test with failed reranking or were "
+               "answered by another version of the model, made again: 1; nights that had never ended, made then: 2; "
                "judge's answers that could not be read, asked for again: 3.")
         said = self.command("on")
         self.assertIn(how, said)
