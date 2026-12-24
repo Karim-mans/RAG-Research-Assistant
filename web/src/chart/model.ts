@@ -41,14 +41,26 @@ export function forecastError(edition: Edition, month: string, newest: Edition):
   return forecast.value - outcome.value;
 }
 
+// Made once: building one is slow, and a chart with every edition compared names thousands of months at each key press.
+const MONTH = {
+  long: new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }),
+  short: new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }),
+};
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** Text that is no date reads "Invalid Date", where the formatter itself would throw and take the page down. */
+function named(format: Intl.DateTimeFormat, date: Date) {
+  return Number.isNaN(date.getTime()) ? "Invalid Date" : format.format(date);
+}
+
 /** "January 2026" from "2026-01". */
 export function monthName(month: string, style: "long" | "short" = "long") {
-  return new Date(`${month}-15T00:00:00Z`).toLocaleString("en-GB", { month: style, year: "numeric", timeZone: "UTC" });
+  return named(MONTH[style], new Date(`${month}-15T00:00:00Z`));
 }
 
 /** "1 April 2026" from "2026-04-01". */
 export function dayName(day: string) {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return named(DAY, new Date(`${day}T12:00:00Z`));
 }
 
 export function dollars(value: number) {
