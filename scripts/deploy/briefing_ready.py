@@ -72,7 +72,7 @@ def test_problems(path, nightly):
         record.get("scoring_rules"), record.get("judge_instructions"))]
     if told / required < PASS_MARK:
         ungraded = (f"; {unread} whose judge's answer could not be read and {lost} lost to the provider count as "
-                    "missed, and grading the same nights again with --from may settle them") if unread or lost else ""
+                    "missed; the scorer's --from grades the saved nights again and makes only the lost ones again") if unread or lost else ""
         problems.append(f"the briefing told {told} of the {required} required stories the archive held "
                         f"({shown(told / required, PASS_MARK)}{ungraded}); the pass mark is {PASS_MARK:.0%}")
     if held / of < COVERAGE_MINIMUM:

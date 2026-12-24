@@ -254,8 +254,8 @@ class PublishingCommandTest(unittest.TestCase):
         self.tested(told=(8, 15, 4, 1))
         self.assertEqual(self.refused(), [
             "- The briefing told 8 of the 15 required stories the archive held (53%; 4 whose judge's answer could not be "
-            "read and 1 lost to the provider count as missed, and grading the same nights again with --from may settle "
-            "them); the pass mark is 80%."])
+            "read and 1 lost to the provider count as missed; the scorer's --from grades the saved nights again and makes "
+            "only the lost ones again); the pass mark is 80%."])
         for exactly in ((4, 5), (12, 15), (80, 100)):
             with self.subTest(exactly):
                 self.tested(told=exactly)
