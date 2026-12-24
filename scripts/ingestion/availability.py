@@ -104,9 +104,23 @@ def _copies(db, where, args):
 
 
 def _copy_availability(copy, day):
-    changes = [(copy["updated_at"] or "")[:10], *map(_notice_day, json.loads(copy["notices"] or "[]"))]
-    edited = copy["changed"] or any(changed is None or changed > day.isoformat() for changed in changes)
+    last = last_edit(copy["updated_at"], json.loads(copy["notices"] or "[]"))
+    edited = copy["changed"] or last is None or last > day.isoformat()
     return availability(day, first_seen=copy["retrieved_at"], published_on=copy["published_on"], edited=edited)
+
+
+def last_edit(updated_at, notices):
+    """The last day (YYYY-MM-DD) a copy's text is known to have been edited, by its publisher's update time and its
+    correction notices: "" when neither shows an edit, None when the day of a notice cannot be read."""
+    days = [(updated_at or "")[:10], *map(_notice_day, notices)]
+    return None if None in days else max(days)
+
+
+def available_from(first_seen, published_on, *, changed, edited_on=None):
+    """The first day (YYYY-MM-DD) from which a copy's level is confirmed or estimated: the day the archive first held
+    it or, for a document's first text (not `changed`), its publisher's date or last known edit when that is earlier."""
+    held = datetime.fromisoformat(first_seen).astimezone(timezone.utc).date().isoformat()
+    return held if changed or not published_on else min(held, max(published_on, edited_on or ""))
 
 
 def _notice_day(notice):

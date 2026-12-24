@@ -6,7 +6,6 @@ Everything listed is a candidate only: nothing here is shown until it is in the 
 from datetime import date
 import hashlib
 import json
-import re
 
 from scripts.ingestion.availability import ESTIMATED, UNKNOWN, snapshot_availability
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, quoted_in
@@ -16,13 +15,9 @@ from scripts.retrieval.search import evidence_record
 from scripts.sources.cpi import MONTHS
 from scripts.sources.publishers import PUBLISHERS
 
-from .finder import DAY, find_events, named_day
+from .finder import EDITED, find_events, named_day
 
 FIRST_DAY = date(2025, 1, 1)  # the replay starts with the January 2025 edition
-
-# EIA saying it changed an article or an outlook's report after publishing it, often with the day (DAY's groups).
-_EDITED = re.compile(rf"\b(?:reposted|(?:TIE|article) (?:was|has been) (?:updated|modified|corrected))\b"
-                     rf"(?:[^.]*? on (?:\w+day, )?{DAY.pattern})?", re.I)
 
 
 def find_candidates(archive, corpus):
@@ -91,7 +86,7 @@ def edited_later(corpus):
     """The documents EIA says it changed after their date, which its pages carry only in words: in the article itself,
     or in a notice beside the outlook's report. A notice that gives no day counts, since the change may have been later."""
     return {_document(passage, published) for passage, published, _ in text_passages(corpus)
-            for notice in _EDITED.finditer(passage.text)
+            for notice in EDITED.finditer(passage.text)
             if not notice[1] or (day := named_day(notice, "", published)) is None or day > published}
 
 

@@ -62,6 +62,7 @@ Every chart colour reaches at least 3:1 against both the page and a panel, the m
 - **News meter.** On the Oil and Gas pages, a panel after the charts: the section date line with the week, the sentence in 600 weight, the two marks as words and numbers ("81 of 100, high"), each over a hairline track split in thirds with an `--ink` dot that only repeats the words, then the price change, the weeks compared and a 14 px `--soft` line with the limits and credits. The marks sit side by side, stacked below 480 px.
 - **Outside headlines.** The last part of a topic page: ruled rows on the page's own ground under a double rule, 14 px in `--soft` with outlet, title and time. No panel and no summary, and a line that says they are not checked by this site, so they never pass for news or briefing items.
 - **Notices** (privacy, "not financial advice", evidence gaps): a panel with a `--rule` border; never a coloured alarm box. The privacy notice and the "not financial advice" line stay where they are today.
+- **Under a question box.** One small `--soft` line between the box and its button, the same on every page that takes a question: it may appear in Shared Research, so leave out personal details. The box for a reply to a clarifying question has its own above it, about the reply. What is stored and for how long stays on the Privacy page.
 
 ## Charts
 
@@ -83,7 +84,7 @@ One chart style for the whole site.
 
 Forecast and outcome are close in lightness, so they always differ in line style too (dashed and thin against solid and thick).
 
-- Axes: horizontal grid lines only, in `--rule`; units on the value axis ("$2", "$4"); month labels in short form ("Jan 2026"), fewer on phones.
+- Axes: horizontal grid lines only, in `--rule`; units on the value axis ("$2", "$4"); month labels in short form ("Jan 2026"), fewer on phones and over long ranges, so that no two touch.
 - Callouts: one per chart at most, a 1 px leader line and a 15 px semibold label, placed in clear space.
 - A legend sits under the chart as short line samples with words; where space allows, label lines in place instead.
 - Tooltip: a small `--panel` box with a `--rule` border and 2 px corners, beside the nearest point and never under the finger: month, value with unit, and the mark's name ("Forecast, Feb 2026 edition").

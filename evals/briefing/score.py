@@ -6,6 +6,8 @@
         what a paid pass of development, held_out or older could spend at most; nothing is called
     python -m evals.briefing.score PART --judge-model MODEL --most USD --yes [--archive PATH] [--out FOLDER]
         the paid pass (evals/briefing/paid.py)
+    ... --from RESULT
+        the same, taking the nights an earlier result folder already paid for
 
 The demo builds an invented archive, passages and three invented days (a crowded news day with a later correction, a
 restraint day and an empty day) in a new folder under FOLDER, scores them as the paid test will be scored, saves the
@@ -22,6 +24,11 @@ writer lock, and is refused if another run holds it. The part's refusals (an unc
 held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
+
+`--from RESULT` finishes a pass that stopped, or grades one again: every night saved whole in the result folder RESULT
+is copied and graded again without being paid for, and only the others are made (run.saved_nights says which nights are
+taken, and refuses to add nights to them once the briefing's code or the nightly sources have changed). The most it
+could spend counts only the nights still to be made and the judge. The new result says where its nights came from.
 
 `--archive PATH` makes the pass read a folder of its own instead of data/: the archive at PATH and the passage corpora,
 keyword indexes and Chroma beside it, and save its results in briefing-eval/ beside it unless --out names another
@@ -55,6 +62,8 @@ def main(argv=None):
     parser.add_argument("--most", type=parse_cap, help="the paid pass's hard cap in dollars, the judge included")
     parser.add_argument("--yes", action="store_true", help="run the paid pass (it waits for Karim's yes)")
     parser.add_argument("--archive", type=Path, help="read this archive and the indexes beside it instead of data/")
+    parser.add_argument("--from", dest="earlier", type=Path, metavar="RESULT",
+                        help="take the nights already paid for in this result folder, and make only the others")
     args = parser.parse_args(argv)
     if args.demo:
         if args.out is None:
@@ -82,7 +91,8 @@ def paid_pass(args):
             counted = paid.matching_folder(args.archive)
             print(f"Archive: {args.archive} (its own corpus, keyword indexes and Chroma: "
                   f"{counted['full']['passages']:,} full and {counted['public']['passages']:,} public passages)")
-        most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo)
+        most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo,
+                                        earlier=args.earlier)
     except (Refused, ReferenceChanged) as refused:
         print(f"{args.part}: refused: {refused}. Nothing was called.")
         return 2
@@ -94,15 +104,15 @@ def paid_pass(args):
         print(f"Not run: it needs {', '.join(missing)}. Nothing was called.")
         return 2
     if args.most < most['lowest'] - paid.MARGIN:
-        print(f"Not run: --most ${args.most} is below one night and the judge's most (${most['lowest']:.2f}), so no "
-              "night could start. Nothing was called.")
+        print(f"Not run: --most ${args.most} is below {lowest_is(most)} (${most['lowest']:.2f}). Nothing was called.")
         return 2
     if args.most < most["total"] - paid.MARGIN:
         print(f"--most ${args.most} is below the most the pass could spend (${most['total']:.2f}): it stops before any "
               "night that could take it past the cap.")
     try:
         result = paid.score_paid(args.part, judge_model=args.judge_model, most=args.most, out=out, repo=repo,
-                                 folder=LISTS, archive=args.archive or ARCHIVE, separate=bool(args.archive))
+                                 folder=LISTS, archive=args.archive or ARCHIVE, separate=bool(args.archive),
+                                 earlier=args.earlier)
     except Busy as busy:
         print(f"Not run: {busy} Nothing was called.")
         return 2
@@ -114,6 +124,11 @@ def paid_pass(args):
     return 0
 
 
+def lowest_is(most):
+    """What the smallest `--most` pays for."""
+    return "one night and the judge's most" if most["to_make"] else "the judge's most"
+
+
 def spend_lines(part, most, judge_model):
     """The dry run's figures (paid.most_it_could_spend), as printed."""
     from scripts.briefing.money import CAP as cap
@@ -121,9 +136,12 @@ def spend_lines(part, most, judge_model):
     from . import paid
 
     lines = [f"A paid {part} pass: {most['runs']} runs.",
-             f"  Nights: at most ${most['nights']:.2f} ({most['runs']} nights at ${cap:.2f}; a quiet day's night counts "
-             f"at its whole ${cap:.2f} too, since a restraint day's picking may still pick and an empty day's list is "
-             f"known only once replayed)."]
+             f"  Nights: at most ${most['nights']:.2f} ({most['to_make']} nights at ${cap:.2f}; a quiet day's night "
+             f"counts at its whole ${cap:.2f} too, since a restraint day's picking may still pick and an empty day's "
+             f"list is known only once replayed)."]
+    if saved := most["saved"]:
+        lines.append(f"  {len(saved.runs)} nights are taken from {saved.folder.name}, already paid for, and graded "
+                     "again.")
     if judge_model is None:
         return lines + [f"  Judge: at most {most['judge_calls']} calls; the judge's most needs --judge-model."]
     return lines + [
@@ -131,8 +149,8 @@ def spend_lines(part, most, judge_model):
         f"leaves finished items, each at most ${most['judge_call_most']:.4f}: {paid.JUDGE_MAX_REQUEST_BYTES:,} request "
         f"bytes and {paid.JUDGE_MAX_OUTPUT_TOKENS:,} output tokens).",
         f"  At most ${most['total']:.2f} in all.",
-        f"  A lower --most is allowed, down to ${most['lowest']:.2f} (one night and the judge's most): the pass then stops "
-        "before any night that could take it past the cap."]
+        f"  A lower --most is allowed, down to ${most['lowest']:.2f} ({lowest_is(most)}): the pass then stops before any "
+        "night that could take it past the cap."]
 
 
 def demo(out):

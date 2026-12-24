@@ -16,6 +16,14 @@ if bash "$here/daily-running.sh" --not-restarting; then
   echo "The daily run is going; the site starts again when it ends." >&2
   exit 1
 fi
+# This release's files, every one. The service's own sync, before this script, passes over a file as long as the one
+# already here even when the bucket's is newer, so a change of the same length, or its rollback, would never arrive.
+# --exact-timestamps fetches those too. It is here because the service is written only when the server is made. The
+# script then starts again, as this release has it.
+if [ -z "${RAG_SERVER_FILES_CURRENT:-}" ]; then
+  aws s3 sync --delete --exact-timestamps --only-show-errors "s3://$RAG_BUCKET/server/" "$here/"
+  RAG_SERVER_FILES_CURRENT=yes exec bash "$here/start.sh"
+fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
@@ -129,10 +137,18 @@ docker compose up --detach --wait --wait-timeout 60 proxy || web_server=down
 # Healthy only once the index has loaded; loading takes minutes, so the wait is long.
 docker compose up --detach --wait --wait-timeout 1200 ${recreate_api:+--force-recreate} api
 [ "$web_server" = up ] || { echo "The web server did not start, so no page is served." >&2; exit 1; }
-docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index
+# Only the bundle served and the one site.sh rollback-bundle would serve stay. The disk's own previous one can be another
+# (a new bundle that failed and was undone), and one the nightly run built is not in the bucket to be fetched again.
+if rollback_to=$(aws ssm get-parameters --names "$RAG_PARAMETERS/previous-bundle-version" \
+    --query "Parameters[0].Value || ''" --output text); then
+  docker compose exec -T api python -m scripts.deploy prune --root /srv/rag/index ${rollback_to:+--rollback-to "$rollback_to"}
+else
+  echo "Could not read which bundle a rollback would serve, so no bundle was deleted; the next start does it." >&2
+fi
 # Only the running images and the ones a rollback would start stay: each deploy adds about 1.2 GB to a 16 GB disk.
 # The registry keeps the last 10 versions, so an image removed here is pulled again if it is ever needed.
 previous_tag=$(parameter previous-image-tag 2>/dev/null || true)
+previous_tag=${previous_tag%% *}  # while new images are tried, more follows the tag (site.sh)
 for repository in "$RAG_API_REPOSITORY" "$RAG_PROXY_REPOSITORY"; do
   for tag in $(docker images --format '{{.Tag}}' "$repository"); do
     [ "$tag" = "$image_tag" ] || [ "$tag" = "$previous_tag" ] || docker rmi "$repository:$tag" >/dev/null || true

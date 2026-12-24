@@ -20,12 +20,14 @@ Three rules, all plain code (`problems`), hold every sentence of an item:
   a number is stated when written the same or, if it shows decimals, rounded as the amount check rounds
   (rounding.py), so an outlet's "$3.79" is EIA's 3.789360167 dollars.
 
-A story is kept to one item in three places:
+A story is kept to one item in four places:
 
 - a report, or one story of a roundup, is tied to the official document it tells (`official_match`), so picks of a
   report and its release are merged;
 - it is left out if that document was already on an earlier night's list, a roundup losing that story alone;
-- after research, a pick resting on outlets alone is dropped when another pick has the same story (`repeats`).
+- after research, a pick resting on outlets alone is dropped when another pick has the same story (`repeats`);
+- after research, any pick is dropped when all it found is what another pick quotes too, as when the model asks two
+  questions of one release that has one story.
 
 A roundup holds many stories, so sharing one says nothing about two picks and never merges them. Names and dates in
 common do not count either: two different stories of one day often name the same country, ministry or company.
@@ -281,13 +283,36 @@ def same_story(outlet_pick, other, research, by_id):
     return None
 
 
+def nothing_more(pick, other, research):
+    """Why a pick has nothing the other does not, or None: each of its new claims quotes, in the same document, words
+    the other quotes too, and states no number the other's claims do not. The same line quoted for another number is
+    another story."""
+    ours = [claim for claim in research[pick["id"]]["claims"] if claim.get("on_new")]
+    theirs = research[other["id"]]["claims"]
+    quoted = [(citation.get("entry"), plain(citation)) for claim in theirs for citation in claim["citations"]]
+    stated = set().union(*(telling(each["statement"]) for each in theirs))
+
+    def told(citation):
+        ours = plain(citation)
+        return ours and any(entry == citation.get("entry") and quote and (ours in quote or quote in ours)
+                            for entry, quote in quoted)
+    if ours and all(telling(claim["statement"]) <= stated and all(map(told, claim["citations"])) for claim in ours):
+        return f"all it found is what {other['id']} quotes too"
+    return None
+
+
+def plain(citation):
+    return " ".join((citation.get("quote") or "").split()).casefold()
+
+
 def repeats(picks, research, by_id):
     """(picks to write from, those left out as another pick's story). What rests on an official source stays, then an
     outlet's own report before a second-hand one, then the model's order."""
     kept, dropped = [], []
     for pick in sorted(picks, key=lambda each: rank(each, by_id)):
-        for other in kept if rank(pick, by_id) else ():
-            if reason := same_story(pick, other, research, by_id):
+        for other in kept:
+            if reason := (rank(pick, by_id) and same_story(pick, other, research, by_id)
+                          or nothing_more(pick, other, research)):
                 dropped.append({"pick": pick["id"], "same_story_as": other["id"], "reason": reason})
                 break
         else:

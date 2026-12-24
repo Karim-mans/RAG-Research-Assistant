@@ -35,25 +35,30 @@ Nothing here runs until Karim says yes to a paid run.
 
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
 from threading import Lock
+from time import sleep
+
+import openai
 
 from scripts.briefing import money, screening
 from scripts.daily.checkout import archive_lock, lock_path, writer_lock
 from scripts.daily.spend import CapReached, price
 from scripts.ingestion.storage import ROOT
-from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
+from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL, set_escalation_model
 from scripts.retrieval.corpus import corpus_path
 from scripts.retrieval.index import archive_index, public_corpus_path, public_index
-from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, open_catalog  # its own digest of a catalog's rows
+# keyword's own checks: a digest of a catalog's rows, and whether a generation's model is whole
+from scripts.retrieval.keyword import ARCHIVE, _corpus_digest, _model_intact, open_catalog
 from scripts.retrieval.rerank import MissingKeyError, cohere_client
 
 from . import judge as judging
 from .reference import HERE
 from .run import (JUDGE_SPEND, NIGHTLY, RUN_KINDS, KeyRefused, NightModels, PassStopped, Refused, key_refused, load_part,
-                  recent_archive, score_part)
+                  recent_archive, saved_nights, score_part)
 
 # Reasoning tokens count towards it: the answers are short JSON, but a reasoning model may think for thousands of
 # tokens first, and an answer cut off at the limit cannot be read. At gpt-6-luna's price a call reserves at most $0.004
@@ -67,6 +72,11 @@ JUDGE_MAX_REQUEST_BYTES = 48_000
 # How long a judge call may wait for its answer, instead of the OpenAI client's ten minutes: a reply is sent whole, and
 # 8,000 tokens take about 230 seconds at 35 tokens a second, slower than the answer model has been seen to write.
 JUDGE_TIMEOUT_SECONDS = 240
+# The waits, in seconds, before a judge call the provider failed (a timeout, a lost connection, overload, a server
+# error) is tried again: its night is already paid for, and one failed call would end the whole pass. Each try is
+# reserved like any call, and one that failed keeps its reservation, so the judge can still never pass its share.
+JUDGE_WAITS = (5, 30)
+PASSING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)  # a timeout is the first
 JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
 
@@ -218,8 +228,9 @@ class PassGuard:
 class ModelJudge:
     """The judge's three calls (judge.py) answered by one model. An answer that is not JSON, or was cut off, is
     returned as {"unreadable": why} for the runner to record; it is never guessed, and so is an input too long to send
-    (JUDGE_MAX_REQUEST_BYTES). A call the judge's share refuses, or that fails, stops the pass (PassStopped): the
-    client never retries, so a failed call is not paid twice."""
+    (JUDGE_MAX_REQUEST_BYTES). A call the provider fails is tried again after each of JUDGE_WAITS, every try reserved
+    (the client itself never retries, so nothing is sent unreserved); one that keeps failing, any other error, or a
+    call the judge's share refuses stops the pass (PassStopped)."""
 
     def __init__(self, client, model):
         self.client, self.name = client, model
@@ -243,24 +254,32 @@ class ModelJudge:
         if (size := money.request_bytes(judging.INSTRUCTIONS[call], text)) > JUDGE_MAX_REQUEST_BYTES:
             return {"unreadable": f"not sent: its request could be {size:,} bytes, over the judge's "
                                   f"{JUDGE_MAX_REQUEST_BYTES:,}"}
-        try:
-            response = self.client.responses.create(
-                model=self.name, instructions=judging.INSTRUCTIONS[call], input=text,
-                max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS, store=False)
-        except Exception as error:
-            if capped := money.cap_reached_inside(error):
-                raise PassStopped(str(capped)) from error
-            if refused := key_refused(error, f"the judge's {call} call"):
-                raise KeyRefused(f"{refused}; nothing more was called") from error
-            raise PassStopped(f"a judge call failed ({call}): {type(error).__name__}: {error}") from error
+        response = self.sent(call, text)
         text = response.output_text or ""
         if response.status != "completed":
             return {"unreadable": f"the judge's answer was {response.status} (at most {JUDGE_MAX_OUTPUT_TOKENS} "
-                                  f"output tokens): {text[:500]!r}"}
+                                  f"output tokens): {text[:500]!r}", "answer": text}
         try:
-            return json.loads(text)
+            return json.loads(screening.unfenced(text))
         except ValueError:
-            return {"unreadable": f"the judge's answer was not JSON: {text[:500]!r}"}
+            return {"unreadable": f"the judge's answer was not JSON: {text[:500]!r}", "answer": text}
+
+    def sent(self, call, text):
+        """The provider's response to one call, tried again when the provider fails it; else PassStopped."""
+        for tries, wait in enumerate((*JUDGE_WAITS, None), 1):
+            try:
+                return self.client.responses.create(
+                    model=self.name, instructions=judging.INSTRUCTIONS[call], input=text,
+                    max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS, store=False)
+            except Exception as error:
+                if capped := money.cap_reached_inside(error):
+                    raise PassStopped(str(capped)) from error
+                if refused := key_refused(error, f"the judge's {call} call"):
+                    raise KeyRefused(f"{refused}; nothing more was called") from error
+                if wait is None or not isinstance(error, PASSING):
+                    raise PassStopped(f"the judge's {call} call failed{f' {tries} times' if tries > 1 else ''}: "
+                                      f"{type(error).__name__}: {error}") from error
+            sleep(wait)
 
 
 def make_judge(model, spend, *, transport=None, seen=None):
@@ -381,12 +400,30 @@ def separate_folder(archive, out, data=None):
         writes[f"the {index.name} keyword index's lock"] = Path(f"{index.keywords}.lock")
         writes[f"the {index.name} index's Chroma folder"] = index.chroma
     data = [Path(each).resolve() for each in (data_folders() if data is None else data)]
-    inside = [f"{what} ({path})" for what, path in writes.items()
-              if any(path.resolve().is_relative_to(each) for each in data)]
+    inside = [f"{what} ({path})" for what, path in writes.items() if any(lies_in(path, each) for each in data)]
     if inside:
         raise Refused(f"with --archive nothing may be written under {' or '.join(map(str, data))}: "
                       f"{'; '.join(inside)}")
     return writes
+
+
+def lies_in(path, folder):
+    """Whether `path` is `folder` or inside it as the filesystem sees it. The path is resolved first (`..` and links,
+    dangling ones too, are followed; the spelling is kept), then one of its existing ancestors must be the same folder
+    (same device and inode), so other capitals on a case-insensitive volume and the /System/Volumes/Data spelling of
+    a macOS firmlink are caught. A folder that does not exist is compared by name, without regard to capitals."""
+    path, folder = Path(path).resolve(), Path(folder).resolve()
+    if not folder.is_dir():
+        return Path(str(path).casefold()).is_relative_to(Path(str(folder).casefold()))
+    return any(each.exists() and os.path.samefile(each, folder) for each in (path, *path.parents))
+
+
+def whole(directory, passages):
+    """keyword._model_intact, with a file empty or cut short (which it raises on) counted as not whole."""
+    try:
+        return _model_intact(directory, passages)
+    except (OSError, EOFError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
 
 
 # Vectors read back from each Chroma collection to check they are its corpus's passages, spread over the corpus.
@@ -397,10 +434,11 @@ def matching_folder(archive):
     """How many passages and vectors the archive's full and public index hold, or Refused unless every piece beside
     the archive belongs to it: the archive is recent enough (run.recent_archive), and for each index its passage
     corpus, keyword index and Chroma collection exist, every passage's snapshot is in the archive with the same
-    content hash and URL (as research's lookups require), the keyword index's catalog is an exact copy of the corpus
-    (its digest, so text changed under the same ids is caught), and the collection holds a vector for each passage
-    by count, with a sample of them read back carrying the corpus's snapshot and content hash. About half a minute on
-    the real folder; nothing is written outside the folder's own keyword locks and Chroma."""
+    content hash and URL (as research's lookups require), the keyword index's CURRENT names a generation folder holding
+    its catalog, the catalog is an exact copy of the corpus (its digest, so text changed under the same ids is caught)
+    and the model is whole and scores that many passages, and the collection holds a vector for each passage by count,
+    with a sample of them read back carrying the corpus's snapshot and content hash. About half a minute on the real
+    folder; nothing is written outside the folder's own keyword locks and Chroma."""
     archive = Path(archive)
     recent_archive(archive)
     return {index.name: matching_index(archive, index, corpus) for index, corpus in indexes_of(archive)}
@@ -417,12 +455,31 @@ def matching_index(archive, index, corpus):
         raise Refused(f"the {name} index has no passage corpus at {corpus}")
     if not index.keywords.is_file():
         raise Refused(f"the {name} index has no keyword index at {index.keywords}")
+    try:
+        current = index.keywords.read_text().strip()
+    except UnicodeDecodeError:
+        current = None
+    # A generation is named as keyword_index_destination names it; anything else (empty, `..`, a path) is refused.
+    if not current or not re.fullmatch(r"[0-9a-f]{32}", current) or not (
+            index.keywords.parent / current / "passages.sqlite3").is_file():
+        raise Refused(f"the {name} keyword index's CURRENT names no generation with a catalog: {current!r}")
     with closing(read_only(corpus)) as db:
-        with open_catalog(index.keywords) as (_, catalog):
-            if _corpus_digest(catalog) != _corpus_digest(db):
+        try:
+            passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+            corpus_digest = _corpus_digest(db)
+        except sqlite3.Error as error:  # empty or damaged, after a full disk or a power cut
+            raise Refused(f"the {name} index's passage corpus {corpus} cannot be read: {error}") from error
+        with open_catalog(index.keywords) as (directory, catalog):
+            try:
+                catalog_digest = _corpus_digest(catalog)
+            except sqlite3.Error as error:
+                raise Refused(f"the {name} keyword index's catalog in {directory} cannot be read: {error}") from error
+            if catalog_digest != corpus_digest:
                 raise Refused(f"the {name} keyword index was not built from its corpus {corpus}")
+            if not whole(directory, passages):  # a missing file would only give no keyword results
+                raise Refused(f"the {name} keyword index is not whole: its model in {directory} lacks a file, cannot "
+                              f"be read or does not score its {passages} passages")
         db.execute("ATTACH ? AS archive", (f"{archive.resolve().as_uri()}?mode=ro",))
-        passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
         strays = db.execute(
             "SELECT count(DISTINCT snapshot_id) FROM passages AS p WHERE NOT EXISTS (SELECT 1 FROM archive.snapshots "
             "AS s WHERE s.id = p.snapshot_id AND s.content_hash = json_extract(p.metadata, '$.content_hash') "
@@ -472,26 +529,29 @@ def judge_calls(days):
     return per_kind * len(RUN_KINDS)
 
 
-def most_it_could_spend(part, *, judge_model, folder=HERE, repo):
+def most_it_could_spend(part, *, judge_model, folder=HERE, repo, earlier=None, nightly=NIGHTLY):
     """What a pass of this part could spend at most, before anything is called; the part's refusals (run.load_part)
     are raised here. Every night counts at its whole $0.10: a restraint day's picking may still pick, and the night
     then goes on (quiet_result only reports it afterwards), and an empty day's list is known only once it is replayed,
     a list that is not quiet being briefed like any other. The judge counts at its most calls (judge_calls), each at
     its most (judge_call_most); without `judge_model` it is not priced (None). `lowest` is the smallest `--most` a
-    pass may be given: one night and the judge's most."""
+    pass may be given: one night and the judge's most. Nights taken from the result in `earlier` (run.saved_nights,
+    given back as `saved`) cost nothing again."""
     days, _ = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
+    saved = saved_nights(earlier, part, days, model_name=ANSWER_MODEL, repo=repo, nightly=nightly) if earlier else None
     runs, calls = len(days) * len(RUN_KINDS), judge_calls(days)
-    nights = runs * money.CAP
+    to_make = runs - (len(saved.runs) if saved else 0)
+    nights = to_make * money.CAP
     each = judge_call_most(judge_model) if judge_model else None
     judge = calls * each if each is not None else None
     total = nights + judge if judge is not None else None
-    lowest = money.CAP + judge if judge is not None else None
-    return {"runs": runs, "nights": nights, "judge_calls": calls, "judge_call_most": each, "judge": judge,
+    lowest = min(1, to_make) * money.CAP + judge if judge is not None else None
+    return {"runs": runs, "to_make": to_make, "saved": saved, "nights": nights, "judge_calls": calls, "judge_call_most": each, "judge": judge,
             "total": total, "lowest": lowest}
 
 
 def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHIVE, corpus=None, transport=None,
-               nightly=NIGHTLY, separate=False):
+               nightly=NIGHTLY, separate=False, earlier=None):
     """One paid pass of a part; returns its result folder. The archive run's research reads the archive's full index
     (the one the passage corpus beside the archive belongs to); the production run's reads the public index, as the
     nightly run's does (scripts/daily/run.py), with the non-nightly publishers withheld as well. The judge's share of
@@ -500,24 +560,32 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
     their own `nightly` sources, so they do not depend on which sources are paused now. With `separate` (--archive),
     the archive's folder is the pass's own: refused before anything is opened if anything the pass writes would lie
     under data/ (separate_folder), then unless its pieces belong to the archive (matching_folder), and the corpus is
-    always the one beside it."""
+    always the one beside it. With `earlier` (--from), a result folder, the nights saved in it that may be taken
+    (run.saved_nights) are graded again instead of being made and paid for again, and only the others are made, by the
+    model version that made those."""
     archive = Path(archive)
+    set_escalation_model(None)  # every night answers with model.json's model alone, whatever .env says
     if separate:
         if corpus is not None and Path(corpus) != corpus_path(archive):
             raise Refused(f"with --archive the corpus is the one beside the archive, not {corpus}")
         separate_folder(archive, out)
     with archive_lock(archive):
         versions = Versions(ANSWER_MODEL)  # run.load_part checks it is model.json's model
-        planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo)
+        planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo, earlier=earlier,
+                                      nightly=nightly)
+        saved = planned["saved"]
+        if saved and (made_by := (saved.manifest.get("reported_versions") or {}).get("briefing")):
+            versions.briefing(made_by)
         guard = PassGuard(most, planned["judge"], versions)
-        try:
-            cohere_client()  # read, not sent: without a key every search would fail, so nothing is run
-        except MissingKeyError as error:
-            raise Refused(f"no Cohere key: {error}") from error
+        if planned["to_make"]:
+            try:
+                cohere_client()  # read, not sent: without a key every search would fail, so nothing is run
+            except MissingKeyError as error:
+                raise Refused(f"no Cohere key: {error}") from error
         if separate:
             matching_folder(archive)  # again under the lock, so nothing can change it between the check and the pass
         indexes = {"archive": archive_index(archive), "production": public_index(archive)}
         return score_part(part, folder=folder, archive=archive, corpus=corpus or corpus_path(archive),
                           models_for=models_for(indexes, seen=versions.briefing),
                           judge=make_judge(judge_model, guard.judge, transport=transport, seen=versions.judge),
-                          out=out, repo=repo, model_name=ANSWER_MODEL, guard=guard, nightly=nightly)
+                          out=out, repo=repo, model_name=ANSWER_MODEL, guard=guard, nightly=nightly, saved=saved)
