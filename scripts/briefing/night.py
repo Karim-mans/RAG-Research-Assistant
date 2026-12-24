@@ -52,11 +52,10 @@ from scripts.sources import news_labels
 from scripts.sources.permissions import permissions
 
 from . import checking, money, outlets, picking, research, writing
-from .nightly import NIGHTS
+from .nightly import DRAFTS, NIGHTS
 from .picking import figure_of
 
 FORMAT = "briefing-draft/1"
-DRAFTS = "drafts"
 
 
 @dataclass(frozen=True)
