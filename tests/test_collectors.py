@@ -54,6 +54,37 @@ class CollectorTest(unittest.TestCase):
             refresh("fed", None, date(2025, 1, 7), db)
             self.assertEqual(starts, [date(2025, 1, 1), date(2025, 1, 3), date(2025, 1, 20), date(2025, 1, 3)])
 
+    def test_eia_news_waits_quietly_for_the_first_article_of_a_new_year(self):
+        def listing(*items):
+            return ("<ul>" + "".join(f"<li><span class='date'>{day}</span><h2><a href='detail.php?id={n}'>Title</a></h2></li>"
+                                     for day, n in items) + "</ul>").encode()
+
+        site = {"my=2026": listing(("December 31, 2026", 1)), "my=2027": listing(),
+                "id=2": b"""<div class="tie-article"><span class="date">January 5, 2027</span><h1>Title</h1>
+                            <p>Henry Hub prices rose.</p></div>"""}
+
+        def night(day, since=None):
+            with patch("scripts.ingestion.cli.fetch", lambda url: site[url.split("?")[1]]):
+                return refresh("eia_news", since, date(2027, 1, day), db, server=True).added
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "records.sqlite3"
+            with closing(sqlite3.connect(db)) as archive:
+                prepare_database(archive)
+                with archive:
+                    archive.execute("INSERT INTO source_refresh_state VALUES ('eia_news', '2026-12-31')")
+            site["id=1"] = site["id=2"].replace(b"January 5, 2027", b"December 31, 2026")
+            self.assertEqual([night(1), night(2), night(4, since=date(2027, 1, 2))], [1, 0, 0])
+            site["my=2027"] = listing(("January 5, 2027", 2))
+            self.assertEqual(night(5), 1)
+            # An empty list is still an error once EIA is sure to have published, or when last year's is empty too.
+            site["my=2027"] = listing()
+            with self.assertRaisesRegex(ValueError, "No article entries in the 2027 archive"):
+                night(11)
+            site["my=2026"] = listing()
+            with self.assertRaisesRegex(ValueError, "No article entries in the 2026 archive"):
+                night(6)
+
     def test_fed_minutes_are_selected_by_publication_date(self):
         calendar = b"""<div class="fomc-meeting"><strong>Minutes</strong>
                        <a href="/monetarypolicy/fomcminutes20241218.htm">HTML</a>

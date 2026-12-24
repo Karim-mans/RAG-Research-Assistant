@@ -27,6 +27,10 @@ def day(text):
     return datetime.strptime(text, "%B %d, %Y").date()
 
 
+class NoArticles(ValueError):
+    """A year's archive that lists no article."""
+
+
 def archive_articles(read, base, year):
     doc = html.fromstring(read(f"{base}?{urlencode({'my': year})}"))
     entries = []
@@ -37,14 +41,26 @@ def archive_articles(read, base, year):
             raise ValueError("Archive entry has no article ID or date")
         entries.append((day(clean_text(date_node[0])), clean_text(link), url))
     if not entries:
-        raise ValueError(f"No article entries in the {year} archive")
+        raise NoArticles(f"No article entries in the {year} archive")
     return entries
+
+
+# How far into January a new year's archive may still be empty. The first article of 2026 came on 5 January.
+FIRST_ARTICLE_BY = 10
 
 
 def archive_window(read, archive_url, since, until):
     """Yield dated archive entries in the inclusive publication window."""
     for year in range(since.year, until.year + 1):
-        for entry in archive_articles(read, archive_url, year):
+        try:
+            entries = archive_articles(read, archive_url, year)
+        except NoArticles:
+            if (until.year, until.month) != (year, 1) or until.day > FIRST_ARTICLE_BY:
+                raise
+            # Last year's archive must still read as before, or it is the page that changed.
+            archive_articles(read, archive_url, year - 1)
+            entries = []
+        for entry in entries:
             if since <= entry[0] <= until:
                 yield entry
 
