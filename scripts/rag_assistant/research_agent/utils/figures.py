@@ -14,10 +14,11 @@ from dataclasses import asdict, dataclass
 
 from scripts.security_patterns import evidence_for_model
 
-# Each claim of a run with checked figures gets one of these, decided only by what the claim cites. Neither says
-# that EIA stated a cause: a claim about the outlook's reasons must quote the outlook.
-THIS_OUTLOOK = "Evidence from this outlook"
-OTHER_EVIDENCE = "Other supporting evidence"
+# Each claim of a run with checked figures gets one of these, decided only by what the claim cites. It says what is
+# cited, never that EIA stated a cause or that the source is evidence for one: code cannot check a reason.
+FIGURES_ONLY = "Cites the checked figures only"
+THIS_OUTLOOK = "Cites this outlook"
+OTHER_SOURCES = "Cites other sources"
 
 FIGURE_TYPE = "checked_figure"
 FIGURE_REF = "figure-"
@@ -187,11 +188,15 @@ def from_this_outlook(record, editions):
 
 
 def label_claims(cited, evidence_by_ref, figures):
-    """The cited answer (a dict) with a label on each claim: THIS_OUTLOOK when any of its citations is a checked figure
-    or a passage of an edition the figures come from, OTHER_EVIDENCE otherwise. Decided by refs alone, never by the
-    model, so the same citations always get the same label."""
+    """The cited answer (a dict) with a label on each claim: FIGURES_ONLY when it cites nothing but checked figures,
+    THIS_OUTLOOK when any of its citations is a figure or a passage of an edition the figures come from, OTHER_SOURCES
+    otherwise. Decided by refs alone, never by the model, so the same citations always get the same label."""
     editions = {f.edition for f in figures if isinstance(f, CheckedFigure)}
-    claims = [{**claim, "label": THIS_OUTLOOK if any(from_this_outlook(evidence_by_ref.get(c["ref"], {}), editions)
-                                                     for c in claim["citations"]) else OTHER_EVIDENCE}
-              for claim in cited["claims"]]
-    return {**cited, "claims": claims}
+
+    def label(claim):
+        cited_refs = [c["ref"] for c in claim["citations"]]
+        if all(is_figure_ref(ref) for ref in cited_refs):
+            return FIGURES_ONLY
+        return THIS_OUTLOOK if any(from_this_outlook(evidence_by_ref.get(ref, {}), editions) for ref in cited_refs) else OTHER_SOURCES
+
+    return {**cited, "claims": [{**claim, "label": label(claim)} for claim in cited["claims"]]}

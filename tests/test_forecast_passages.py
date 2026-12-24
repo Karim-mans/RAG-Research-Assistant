@@ -340,7 +340,8 @@ class CommandTests(unittest.TestCase):
         usage = {"searches": 3, "reranked": 2, "search_units": 1, "unreported_units": 1}
         self.assertEqual(spend(calls, usage), [
             "3 searches, 2 reranked (the rest had no passage about the series)",
-            "Rerank: 2 calls, $0.005000 priced from 1 search units Cohere reported and 1 calls it reported none for",
+            "Rerank: 2 calls, $0.005000 priced from 1 search units Cohere reported and 1 calls it reported none for "
+            "(priced by their tokens, or at the most they can cost)",
             "Embedding: 2 calls, $0.000000 priced from tokens OpenAI reported, "
             "1 calls reported no usage, so their cost is unknown"])
 
