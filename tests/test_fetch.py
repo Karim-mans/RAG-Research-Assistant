@@ -272,7 +272,7 @@ class NameTests(FetchTest):
 
     def test_every_eia_collector_reads_through_it_and_reports_the_refusal(self):
         self.reply = lambda url, _: (403, {"Content-Type": "text/html"}, akamai(url))
-        for source in ("eia_news", "eia_steo", "eia_api", "eia_weekly"):
+        for source in ("eia_news", "eia_steo", "eia_api", "eia_gas_storage", "eia_petroleum"):
             with self.subTest(source), tempfile.TemporaryDirectory() as folder, \
                     patch.dict("os.environ", {"EIA_API_KEY": KEY}), redirect_stdout(io.StringIO()):
                 self.sent.clear()
