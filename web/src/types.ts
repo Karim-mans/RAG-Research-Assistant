@@ -193,6 +193,7 @@ export type MeasuredStep = {
   peak_memory_bytes?: number | null;
   peak_swap_bytes?: number | null;
   least_free_bytes?: number | null;
+  least_disk_bytes?: number | null;  // absent from runs before it was added
   unread?: Record<string, string>;
 };
 
