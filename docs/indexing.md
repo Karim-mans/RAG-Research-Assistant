@@ -51,16 +51,24 @@ It reads which publishers are allowed from the licence fields of each entry in `
 uv run python -m scripts.indexing --query "How much natural gas was in US storage going into winter?"
 ```
 
-The query command returns up to five fused passages and shows each branch’s rank, the source URL, publication date, snapshot ID, and location. Older revisions remain searchable. With a vector collection alone, the command falls back to vector search. Publisher and publication-date filters require the keyword index.
+The query command returns up to five fused passages and shows each branch’s rank, the source URL, publication date, snapshot ID, and location. Of a document that was corrected or replaced, only the current copy is searched ([below](#copies-of-a-document)). With a vector collection alone, the command falls back to vector search. Publisher and publication-date filters require the keyword index.
 
 To inspect a vector and trace a result back to its source, open the [article search notebook](../notebooks/explore_eia_search.ipynb). To inspect the sparse and dense rankings side by side, open the [hybrid search notebook](../notebooks/hybrid_search.ipynb).
 
+
+## Copies of a document
+
+The archive keeps every copy of a document that a publisher corrected or replaced, and the index holds them all, so that an answer citing an older copy still opens it. A search reads one copy of each document (`newest_copies` in [scripts/retrieval/corpus.py](../scripts/retrieval/corpus.py)): the newest that its filters admit. Copies share a document ID; the revisions of a downloaded file share its address and edition; and the versions an ONS bulletin replaced (`/previous/vN`) give way to the bulletin. The investigator's `search_archive` and `browse_catalog` follow the same rule. A search limited to named snapshots, such as one edition's report, reads exactly those.
+
+A search with a publication-date limit (a run's cutoff) also leaves out what was edited later, since an edited document keeps its first date. A copy counts from the day the archive first held it, or before that, for a document's first text, from the publisher's date or its last known edit, whichever is later: the levels of [scripts/ingestion/availability.py](../scripts/ingestion/availability.py), where such a copy is confirmed or estimated. If the archive holds no copy from by then, the document is left out. The export records the last known edit in the `releases` table (`edited_on`): the publisher's update time, the day of an ONS correction notice, or the day in EIA's own words ("This article was updated on ..."). An edit without a readable day counts as made when the copy was collected. An edit that leaves no such sign, in a document first collected after it, cannot be seen. A re-issued Short-Term Energy Outlook keeps its release date, since its notice is a document of its own.
+
+No passage's ID, text or metadata depends on any of this, so nothing is embedded again when a document gets a new copy or the rules change. When a search leaves out few passages, usually those of older copies, the vector search asks for that many more results and drops theirs, because naming every other passage to Chroma is slower.
 
 ## Reference months
 
 A recurring release is published after the period it reports on: the March CPI bulletin appears in April. The release catalog in the corpus (`releases`) therefore records a `reference_period` (YYYY-MM) for each edition that has one, separately from `published_on`:
 
-- BLS and ONS CPI bulletins: the month is read from the BLS release heading, or from the ONS bulletin identifier and title ([scripts/sources/cpi.py](../scripts/sources/cpi.py)). A conflicting month stays unknown, and a multi-year series file has none. ONS keeps a corrected bulletin's earlier versions under `/previous/vN`; those stay untagged, so the current version is the month's edition.
+- BLS and ONS CPI bulletins: the month is read from the BLS release heading, or from the ONS bulletin identifier and title ([scripts/sources/cpi.py](../scripts/sources/cpi.py)). A conflicting month stays unknown, and a multi-year series file has none. ONS keeps a corrected bulletin's earlier versions under `/previous/vN`; those get their bulletin's month in the `releases` table only, and a search shows one only for a day before the correction ([below](#copies-of-a-document)).
 - Bank of England summaries and minutes, and Federal Reserve statements, minutes and projection tables: the month of the meeting, not of publication ([scripts/sources/meetings.py](../scripts/sources/meetings.py)). The Fed minutes of a meeting appear about three weeks later, sometimes in the next month, and carry the meeting month, so one month holds a meeting's statement, minutes and projections. The month is read from the title and the URL, and a document where they disagree stays untagged. Unlike the CPI tags, these months exist only in the `releases` table: the context line does not say "reports on", so no passage text changes.
 - Files registered with an edition in the archive's `source_assets`, such as each Short-Term Energy Outlook report, workbook and notice: the registered edition month. A file registered under two editions is left untagged.
 

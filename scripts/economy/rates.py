@@ -12,6 +12,7 @@ its middle; the projections are those `fed_projections` read from the meetings' 
 
 from datetime import datetime
 from fractions import Fraction
+from itertools import pairwise
 import json
 import re
 
@@ -28,7 +29,7 @@ US_RATE = "FED_TARGET_RANGE"
 # The one sentence of a statement that sets the range, as "decided to lower the target range for the federal funds rate by
 # 1/4 percentage point to 3-1/2 to 3-3/4 percent". The site writes some hyphens as non-breaking ones.
 DECISION = re.compile(r"Committee decided to (maintain|lower|raise) the target range for the federal funds rate "
-                      r"(?:by [\d/-]+ percentage point )?(?:at|to) ([\d/-]+) to ([\d/-]+) percent")
+                      r"(?:by ([\d/-]+) percentage point )?(?:at|to) ([\d/-]+) to ([\d/-]+) percent")
 
 # The headline of a release about the Committee's goals and strategy, updated in August 2020 and 2025 and reaffirmed most
 # Januaries. It is published and saved like a policy statement but sets no rate.
@@ -61,7 +62,8 @@ def us_part(db):
 def target_range(db):
     """The range each held statement set, oldest first, with its middle, and the middle at each year end that is known;
     None before any statement was collected. A statement whose decision cannot be read stops the part: a decision
-    left out would make the one before seem to stand. Only a release on the longer-run goals is left out."""
+    left out would make the one before seem to stand. So does one that keeps or moves another range than the one before
+    it set, since a decision between them is missing. Only a release on the longer-run goals is left out."""
     statements = [json.loads(raw) for raw, in db.execute(
         "SELECT document_json FROM snapshots WHERE id IN (SELECT max(id) FROM snapshots "
         "WHERE document_json ->> '$.source' = 'fed' AND document_json ->> '$.metadata.document_type' = 'policy_statement' "
@@ -70,6 +72,12 @@ def target_range(db):
     if not statements:
         return None
     values = [{"day": doc["published_on"], **decision(doc), "url": doc["url"]} for doc in statements]
+    for before, now in pairwise(values):
+        if not follows(before, now):
+            raise ValueError(f"The statement {now['url']} does not start from the range {before['low']} to {before['high']} "
+                             f"that {before['url']} set: a decision between them is missing.")
+    for value in values:
+        del value["by"]
     return {"series_id": US_RATE, "unit": "%", "url": values[-1]["url"], "values": values, "year_ends": year_ends(values)}
 
 
@@ -81,15 +89,26 @@ def about_goals(doc):
 
 
 def decision(doc):
-    """What a statement decided, the range's two ends and its middle, in per cent."""
+    """What a statement decided, the range's two ends and its middle, in per cent, and by how much it says it moved the
+    range, or None if it does not say."""
     found = [match for paragraph in doc["paragraphs"] for match in DECISION.finditer(paragraph.replace("\u2011", "-"))]
     if len(found) != 1:
         raise ValueError(f"The statement {doc['url']} has {len(found)} decisions on the target range, not one.")
-    verb, low, high = found[0].groups()
+    verb, by, low, high = found[0].groups()
     low, high = per_cent(low), per_cent(high)
     if not 0 <= low < high:
         raise ValueError(f"The statement {doc['url']} sets a range from {low} to {high}.")
-    return {"decision": verb, "low": float(low), "high": float(high), "middle": float((low + high) / 2)}
+    return {"decision": verb, "low": float(low), "high": float(high), "middle": float((low + high) / 2),
+            "by": float(per_cent(by)) if by else None}
+
+
+def follows(before, now):
+    """Whether a statement starts from the range that the one before it set."""
+    moved = now["low"] - before["low"], now["high"] - before["high"]
+    if now["decision"] == "maintain":
+        return moved == (0, 0)
+    up = 1 if now["decision"] == "raise" else -1
+    return moved == (up * now["by"],) * 2 if now["by"] else min(up * move for move in moved) > 0
 
 
 def per_cent(text):

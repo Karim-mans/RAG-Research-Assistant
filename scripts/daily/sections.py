@@ -63,7 +63,10 @@ def _economy(name):
     return lambda folder: _read(folder / name) or None
 
 
-WITHOUT_DOCUMENTS = unsearched_publishers()  # their files are figures for the pages, which the list never shows
+# The Fed's projections, read from the pages its collector saved (scripts/economy/fed_projections.py). The nightly run
+# lists them among its sources, so that they can be paused and reported like one, but they are no publisher of their own.
+FED_PROJECTIONS = "fed_projections"
+WITHOUT_DOCUMENTS = unsearched_publishers() | {FED_PROJECTIONS}  # figures for the pages, which the list never shows
 
 
 @dataclass(frozen=True)
@@ -82,12 +85,13 @@ SECTIONS = {
     "explorer": Section(_explorer, lambda names: names & {"eia_steo", "eia_api"}, ("index.json", "built_at")),
     "forecast_changes": Section(_forecast_changes, lambda names: names & {"eia_steo"}, ("cards.json", "built_at")),
     # Every source saves documents but the unsearched ones: EIA's data API, which gives the Explorer its latest
-    # observations, the Treasury's collected forecasts and BEA's table.
+    # observations, the Treasury's collected forecasts, the Fed's projections and BEA's table.
     "new_documents": Section(_new_documents, lambda names: names - WITHOUT_DOCUMENTS, ("documents.json", "collected_on")),
     # Publishers with no dates of their own and outlets never reach the list, so they say nothing about it.
     "news": Section(_news, lambda names: names & listed_publishers(REGISTRY), (NEWS, "built_at")),
-    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea", "fed"}),
-    "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed"}),
+    "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea", "fed",
+                                                                      FED_PROJECTIONS}),
+    "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed", FED_PROJECTIONS}),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
     # shows the briefing's own day. Every source can bring something new to it.
@@ -142,13 +146,14 @@ def write_status(public, served, *, added, checked_at, published, changed=frozen
     for name, section in SECTIONS.items():
         sources, last = section.sources(set(added)), before.get(name, {})
         failed = {source for source in sources if "error" in added[source]}
-        collected = sources - failed
+        collected = sources - failed - {FED_PROJECTIONS}  # pages already held: reading them checks no publisher
         sections[name] = {
             # A section kept outside the bundles was published by its own step, whatever became of the switch.
             "state": "held" if name in held else _state((published or section.outside_bundles) and name not in not_rebuilt,
                                                         name in changed, collected, failed, last.get("state")),
             # A held section names the run that held it, so a page can say which night wrote nothing.
-            "checked_at": checked_at if collected or name in held else last.get("checked_at"),
+            # A run that read no publisher has no moment to give, and keeps the last one.
+            "checked_at": (checked_at if collected or name in held else None) or last.get("checked_at"),
             "changed_at": dates.get(name)}
     public.mkdir(parents=True, exist_ok=True)
     staged = public / f".{STATUS}"

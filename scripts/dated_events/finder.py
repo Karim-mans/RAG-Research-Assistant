@@ -29,6 +29,9 @@ DAYS_AHEAD = 120
 # A month named before such a day sets its year only when it is older than this; a nearer one could be either side.
 OLD_DAYS = 330
 DAY = re.compile(rf"\b({MONTH_PATTERN}) (\d{{1,2}})(?:, (\d{{4}}))?(?![\d–-])")
+# EIA saying it changed an article or an outlook's report after publishing it, often with the day (DAY's groups).
+EDITED = re.compile(rf"\b(?:reposted|(?:TIE|article) (?:was|has been) (?:updated|modified|corrected))\b"
+                    rf"(?:[^.]*? on (?:\w+day, )?{DAY.pattern})?", re.I)
 _MONTH_YEAR = re.compile(rf"\b({MONTH_PATTERN}) (?:\d{{1,2}}, )?(\d{{4}})\b")
 
 # What stands just before a day that is not the day of an event: a level, a week, a range or a price reading.
