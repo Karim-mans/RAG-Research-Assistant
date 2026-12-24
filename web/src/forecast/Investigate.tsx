@@ -6,6 +6,7 @@ import { Feedback } from "../Feedback";
 import { ShareLink } from "../ShareLink";
 import { LoadProblem } from "../LoadProblem";
 import { UNREACHABLE, type Investigations } from "./investigations";
+import { MAY_BE_SHARED } from "../home/AskBox";
 import { Steps } from "../Steps";
 import type { Answer, Step } from "../types";
 import type { ChangeKind, ForecastSeriesFile, SeriesEdition } from "./types";
@@ -215,7 +216,7 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
       <label>Follow-up question
         <textarea maxLength={500} required disabled={busy} value={question} onChange={event => edit(event.target.value)} />
       </label>
-      <p>Uses one daily question and the same chart figures and cutoff. Previous answers are not included. Your question and answer may appear in Shared Research. Leave out personal details.</p>
+      <p>Uses one daily question and the same chart figures and cutoff. Previous answers are not included. {MAY_BE_SHARED}</p>
       <button disabled={busy || !question.trim()}>Ask follow-up</button>
     </form>}
   </>;

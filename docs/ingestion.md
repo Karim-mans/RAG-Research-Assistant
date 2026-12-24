@@ -20,9 +20,24 @@ Without `--since`, a source resumes from its last completed day. Each run ends b
 
 On the server, Clean Energy Wire resumes from its checkpoint, or without one from the newest article the archive holds, and goes back 60 days at most. Days further back are named in the run's record (`not_collected`) and can be collected by hand with `--since` and `--until`. One night makes at most 250 requests, each new try after a refusal included, and starts none after 15 minutes. A night that reaches a limit fails as a source and keeps its place. An article whose text is the same is not saved again when only its document type label differs, since older roundups were saved with another collector.
 
-Automatic STEO runs also check older release rows back to the coverage start for newly linked workbooks and reports. An explicit `--since` restricts downloads to the requested window.
+**Corrections.** Publishers correct a page or replace a file in place after its release, and sometimes list one late. So a resumed run also reads again what came out up to this long before its resume point, and saves what changed as a new copy; an unchanged page or file adds nothing. An explicit `--since` keeps to the window asked for.
 
-Ofgem checks price cap announcements and matches press releases by publication date. From each quarter's rate files it takes the price cap levels (tables and rates model), the final levelised rates model (Annex 9) and the summary of changes, chosen by the text of Ofgem's links. It leaves out the workbooks behind the calculation, such as the methodology annexes and the demand and losses workbook, which would make the index about nine times larger. Automatic runs also check the rate file links for quarters that have not ended before the resume date. For announcements from the last 60 days the collector downloads linked rate files again to detect replacements at the same URL and skips unchanged bytes; older announcements only have new links downloaded. A file first seen after its announcement has already been collected or left the time window keeps the announcement date as `announced_on` in the asset metadata. It is dated by the day it was collected (unless it states its own date), so a date-limited search before that day excludes it. Explicit date windows skip these older announcements.
+| Source | Read again for | What |
+| --- | --- | --- |
+| EIA news | 14 days | articles |
+| STEO | 14 days | an edition's workbook and report, not its notices |
+| Ofgem | 60 days | announcements, their press releases and rate files |
+| ONS | 62 days | bulletins, with the versions they replaced; the two series files are read on every run |
+| Federal Reserve | 60 days | statements, minutes and projections |
+| Clean Energy Wire | 3 days | articles |
+
+The energy department and the Commons Library list a changed page again under its new date, and the data sources (the Bank of England Database, BLS, BEA, the Treasury's averages and EIA's API) read earlier values again on every run. A correction made later than this is seen only by a run with `--since`.
+
+A page or file the archive holds that cannot be read again fails nothing: the copy held stays, and the run notes it (`Collection.renew` in [common.py](../scripts/ingestion/common.py)). A page that has lost more than half its words counts as unreadable, since it is most likely an error page. Once a held page cannot be reached, or the site refuses it, no other held page of that source is asked for again that night. One the archive does not hold must be read, or the source fails and asks again on its next run. The nightly run keeps the notes in its record (`added`, under the source) and emails each when it first appears and then on Mondays while it stands.
+
+Automatic STEO runs also check older release rows back to the coverage start for newly linked workbooks and reports.
+
+Ofgem checks price cap announcements and matches press releases by publication date. From each quarter's rate files it takes the price cap levels (tables and rates model), the final levelised rates model (Annex 9) and the summary of changes, chosen by the text of Ofgem's links. It leaves out the workbooks behind the calculation, such as the methodology annexes and the demand and losses workbook, which would make the index about nine times larger. Automatic runs also check the rate file links for quarters that have not ended before the resume date. Older announcements than those above only have new links downloaded. A press release is looked for in Ofgem's sitemap for a week after its announcement, and once held is read again at its own address. A file first seen after its announcement has already been collected or left the time window keeps the announcement date as `announced_on` in the asset metadata. It is dated by the day it was collected (unless it states its own date), so a date-limited search before that day excludes it. Explicit date windows skip these older announcements.
 
 On the server, STEO and Ofgem file preparation reads workbook cells and native PDF text only. The server retains the PDF bytes in SQLite and flags pages needing OCR for the Mac’s table extractor. The Mac can process those tables from the checked-out archive even after the collection checkpoint has passed their release date. Such a report is marked as prepared without OCR, so the Mac’s next refresh prepares it again with OCR from the PDF in SQLite and its scanned pages join the prose search once that archive is checked in.
 
@@ -31,6 +46,16 @@ For local runs and other sources, each run then extracts the table rows in that 
 Shared HTTP and source lookup live in [common.py](../scripts/ingestion/common.py). It names this project to every publisher, and to EIA's sites adds a link to this repository, since EIA refuses the plain name. A refused request's error keeps the status, the content type and the start of the page, without the address, and for a request that carries a key only its ordinary words ([refusals.py](../scripts/ingestion/refusals.py)). A busy site's `Retry-After` is waited out up to 2 minutes at a time and 10 minutes in all for one source's collection. A site that asks for longer is left alone until that time has passed, and a source whose waits are used up is not asked again in that run; either way the source fails with the reason and the others carry on, because the Research Assistant is stopped until the nightly run ends. The same limits hold for a collection run by hand. [storage.py](../scripts/ingestion/storage.py) saves snapshots and assets. [evidence.py](../scripts/ingestion/evidence.py) prepares saved files for indexing and uses the shared [PDF reader](../scripts/ingestion/pdf.py) and [PDF table extractor](../scripts/ingestion/pdf_tables.py).
 
 Downloaded files are registered in the SQLite `source_assets` table. Each row identifies the publisher, URL, file revision (SHA-256) and local path. For STEO files, `metadata_json` records the edition and release date (`edition` and `released_on`). ONS series files store the series code in `series_id` and `title`. Run `uv run python -m scripts.ingestion --migrate-metadata` to import the legacy registries in an older archive.
+
+A download that cannot be read, such as a web page sent in place of a workbook, a damaged workbook or a cut-off PDF, is refused before it is saved (`check_readable` in [evidence.py](../scripts/ingestion/evidence.py)). Its source fails by the file's address, keeps its place and asks for the file again on the next run. A saved file that preparation still cannot read fails only its own source; every other file is prepared and the other sources go on. STEO and Ofgem runs ask for such a file again, and once a readable copy has come from the same address the unreadable one no longer counts. A STEO notice without any words is left out.
+
+**A publisher that changes its page.** A collector that no longer recognises anything on a page fails its source. One that still recognises the older entries would go on without the new ones, so these are noted in the run's record and emailed like the notes above, though the run succeeds:
+
+- Ofgem links fewer cap files than usual, the sitemap has no press release for an announcement, or the page has no quarter that starts within 20 days.
+- The outlook's list has a row newer than any it could read, or an edition has no tables workbook the day after its release.
+- The Federal Reserve's calendar has no statement for a meeting that has ended.
+- A daily series of EIA's data API has no value for 14 days, or a weekly one for 21.
+- A publisher has released nothing for longer than its calendar allows: 21 days for EIA news, Clean Energy Wire and the energy department, 45 for STEO, the ONS and the Federal Reserve, 60 for the Bank of England Database, 75 for the Commons Library and 100 for Ofgem ([quiet.py](../scripts/daily/quiet.py)). This rests on the newest release in the index, so it also catches a reworded page that none of the other checks knows.
 
 ## Collect latest observations
 
@@ -91,7 +116,7 @@ A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 K
 uv run --env-file .env python -m scripts.ingestion bea
 ```
 
-The nightly run does not collect this source, as for the Treasury's forecasts: it is not in `DAILY_SOURCES`. The first real collection needs Karim's yes.
+**At night.** Paused, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused. So is one in which a series moves more than 3% from one month to the next: from January 1959 to October 2026 the most was 1.23%.
 
 ## Collect UK energy department announcements
 
@@ -127,7 +152,7 @@ uv run python -m scripts.ingestion.collectors.hmt_forecasts   # dry run: lists f
 uv run python -m scripts.ingestion hmt_forecasts
 ```
 
-Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. The nightly run does not collect this source yet.
+Each run reads the whole file, whatever `--since` says, because the Treasury also corrects earlier editions in it. A file that gives over 5,000 figures, against 2,225 in December 2026, is refused and the saved figures stay. So is one that lacks a figure saved before, whether a whole edition or some of its rows, and the record says which; only a range that became one number may go, and no more than three forecasts in one run. A newest edition with more than one range of one number is refused too. The nightly run has this source paused ([below](#the-economy-pages-sources-at-night)).
 
 On 2026-12-20 the file was 4.2 MB with 201 editions, January 2010 to November 2026 (none for May 2017 and November 2019). Of these, 198 forecast the fourth quarter's inflation; 197 of them and 1,150 figures would be kept. A saved copy of the same file (2026-12-18) gives 1,075 figures of Bank Rate besides, so 2,225 in all. The December 2026 edition was already out, but not yet in the file.
 
@@ -143,9 +168,11 @@ It refuses an archive at any version but 8. Versions are taken back newest first
 
 ## The Federal Reserve's projections
 
-The `fed` collector saves each meeting's statement, minutes and projection page. `scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. No collector or nightly step runs it yet, so the archive changes only when it is run by hand; without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+The `fed` collector saves each meeting's statement, minutes and projection page from the Fed's meeting calendar. One the archive does not hold is collected however late the calendar lists it. A page is saved only if it is the release its address stands for: a statement shows its release date, or speaks of the target range if it shows none, the projections have their tables, and the minutes name themselves. Another page in its place, such as a maintenance notice, fails the source for that night, after the night's other releases are saved, and is asked for again on the next run. A meeting that has ended without a statement on the calendar is noted in the run's email.
 
-Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
+`scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. The nightly run has it as `fed_projections`, paused ([below](#the-economy-pages-sources-at-night)). By hand, without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+
+Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved, and a meeting already read from an earlier copy of its page keeps those figures. Over 1,000 figures in all, against 168 in December 2026, are refused and nothing is changed. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
 
 ```sh
 uv run python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run: what would be kept, saves nothing
@@ -153,6 +180,12 @@ uv run python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # wri
 ```
 
 On 2026-12-21 the archive held seven pages, March 2025 to September 2026. A dry run read all seven (144 values), and every value matched the page by hand. The policy statements give the target range ("decided to maintain the target range for the federal funds rate at 3-1/2 to 3-3/4 percent"); the Interest rates page reads it from them when its file is written ([forecast-files.md](forecast-files.md#the-interest-rates-pages-file)).
+
+## The Economy pages' sources at night
+
+The nightly run knows `hmt_forecasts`, `fed_projections` and `bea`, but leaves them out while `PAUSED_SOURCES` in `scripts/daily/run.py` names them. They wait for their first collection, by hand, to be approved and checked. To switch them on, take their names out of that one line. Until then `python -m scripts.daily --sources ...` collects one only if it is named.
+
+They bring figures for the Inflation and Interest rates pages: no passages, no embeddings, nothing paid. `fed_projections` asks no publisher: it reads the pages the `fed` collector saved, so it comes after it. Each stands alone. One that fails, or BEA without its key, is named with its reason in the run's record and email, the run ends as partial, the other sources go on, and the pages keep the figures saved before.
 
 ## Collect EIA articles
 
@@ -166,6 +199,11 @@ Collect all articles in an inclusive date range, or refresh the items currently 
 uv run python -m scripts.ingestion eia_news --since 2026-11-13 --until 2026-11-19
 uv run python -m scripts.ingestion eia_news --recent
 ```
+
+In the first ten days of January the new year's archive may still list nothing. A run then finds no article, as long as
+last year's archive reads as before and the feed has no article of the new year either, and the resume point stays at
+31 December, so that later runs look at every day since again. An empty archive at any other time fails the run, since it
+means the page changed.
 
 Rerun the same command after an interruption. Each article is committed independently.
 A feed refresh does not move the resume point for date-window collection.

@@ -125,16 +125,29 @@ class FakeAssistant:
 
 
 class ApiCase(unittest.TestCase):
-    """An API on a temporary run store, with a fake run_question."""
+    """An API on a temporary run store, with a fake run_question.
+
+    A run reads as finished before its thread has written its event, so a test can end while that thread still writes
+    to the test's folder. The clean-up waits for the threads before anything they use is taken away."""
 
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
+        self.addCleanup(self.work_ended)
+
+    def work_ended(self):
+        """Wait for every question's and feedback's thread, which Python names after the function it runs."""
+        for thread in threading.enumerate():
+            if thread.name.endswith(("(run)", "(run_feedback)")):
+                thread.join(10)
+                self.assertFalse(thread.is_alive(), f"{thread.name} still works in the test's folder, which holds "
+                                                    f"{sorted(path.name for path in self.folder.iterdir())}")
 
     def client(self, answer, today=None, spend=None, mcp_search=None, **settings):
         settings = Settings(**{"run_store": self.folder / "runs.sqlite3", "index": "full", "max_runs": 2,
                                "visitor_key": "test-visitor-key", **settings})
         app = create_app(settings, answer=answer, open_collection=lambda index: f"collection of {index.name}",
                          today=today, spend=spend, mcp_search=mcp_search)
+        self.addCleanup(self.work_ended)  # here too, so it comes before the clean-up of a subclass's own setUp
         return self.enterContext(TestClient(app))
 
     def public(self):
@@ -150,18 +163,42 @@ class ApiCase(unittest.TestCase):
         return response.json()["id"]
 
     def finished(self, client, ask_id):
-        for _ in range(200):
-            response = client.get(f"/api/runs/{ask_id}")
-            if response.json()["status"] != "running":
-                return response
-            time.sleep(0.01)
-        self.fail("The run never finished.")
+        """The run's reply once its work has ended: its stream closes only after its event is written."""
+        client.get(f"/api/runs/{ask_id}/events")
+        response = client.get(f"/api/runs/{ask_id}")
+        self.assertNotEqual(response.json()["status"], "running")
+        return response
 
     def stream(self, client, ask_id):
         response = client.get(f"/api/runs/{ask_id}/events")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
         return read_events(response.text)
+
+
+class ApiCaseTests(ApiCase):
+    """The case's own clean-up and `finished`, with the event of a run written late."""
+
+    def setUp(self):
+        super().setUp()
+        self.written, record = threading.Event(), EventStore.record_run
+
+        def late(store, *args):
+            time.sleep(0.2)
+            record(store, *args)
+            self.written.set()
+
+        self.enterContext(patch.object(EventStore, "record_run", late))
+
+    def test_the_clean_up_waits_for_a_run_still_writing(self):
+        self.ask(self.client(FakeAssistant(cited_run())))
+        self.work_ended()
+        self.assertTrue(self.written.is_set())
+
+    def test_a_finished_run_has_written_its_event(self):
+        client = self.client(FakeAssistant(cited_run()))
+        self.finished(client, self.ask(client))
+        self.assertTrue(self.written.is_set())
 
 
 class ApiTests(ApiCase):

@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage
 from mcp import Client
 from pydantic import Field
 
-from api.answer import may_show
+from api.answer import NEVER_PUBLIC, may_show
 from api.events import EventStore
 from api.limits import utc_today
 from api.mcp import archive_reading, archive_search, mcp_server, publisher_list
@@ -34,6 +34,7 @@ from scripts.rag_assistant.investigator_agent.utils.tools import TOOLS
 from scripts.retrieval import refs
 from scripts.retrieval.keyword import keyword_index_path
 from scripts.sources.permissions import DECISIONS, TakenOff, WithheldText, switch
+from scripts.sources.publishers import PUBLISHERS
 from scripts.sources.registry import REGISTRY, public_publishers
 from tests.offline_search import PretendReranker
 from tests.test_api import ApiCase, FakeAssistant, in_scope, read_events, refusal_run
@@ -42,6 +43,8 @@ from tests.test_withheld_text import EIA, OFGEM, PRICE, VALUE, OfflineCase
 
 NOT_AVAILABLE = "not available"
 PUBLIC = public_publishers()
+# Publishers the site showed once and no longer does (docs/aws.md, "Taking a publisher off the site").
+TAKEN_OFF = frozenset()
 
 
 def shown_run(run_id, *passages, cites=None, **fields):
@@ -115,6 +118,20 @@ class MayShowTests(unittest.TestCase):
         for run in (replace(citing_eia(), context=[]), replace(citing_eia(), model_contexts=None)):
             self.assertTrue(may_show(run, frozenset(), PUBLIC))
             self.assertFalse(may_show(run, frozenset(), PUBLIC - {"ofgem"}))
+
+    def test_every_publisher_that_is_not_public_is_recorded_as_never_public_or_as_taken_off(self):
+        unrecorded = set(PUBLISHERS) - PUBLIC - NEVER_PUBLIC - TAKEN_OFF
+        self.assertEqual(unrecorded, set(), (
+            "Not public, and not recorded as either kind. If the site has never shown it, add it to NEVER_PUBLIC in "
+            "api/answer.py: until then every older retried answer is hidden, as if it might rest on it. If the site "
+            "showed it once, add it to TAKEN_OFF in this file and never to NEVER_PUBLIC, which would show old answers "
+            "that rest on it."))
+        self.assertEqual(NEVER_PUBLIC & TAKEN_OFF, set())
+
+    def test_an_older_retry_is_shown_while_no_publisher_has_been_taken_off(self):
+        retry = citing_eia(retry_hint="Look at the cap.")
+        self.assertIsNone(retry.publishers)  # saved before runs recorded them
+        self.assertEqual(may_show(retry, frozenset(), PUBLIC), not TAKEN_OFF)
 
 
 class SwitchableApi(ApiCase):

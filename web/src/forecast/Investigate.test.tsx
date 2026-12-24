@@ -81,6 +81,7 @@ test("a saved explanation shows at once, with follow-ups and without a button or
   expect(await screen.findByText(claim.statement)).toBeVisible();
   expect(screen.getByText("Investigation asked")).toBeVisible();
   expect(screen.getByLabelText("Follow-up question")).toBeVisible();
+  expect(screen.getByText(/may appear in Shared Research\. Leave out personal details\./)).toBeVisible();
   expect(screen.queryByRole("button", { name: /investigat/i })).toBeNull();
   expect(runsAsked(request)).toHaveLength(0);
   const [, look] = request.mock.calls.find(([url]) => url.endsWith("/saved"))!;
