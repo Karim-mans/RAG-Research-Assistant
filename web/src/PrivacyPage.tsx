@@ -1,14 +1,8 @@
 import { RecordPage } from "./RecordPage";
-
-/** Where a visitor asks for an answer to be taken down. `isPublic`: anyone can read what is written there. */
-type Contact = { label: string; href: string; isPublic: boolean };
-
-// To be filled in before the site opens to everyone. While it is null the page leaves its section on taking answers
-// down out, rather than promise a way to ask that is not there.
-const TAKEDOWN_CONTACT: Contact | null = null;
+import { REPOSITORY } from "./repository";
 
 // What the site keeps about a visit and who else receives it, in plain words (decisions Q16 and Q55).
-export function PrivacyPage({ contact = TAKEDOWN_CONTACT }: { contact?: Contact | null }) {
+export function PrivacyPage() {
   return (
     <RecordPage title="Privacy" intro="What the site records when you ask a question or search through MCP, who else receives it, and which answers it shows to everyone.">
       <h2>Questions and searches</h2>
@@ -37,7 +31,7 @@ export function PrivacyPage({ contact = TAKEDOWN_CONTACT }: { contact?: Contact 
       <p>
         These records are kept for 90 days, then reduced to counts only, without the IDs. Daily backups are deleted after a
         further 7 days. An answer that cites its sources stays up after that with its question, whether or not it is
-        listed in Shared Research, so that its link keeps working.
+        listed in Shared Research, so that its link keeps working, unless it is taken down.
       </p>
       <h2>Shared answers</h2>
       <p>
@@ -49,17 +43,17 @@ export function PrivacyPage({ contact = TAKEDOWN_CONTACT }: { contact?: Contact 
         number or a similar identifier from it. The site does not recognise every personal detail, a name for example, so
         leave them out of your question.
       </p>
-      {contact && (
-        <>
-          <h2 id="taking-an-answer-down">Taking an answer down</h2>
-          <p>
-            To ask for an answer to be taken down, write to <a href={contact.href}>{contact.label}</a> with the address of
-            the answer’s page, which has /answers/ in it. It is then taken off the list and its link stops working. The
-            question and answer are deleted from the site’s records once they are 90 days old.
-            {contact.isPublic && " Anyone can read what you write there, so do not repeat the personal detail."}
-          </p>
-        </>
-      )}
+      <h2 id="taking-an-answer-down">Taking an answer down</h2>
+      <p>
+        To ask for an answer to be taken down, open an issue on the project’s GitHub page and give the address of the
+        answer’s page, which has /answers/ in it. You need a GitHub account for this. Anyone can read what you write
+        there, so do not repeat the personal detail.
+      </p>
+      <p><a href={REPOSITORY + "/issues/new"}>Open an issue on GitHub</a></p>
+      <p>
+        An answer that is taken down leaves the list and its link stops working. The question and answer are deleted from
+        the site’s records once they are 90 days old.
+      </p>
     </RecordPage>
   );
 }
