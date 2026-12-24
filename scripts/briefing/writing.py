@@ -32,7 +32,7 @@ a Clean Energy Wire roundup"). Credit others in "credits" for what the claim say
 number from a claim without "reported_by", or from a figure, whenever one states it. Never call an outlet official.
 
 Write one short item per development: what is new and why it matters, in plain words, in two or three sentences.
-Use only the claims and figures given for that development. Each sentence names the ids of the claims and figures it
+Use only the claims and figures given for that development, and tell each fact in one item only. Each sentence names the ids of the claims and figures it
 rests on, and says nothing they do not say: no other facts, no cause they do not state, no arithmetic of your own, a
 forecast called a forecast and a past figure a past figure, and the day a price or storage figure is for. Leave out a
 development its claims do not support.

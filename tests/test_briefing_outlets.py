@@ -195,6 +195,20 @@ class SameStory(unittest.TestCase):
         self.assertEqual(self.repeats("Aid rose 1.9%.", development="French aid"), (["pick-1", "pick-2"], []))
 
 
+    def test_two_official_picks_that_quote_one_line_for_different_numbers_are_two_stories(self):
+        by_id = {"snapshot-1": {"id": "snapshot-1"}}
+        picks = [{"id": f"pick-{n}", "development": "Outlook", "rests_on": ["snapshot-1"]} for n in (1, 2)]
+        line = "We raise our Brent forecast to $95 a barrel and cut Henry Hub to $3.50."
+
+        def kept(*statements):
+            research = {f"pick-{n}": {"claims": [{"id": f"claim-{n}-1", "statement": statement, "on_new": True,
+                                                  "citations": [{"entry": "snapshot-1", "quote": line}]}]}
+                        for n, statement in enumerate(statements, 1)}
+            return [pick["id"] for pick in outlets.repeats(picks, research, by_id)[0]]
+        self.assertEqual(kept("Brent is forecast at $95.", "Henry Hub is forecast at $3.50."), ["pick-1", "pick-2"])
+        self.assertEqual(kept("Brent is forecast at $95.", "EIA sees Brent at $95."), ["pick-1"])
+
+
 # As the site's roundups are laid out: a name, a colon and a linked headline, then a summary.
 ROUNDUP = {"links": [{"label": "EU storage at a record low", "url": "https://example.org/1"},
                      {"label": "Firm bids for Uniper", "url": "https://example.org/2"}], "source_labels": [],

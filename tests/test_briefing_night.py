@@ -223,6 +223,25 @@ class NightTest(unittest.TestCase):
         self.assertEqual(as_figures(run["figures"]), [OLD, NEW, MOVE])
         self.assertEqual(found["claims"][0]["citations"][0]["entry"], NEW_ID)
 
+    def two_picks_of_one_release(self, second):
+        first = {"statement": "Storage fell by 80 Bcf.", "ref": "P41.1", "quote": "fell by 80 Bcf"}
+        _, saved = self.night(
+            {"picks": [{"development": name, "rests_on": ["snapshot-41"], "question": f"{name}?"}
+                       for name in ("Storage draw", "Storage week")]},
+            items(("pick-1", [("Storage fell by 80 Bcf.", ["claim-1-1"])])), finish(first), finish(second))
+        return ([each["pick"] for each in saved["writing"]["received"]["developments"]],
+                [(each["pick"], each["same_story_as"]) for each in saved["same_story"]])
+
+    def test_a_second_pick_of_a_release_that_found_nothing_more_in_it_is_not_told_twice(self):
+        self.assertEqual(self.two_picks_of_one_release(
+            {"statement": "Gas in storage fell 80 Bcf.", "ref": "P41.1", "quote": "Working gas in storage fell by 80 Bcf"}),
+            (["pick-1"], [("pick-2", "pick-1")]))
+
+    def test_a_second_pick_of_a_release_with_something_of_its_own_is_kept(self):
+        self.assertEqual(self.two_picks_of_one_release(
+            {"statement": "The week ended on December 12.", "ref": "P41.1", "quote": "the week ending December 12"}),
+            (["pick-1", "pick-2"], []))
+
     def test_an_answer_counts_only_when_a_surviving_claim_rests_on_the_new_material(self):
         detail, saved = self.night(
             picks(["snapshot-41"]), items(),
@@ -361,6 +380,23 @@ class PickRulesTest(unittest.TestCase):
         self.assertEqual(record["accepted"][0]["question"], f"What happened to {MOVE_ID}?")  # the first one's
         self.assertEqual([(m["id"], m["into"], m["reason"]) for m in record["merged"]],
                          [("pick-3", "pick-1", f"shares {NEW_ID} with pick-1")])
+
+    def test_two_stories_of_one_official_document_stay_two_picks(self):
+        """On 10 March 2026 three of the day's stories were changes in one edition of EIA's outlook."""
+        outlook = document(3, "eia_steo", "Short-Term Energy Outlook, March 2026", "2026-03-10")
+        listed = listing(outlook, document(4, "ofgem", "Notice"))
+        record = self.accepted(["snapshot-3"], ["snapshot-3"], ["snapshot-3", "snapshot-4"], listed=listed)
+        self.assertEqual([(p["id"], p["rests_on"]) for p in record["accepted"]],
+                         [("pick-1", ["snapshot-3"]), ("pick-2", ["snapshot-3"]),
+                          ("pick-3", ["snapshot-3", "snapshot-4"])])
+        self.assertEqual(record["merged"], [])
+        # Two outlook changes, each named with the report that made them, are two stories too.
+        listed["outlook_changes"] = [
+            {"id": f"outlook-{series}", "kind": "outlook_change", "series_id": series, "year": "2026",
+             "from_edition": "2026-02", "to_edition": "2026-03", "released_on": "2026-03-10", "headline": series,
+             "figures": []} for series in ("BREPUUS", "NGHHUUS")]
+        record = self.accepted(["outlook-BREPUUS", "snapshot-3"], ["snapshot-3", "outlook-NGHHUUS"], listed=listed)
+        self.assertEqual((len(record["accepted"]), record["merged"]), (2, []))
 
     def test_at_most_five_are_kept(self):
         record = self.accepted(*([f"snapshot-{n}"] for n in range(1, 8)))
