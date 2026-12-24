@@ -166,7 +166,8 @@ function UnitedStates({ part: { figures, outlook, pce, pce_core, projections }, 
       </p>
       {figures && (
         <p className="credit">
-          The yearly change is worked out from the official index. {credit(figures.series_id)} <a href={figures.url}>The BLS series</a>
+          The yearly change is worked out from the official index. This site does not have the text of BLS’s newer
+          releases, so it shows their figures only. {credit(figures.series_id)} <a href={figures.url}>The BLS series</a>
         </p>
       )}
       {outlook && <UsForecast outlook={outlook} credit={credit(outlook.series_id)} />}

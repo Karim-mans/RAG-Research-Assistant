@@ -130,6 +130,7 @@ test("the latest official US rate comes with its month and its release", async (
   expect(within(us).getByRole("link", { name: "released on 11 March 2026" }))
     .toHaveAttribute("href", "https://www.bls.gov/news.release/archives/cpi_03112026.htm");
   expect(us).toHaveTextContent("Source: BLS, values through February 2026.");
+  expect(us).toHaveTextContent("This site does not have the text of BLS’s newer releases, so it shows their figures only.");
 });
 
 test("the latest official rate is the last month that has one", async () => {
