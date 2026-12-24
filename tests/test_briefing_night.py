@@ -322,7 +322,7 @@ class NightTest(unittest.TestCase):
                 raise openai.APIConnectionError(request=httpx.Request("POST", "https://example.org")) from refused
         pick = {"id": "pick-1", "question": "Why?", "rests_on": []}
         found = research.research(pick, {}, ask, day=date(2026, 12, 13), cutoff="2026-12-13", store=self.store)
-        self.assertEqual(found["outcome"], "failed")
+        self.assertEqual(found["outcome"], "capped")
         self.assertTrue(found["error"].startswith("CapReached: the step's plan could be passed"), found["error"])
 
     def test_text_sent_to_a_model_is_screened(self):
