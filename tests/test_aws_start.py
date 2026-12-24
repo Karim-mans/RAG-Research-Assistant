@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -22,6 +23,8 @@ FAKE_AWS = LOGGER + r'''
 arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
 name=$(arg --name "$@")
 case "$1 $2" in
+  "sns publish")  # $FAKE/no-email: the emails that hold its text cannot be sent, or none when it is empty
+    [ ! -e "$FAKE/no-email" ] || [[ "$*" != *"$(cat "$FAKE/no-email")"* ]] || exit 1 ;;
   "s3 sync")
     # From the bucket ($FAKE/bucket) as the real command decides it: a file of the same size counts as the same when
     # the bucket's is newer, or, with --exact-timestamps, only when the times are equal too.
@@ -105,8 +108,17 @@ case "$path" in
   /) [ -e "$FAKE/page-broken" ] && printf 404 || printf 200 ;;
 esac
 '''
-# `systemctl restart rag-assistant` is the start script, as on the server.
-FAKE_SYSTEMCTL = LOGGER + '[ "$*" != "restart rag-assistant" ] || exec bash "$SERVER/start.sh"\n'
+# `systemctl restart rag-assistant` is the start script, as on the server. $FAKE/starting: that start is still going.
+FAKE_SYSTEMCTL = LOGGER + '''[ "$*" != "restart rag-assistant" ] || exec bash "$SERVER/start.sh"
+[ "$*" != "is-active rag-assistant" ] || { [ -e "$FAKE/starting" ] && echo activating || echo active; }
+'''
+# The room left in MB on the disk asked about: $FAKE/free-system for /, $FAKE/free-data for the rest.
+FAKE_DF = '''#!/bin/bash
+[ "${*: -1}" = / ] && disk=system || disk=data
+free=$(cat "$FAKE/free-$disk") || exit 1
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 41152736 1 $((free * 1024)) 1% /"
+'''
 FAKE_INSTALL = '#!/bin/bash\nfor path in "$@"; do case "$path" in /*) mkdir -p "$path" ;; esac; done\n'
 
 
@@ -123,7 +135,8 @@ class ServerTest(unittest.TestCase):
             (self.data / folder).mkdir(parents=True)
         (self.data / "archive" / "eia.sqlite3").write_text("archive")
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER, "curl": FAKE_CURL, "systemctl": FAKE_SYSTEMCTL,
-                 "install": FAKE_INSTALL}
+                 "install": FAKE_INSTALL, "df": FAKE_DF}
+        self.free(data=11000, system=6000)
         for name in ("cp", "chown", "flock", "swapon", "swapoff", "mkswap"):
             tools[name] = LOGGER
         tools["fallocate"] = LOGGER + 'touch "$3"\n'
@@ -136,19 +149,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.containers()  # what follows starts from here
 
+    def free(self, **megabytes):
+        for disk, left in megabytes.items():
+            (self.fake / f"free-{disk}").write_text(f"{left}\n")
+
     def publish(self, *, images=None, bundle=None):
         """What site.sh names in Parameter Store before it restarts the site."""
         for name, value in (("image-tag", images), ("bundle-version", bundle)):
             if value:
                 (self.fake / "parameters" / name).write_text(value + "\n")
 
-    def script(self, name):
+    def script(self, name, *arguments):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "SERVER": str(self.server), "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_SITE_DATA": str(self.data), "RAG_DAILY_DATA": str(self.data),
                "RAG_PUBLIC": str(self.public), "RAG_SITE_DOMAIN_FILE": str(self.root / "site-domain"),
-               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
-        return subprocess.run(["bash", str(self.server / name)], env=env, capture_output=True, text=True, timeout=60,
+               "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock"),
+               "RAG_DISK_MARKS": str(self.root / "disk-marks")}
+        return subprocess.run(["bash", str(self.server / name), *arguments], env=env, capture_output=True, text=True, timeout=60,
                               check=False)
 
     def containers(self):
@@ -343,17 +361,10 @@ class NightlyRunTests(ServerTest):
         self.assert_failed_not_paused()
 
 
-class HeartbeatDuringTheRunTests(ServerTest):
-    """The API is stopped on purpose, so the heartbeat asks for what should still be there."""
-
-    def setUp(self):
-        super().setUp()
-        (self.fake / "running" / "api").unlink()
-        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+class HeartbeatTests(ServerTest):
+    """The pages count at any time of the day: the API answers its health check without them."""
 
     def test_the_minute_counts_while_the_pages_are_served(self):
-        self.assertEqual(self.healthy_minutes(), 1)
-        (self.root / "daily.pid").write_text(f"{os.getpid()} restarting\n")
         self.assertEqual(self.healthy_minutes(), 1)
 
     def test_a_dead_web_server_is_not_counted(self):
@@ -376,6 +387,130 @@ class HeartbeatDuringTheRunTests(ServerTest):
     def test_a_bundle_with_no_forecast_files_still_counts(self):
         (self.public / "forecasts" / "v1" / "index.json").unlink()
         self.assertEqual(self.healthy_minutes(), 1)
+
+    def test_with_no_api_or_no_room_for_a_question_the_minute_is_not_counted(self):
+        self.free(data=99)  # each question is saved, so none is answered, while the health check is fine
+        self.assertEqual(self.healthy_minutes(), 0)
+        self.free(data=100)
+        self.assertEqual(self.healthy_minutes(), 1)
+        (self.fake / "free-data").unlink()  # room that cannot be read is not a full disk
+        self.assertEqual(self.healthy_minutes(), 1)
+        (self.fake / "running" / "api").unlink()
+        self.assertEqual(self.healthy_minutes(), 0)
+
+
+class HeartbeatDuringTheRunTests(HeartbeatTests):
+    """The API is stopped on purpose, so the heartbeat asks only for what should still be there."""
+
+    def setUp(self):
+        super().setUp()
+        (self.fake / "running" / "api").unlink()
+        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+
+    def test_with_no_api_or_no_room_for_a_question_the_minute_is_not_counted(self):
+        for left in (99, 11000):  # neither is needed for the pages, and the run reports a full disk itself
+            self.free(data=left)
+            self.assertEqual(self.healthy_minutes(), 1)
+
+    def test_the_minute_counts_until_the_site_is_back(self):
+        (self.root / "daily.pid").write_text(f"{os.getpid()} restarting\n")
+        self.assertEqual(self.healthy_minutes(), 1)
+
+
+class DiskWatchTests(ServerTest):
+    """deploy/aws/server/disk-watch.sh, which emails while a disk still has some room."""
+
+    def emails(self, *, status=0):
+        """The disks and the room left that one check emails about, or tries to."""
+        (self.fake / "log").unlink(missing_ok=True)
+        result = self.script("disk-watch.sh")
+        self.assertEqual(result.returncode, status, result.stderr)
+        log = self.fake / "log"
+        return re.findall(r"--subject The server's disk (\S+) is getting full: (\d+) MB left", log.read_text() if log.exists() else "")
+
+    def setUp(self):
+        super().setUp()
+        self.quiet = self.limit()
+
+    def limit(self):
+        """The room below which the data disk is emailed about between runs: what a run needs, and 2,000 MB."""
+        return int(self.script("run-needs.sh", str(self.data)).stdout) + 2000
+
+    def test_a_disk_with_room_sends_nothing(self):
+        self.assertEqual(self.emails(), [])
+        self.free(data=self.quiet, system=2000)
+        self.assertEqual(self.emails(), [])
+
+    def test_the_email_comes_earlier_as_the_index_grows(self):
+        self.free(data=self.quiet)
+        with open(self.data / "index" / "current" / "corpus.sqlite3", "wb") as bundle:
+            bundle.write(b"x" * 8 * 2**20)
+        self.assertEqual(self.emails(), [(str(self.data), str(self.quiet))])
+        self.assertAlmostEqual(self.limit(), self.quiet + 8, delta=1)
+
+    def test_each_disk_that_gets_full_is_emailed_once_a_day(self):
+        self.free(data=self.quiet - 1)
+        self.assertEqual(self.emails(), [(str(self.data), str(self.quiet - 1))])
+        self.free(data=1200)
+        self.assertEqual(self.emails(), [])
+        self.free(system=1999)
+        self.assertEqual(self.emails(), [("/", "1999")])
+        self.assertEqual(self.emails(), [])
+        for hours, emails in ((23, []), (25, [(str(self.data), "1200"), ("/", "1999")])):
+            for mark in (self.root / "disk-marks").iterdir():
+                os.utime(mark, (time.time() - hours * 3600,) * 2)
+            self.assertEqual(self.emails(), emails)
+
+    def test_a_run_that_starts_in_between_does_not_make_it_a_second_email_that_day(self):
+        self.free(data=900, system=400)  # low enough for an email both between runs and during one
+        both = [(str(self.data), "900"), ("/", "400")]
+        self.assertEqual(self.emails(), both)
+        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+        self.assertEqual(self.emails(), [])
+        shutil.rmtree(self.root / "disk-marks")
+        self.assertEqual(self.emails(), both)
+        (self.root / "daily.pid").unlink()
+        self.assertEqual(self.emails(), [])
+
+    def test_the_room_a_night_a_deploy_or_a_new_bundle_takes_for_a_while_is_not_reported_but_a_nearly_full_disk_is(self):
+        def night():
+            (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+        for busy in (night, (self.fake / "starting").touch):
+            with self.subTest(busy=busy):
+                busy()
+                self.free(data=1000, system=900)  # /data at a night's lowest, the system disk with a third release's images
+                self.assertEqual(self.emails(), [])
+                self.free(data=999, system=499)
+                self.assertEqual(self.emails(), [(str(self.data), "999"), ("/", "499")])
+                shutil.rmtree(self.root / "disk-marks")
+                (self.root / "daily.pid").unlink(missing_ok=True)
+
+    def test_an_email_that_could_not_be_sent_is_tried_again_and_does_not_hold_up_the_other_disk_s(self):
+        self.free(data=500, system=400)
+        for refused, again in ((f"disk {self.data} is", [(str(self.data), "500")]), ("disk / is", [("/", "400")])):
+            with self.subTest(refused=refused):
+                (self.fake / "no-email").write_text(refused)
+                self.assertEqual(self.emails(status=1), [(str(self.data), "500"), ("/", "400")])
+                (self.fake / "no-email").unlink()
+                self.assertEqual(self.emails(), again)
+                shutil.rmtree(self.root / "disk-marks")
+
+    def test_a_disk_whose_room_cannot_be_read_does_not_hold_up_the_other(self):
+        self.free(data=500, system=400)
+        for unread, told in (("data", [("/", "400")]), ("system", [(str(self.data), "500")])):
+            with self.subTest(unread=unread):
+                (self.fake / f"free-{unread}").rename(self.fake / "aside")
+                self.assertEqual(self.emails(status=1), told)
+                (self.fake / "aside").rename(self.fake / f"free-{unread}")
+                shutil.rmtree(self.root / "disk-marks")
+
+    def test_the_email_fits_and_names_a_section_the_guide_has(self):
+        self.free(data=500)
+        self.emails()
+        (email,) = [line for line in (self.fake / "log").read_text().splitlines() if line.startswith("aws sns publish")]
+        self.assertLessEqual(len("The server's disk /data is getting full: 10240 MB left"), 100)  # SNS's limit
+        section = re.search(r'docs/aws\.md, "([^"]+)"', email).group(1)
+        self.assertTrue(f"\n### {section}\n" in (DEPLOY.parent / "docs" / "aws.md").read_text(), section)
 
 
 if __name__ == "__main__":

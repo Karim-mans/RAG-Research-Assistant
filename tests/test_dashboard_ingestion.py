@@ -48,7 +48,8 @@ class IngestionTests(DashboardCase):
     def test_the_last_measured_runs_are_listed_newest_first_with_what_each_step_took(self):
         machine = {"memory_bytes": 2_000_000_000, "swap_bytes": 4_000_000_000}
         backup = {"step": "backup", "outcome": "ok", "seconds": 4.2, "peak_memory_bytes": 300_000_000,
-                  "peak_swap_bytes": None, "least_free_bytes": 5_000_000_000, "unread": {"peak_swap_bytes": "no figure"}}
+                  "peak_swap_bytes": None, "least_free_bytes": 5_000_000_000,
+                  "least_disk_bytes": 9_000_000_000, "unread": {"peak_swap_bytes": "no figure"}}
         for day in range(1, 9):
             run = record("succeeded", [{**backup, "detail": {"file": "copy"}}], version=f"daily-{day}", machine=machine)
             IngestionRuns(self.store).add(run)

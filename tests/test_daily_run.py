@@ -34,7 +34,7 @@ from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bea, bls, boe_database, clew, commons_library, desnz, eia_api, eia_news, eia_steo, eia_weekly, fed, hmt_forecasts, ofgem, ons
+from scripts.ingestion.collectors import bea, bls, boe_database, clew, commons_library, desnz, eia_api, eia_gas_storage, eia_news, eia_petroleum, eia_steo, fed, hmt_forecasts, ofgem, ons
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -88,7 +88,7 @@ def article(day, slug, text):
 
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
            "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz,
-           "eia_weekly": eia_weekly, "clew": clew, "hmt_forecasts": hmt_forecasts, "bea": bea}
+           "eia_gas_storage": eia_gas_storage, "eia_petroleum": eia_petroleum, "clew": clew, "hmt_forecasts": hmt_forecasts, "bea": bea}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -876,7 +876,7 @@ class DailyRunTest(unittest.TestCase):
         marks = iter([500, 800, 800])  # before the step, then after it
         entry = {}
         with patch.multiple(measure, process_memory=lambda: 300, high_water=lambda: next(marks)), \
-                measure.measured(entry):
+                measure.measured(entry, self.paths.archive.parent):
             pass
         self.assertEqual(entry["peak_memory_bytes"], 800)
 
@@ -891,6 +891,27 @@ class DailyRunTest(unittest.TestCase):
             self.assertIsNone(entry["peak_swap_bytes"])
             self.assertEqual(entry["unread"]["peak_swap_bytes"], "OSError: no such file")
             self.assertGreater(entry["peak_memory_bytes"], 0)
+
+    def test_the_least_room_left_on_the_disk_is_kept_for_each_step_also_when_the_room_comes_back(self):
+        free, sampled, asked = [9_000], threading.Event(), set()
+
+        def disk_usage(folder):
+            asked.add(folder)
+            if free[0] == 2_000:
+                sampled.set()
+            return SimpleNamespace(free=free[0])
+
+        def switch():  # as the real one: it holds a second copy of the store's database, and deletes it at the end
+            free[0] = 2_000
+            self.assertTrue(sampled.wait(timeout=30))
+            free[0] = 6_000
+            raise OSError("stop here")  # a step that fails leaves its figure too
+
+        with patch.object(measure.shutil, "disk_usage", disk_usage), patch.object(measure, "SAMPLE_SECONDS", 0.01):
+            record = self.run_daily(switch=switch)
+        self.assertEqual([(entry["step"], entry["least_disk_bytes"]) for entry in record["steps"][-2:]],
+                         [("briefing", 9_000), ("switch", 2_000)])
+        self.assertEqual(asked, {self.paths.archive.parent})
 
     def test_swap_and_the_memory_left_are_read_on_the_server_and_declared_unread_on_a_mac(self):
         backup = self.run_daily()["steps"][0]
@@ -1432,7 +1453,7 @@ class NewDailySourcesTest(unittest.TestCase):
             prepare_database(db)
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
         for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz",
-                                         "eia_weekly", "clew", "hmt_forecasts", "bea")).patches():
+                                         "eia_gas_storage", "eia_petroleum", "clew", "hmt_forecasts", "bea")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

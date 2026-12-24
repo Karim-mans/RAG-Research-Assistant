@@ -5,6 +5,8 @@
 import { useEffect, useState } from "react";
 import { dayName } from "../chart/model";
 import { LoadProblem } from "../LoadProblem";
+import { known } from "../known";
+import { Part } from "../Part";
 import { RecordPage } from "../RecordPage";
 import { AboutBriefing, BriefingItems } from "./BriefingItems";
 import { briefingPath, readBriefing, readList, topicName, type Briefing, type Change, type Listed } from "./briefing";
@@ -81,16 +83,22 @@ export function BriefingPage({ day, version, leave }: { day: string; version?: n
   return (
     <RecordPage title={`Energy briefing, ${dayName(briefing.date)}`}
       intro="What was new in energy that day and why it matters, each item with the sources and quotes it rests on.">
-      <p className="section-date">
-        Published {dayName(briefing.published_at.slice(0, 10))}, {briefing.published_at.slice(11, 16)} UTC, from
-        documents and figures published up to {dayName(briefing.cutoff.slice(0, 10))}.
-      </p>
-      <History briefing={briefing} current={version === undefined} />
+      <Part name="When this briefing was published"><Published briefing={briefing} /></Part>
+      <Part name="The changes to this briefing"><History briefing={briefing} current={version === undefined} /></Part>
       <AboutBriefing />
       <BriefingItems briefing={briefing} items={briefing.items} open leave={leave} followUp={version === undefined} />
       <p>Link to this briefing: <a href={briefingPath(briefing.date)}>{link}</a></p>
       <p><a href="/briefings">All briefings</a></p>
     </RecordPage>
+  );
+}
+
+function Published({ briefing }: { briefing: Briefing }) {
+  return (
+    <p className="section-date">
+      Published {dayName(briefing.published_at.slice(0, 10))}, {briefing.published_at.slice(11, 16)} UTC, from
+      documents and figures published up to {dayName(briefing.cutoff.slice(0, 10))}.
+    </p>
   );
 }
 
@@ -113,15 +121,22 @@ export function BriefingsPage() {
             {loaded.data.map(entry => (
               <li key={entry.date}>
                 <a href={briefingPath(entry.date)}>{dayName(entry.date)}</a>
-                {entry.withdrawn ? " · withdrawn" : <>
-                  {" · "}{entry.items === 1 ? "1 item" : `${entry.items} items`}
-                  {entry.topics.length > 0 && ` · ${entry.topics.map(topicName).join(", ")}`}
-                  {entry.corrected && " · corrected"}
-                </>}
+                <Part fallback=" · its topics cannot be shown at the moment"><Contents entry={entry} /></Part>
               </li>
             ))}
           </ul>
         )}
     </RecordPage>
+  );
+}
+
+function Contents({ entry }: { entry: Listed }) {
+  if (entry.withdrawn) return " · withdrawn";
+  return (
+    <>
+      {" · "}{entry.items === 1 ? "1 item" : `${known(entry.items)} items`}
+      {entry.topics.length > 0 && ` · ${entry.topics.map(topicName).join(", ")}`}
+      {entry.corrected && " · corrected"}
+    </>
   );
 }

@@ -10,7 +10,7 @@ night did; the headlines, the briefings and the meter are there; and the public 
 steps in a browser in web/e2e/rehearsal.spec.ts."""
 
 from contextlib import closing, nullcontext
-from datetime import date
+from datetime import date, timedelta
 import json
 import shutil
 import sqlite3
@@ -157,7 +157,7 @@ class RehearsalTest(test_section_status.SectionStatusTest):
             day = 16 + n
             with self.subTest(source=source):
                 self.collectors.fail = source
-                self.collectors.articles = [article(date(2026, 12, day), f"s{n}", f"Story {n} about Henry Hub.")]
+                self.collectors.articles = [article(date(2026, 12, 1) + timedelta(days=day - 1), f"s{n}", f"Story {n} about Henry Hub.")]
                 with self.failing_projections() if source == FED_PROJECTIONS else nullcontext():
                     record = self.night(day)
                 self.assertEqual(record["status"], "partial", self.problems)

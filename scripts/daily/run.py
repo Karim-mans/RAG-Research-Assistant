@@ -107,14 +107,15 @@ from scripts.sources.registry import REGISTRY, public_publishers
 # Bank of England Database and EIA's data API that is one download per series, for the Commons Library a few feed pages.
 # EIA's data API gives the Explorer its latest observations, no documents; without EIA_API_KEY it fails as a source.
 DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_database", "commons_library",
-                 "desnz", "eia_api", "eia_weekly",
+                 "desnz", "eia_api", "eia_gas_storage", "eia_petroleum",
                  # Figures for the Economy pages, no documents. The projections come after "fed", which saves their pages.
                  "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
                  "clew")  # an outlet, so never in the official news lists (scripts/briefing/outlets.py)
 # Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
-# EIA's weekly reports also wait for a dry run: their collector was written without seeing the pages.
-PAUSED_SOURCES = ("bls", "desnz", "eia_weekly", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
+# EIA's weekly petroleum report must stay out until its collector is repaired: it cannot read EIA's real pages, and the
+# summary file it takes has not been renewed since September 2026 (docs/ingestion.md).
+PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
@@ -775,7 +776,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
                 entry = {"step": name, "outcome": "interrupted", "error": KILLED}
                 record["steps"].append(entry)
                 save_progress(steps, record, on_step)
-                with measured(entry):
+                with measured(entry, steps.paths.archive.parent):  # the index is on the same disk
                     run_step(getattr(steps, name), entry)
                 failed = entry["outcome"] in ("failed", "capped")
             outcomes = [entry["outcome"] for entry in record["steps"]]
