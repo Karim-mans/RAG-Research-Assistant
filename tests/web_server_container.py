@@ -73,6 +73,17 @@ class WebServer(unittest.TestCase):
                 time.sleep(0.1)
 
     @classmethod
+    def start_api(cls, *respond):
+        """An API beside the web server, which gives every request the reply `caddy respond` is told to."""
+        api = docker("run", "--detach", "--network", cls.network, "--network-alias", "api", IMAGE,
+                     "caddy", "respond", "--listen", ":8000", *respond)
+        cls.addClassCleanup(docker, "rm", "--force", api)
+        for _ in range(100):
+            if cls.ask("/api/health")[0] != 502:
+                break
+            time.sleep(0.1)
+
+    @classmethod
     def ask(cls, path, method="GET", body=None):
         """(status, headers, text) for a path sent exactly as written, dots and all."""
         connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=20)
@@ -232,18 +243,37 @@ class RunningApiTests(WebServer):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        api = docker("run", "--detach", "--network", cls.network, "--network-alias", "api", IMAGE,
-                     "caddy", "respond", "--listen", ":8000", "--status", "503", '{"status":"busy"}')
-        cls.addClassCleanup(docker, "rm", "--force", api)
-        for _ in range(100):
-            if cls.ask("/api/health")[0] != 502:
-                break
-            time.sleep(0.1)
+        cls.start_api("--status", "503", '{"status":"busy"}')
 
     def test_the_apis_own_replies_pass_through(self):
         self.nightly_run()
         reply = self.ask("/api/health")
         self.assertEqual(reply[::2], (503, '{"status":"busy"}'), self.seen("/api/health", reply))
+
+
+class RequestSizeTests(WebServer):
+    """With an API that reads each request and sends its body back."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.start_api("{http.request.body}")
+
+    def test_a_request_the_size_of_a_question_reaches_the_api_whole(self):
+        for path in ("/api/questions", "/mcp"):
+            body = "a" * 60_000
+            self.assertEqual(self.ask(path, "POST", body)[::2], (200, body))
+
+    def test_a_larger_request_is_refused_before_the_api_holds_it(self):
+        # With its length given, and sent in pieces without one.
+        for path in ("/api/questions", "/api/runs/some-id/feedback", "/mcp"):
+            # Small enough for the server to read what is left of it, so that its reply always arrives.
+            for body in ("a" * 100_000, (b"a" * 25_000 for _ in range(4))):
+                with self.subTest(path=path, body=type(body).__name__):
+                    reply = self.ask(path, "POST", body)
+                    status, headers, text = reply
+                    self.assertEqual((status, headers["Content-Type"]), (413, "application/json"), self.seen(path, reply))
+                    self.assertIn("too long", json.loads(text)["message"])
 
 
 if __name__ == "__main__":

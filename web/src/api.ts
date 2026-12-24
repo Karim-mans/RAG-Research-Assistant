@@ -35,6 +35,7 @@ export async function askQuestion(question: string): Promise<Asked> {
   });
   if (asked.status === 503) return { status: "busy", message: (await asked.json()).message };
   if (asked.status === 429) return { status: "capped", message: (await asked.json()).message };
+  if (asked.status === 413) return { status: "failed", message: (await asked.json()).message };  // the web server's (deploy/Caddyfile)
   if (!asked.ok) return { status: "failed", message: "The question could not be sent. Please try again." };
   return { status: "asked", id: (await asked.json()).id };
 }
