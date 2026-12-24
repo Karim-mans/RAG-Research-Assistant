@@ -170,7 +170,7 @@ For a publisher whose documents are searched, such as Ofgem. Follow the steps in
 
 **What visitors notice.** The publisher stays on the site until step 5. From step 4 to the end of step 6, the pages made from forecast files (Explorer, topic pages, news list, Latest changes) say their data is not available, because a bundle packed on the Mac holds none of those files. Search answers from the Mac's index, which is older than the server's, until step 6. The Assistant is away for about 10 minutes in step 4, some minutes in step 5 and the whole run in step 6.
 
-1. **Prepare the change on a branch, and do not merge it.** In `sources.json`, set the publisher's `"public_index"` to `false`. If the nightly run collects it, add it to `PAUSED_SOURCES` in `scripts/daily/run.py`: the server refuses to collect a publisher that is not public, and every night would end as partial with an email. Get the tests to pass.
+1. **Prepare the change on a branch, and do not merge it.** In `sources.json`, set the publisher's `"public_index"` to `false`. If the nightly run collects it, add it to `PAUSED_SOURCES` in `scripts/daily/run.py`: the server refuses to collect a publisher that is not public, and every night would end as partial with an email. Add it to `TAKEN_OFF` in `tests/test_withheld_answers.py`, and never to `NEVER_PUBLIC` in `api/answer.py`, which would show old answers that rest on it. Get the tests to pass.
 2. **Switch the nightly run off.** This does not stop a run that is going: step 4 then says so and changes nothing, and `deploy/aws/site.sh bundle VERSION` serves the packed index once the run has ended. A run between steps 4 and 5 still uses the old `sources.json` and puts the publisher back in the index.
    ```bash
    deploy/aws/site.sh daily-off
