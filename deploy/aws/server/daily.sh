@@ -66,7 +66,24 @@ fi
 pid_file=${RAG_DAILY_PID_FILE:-/run/rag-daily.pid}
 echo $$ > "$pid_file"
 
-swap=$data/swapfile
+# Swap on the data disk, on only during the run (the system disk already holds a 2 GB swap file): two files of 2 GB,
+# since a night with one of them came down to 0.63 GB of free memory and swap (2026-12-24).
+swaps=("$data/swapfile" "$data/swapfile-extra")
+swap_on() {  # swap_on FILE: makes it, if it is not there, and switches it on, if it is not on.
+  if [ ! -f "$1" ]; then  # renamed last, so that a full disk stops the run and leaves no half file
+    rm -f "$1.part"
+    fallocate -l 2G "$1.part" || { rm -f "$1.part"; return 1; }
+    chmod 600 "$1.part"
+    mkswap "$1.part" >/dev/null
+    mv "$1.part" "$1"
+  fi
+  swapon --show=NAME --noheadings | grep -qxF "$1" || swapon "$1"
+}
+swaps_off() {  # Each on its own, so that one that is not on, or will not go off, does not leave the other on.
+  local file
+  for file in "${swaps[@]}"; do swapoff "$file"; done
+}
+
 step="looking for the vector store"  # what a run that stops here was doing, for its email
 stopped_early() {  # The site has not been touched yet, so it is not restarted.
   local code=$?
@@ -76,7 +93,7 @@ stopped_early() {  # The site has not been touched yet, so it is not restarted.
     email_text "Daily ingestion did not start" \
       "The daily run stopped with exit status $code while $step, before it changed anything: the site was not interrupted and keeps its present index. Its log: journalctl -u daily-run on the server. The next run is at 03:30 UTC, or start one with deploy/aws/site.sh daily-run."
   fi
-  swapoff "$swap" 2>/dev/null
+  swaps_off 2>/dev/null
   mark_ended
   rm -f "$pid_file"
   exit "$code"
@@ -114,16 +131,8 @@ export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
 # The compose file requires the visitor key to start the API; the run's container never uses it.
 export RAG_API_VISITOR_KEY=not-used-by-the-daily-run
 
-# 2 GB more swap on the data disk, on only during the run (the system disk already holds a 2 GB swap file).
-step="adding 2 GB of swap on the data disk (is the disk full?)"
-if [ ! -f "$swap" ]; then  # one at a time and renamed last, so that a full disk stops the run and leaves no half file
-  rm -f "$swap.part"
-  fallocate -l 2G "$swap.part" || { rm -f "$swap.part"; exit 1; }
-  chmod 600 "$swap.part"
-  mkswap "$swap.part" >/dev/null
-  mv "$swap.part" "$swap"
-fi
-swapon --show=NAME --noheadings | grep -qx "$swap" || swapon "$swap"
+step="adding 4 GB of swap on the data disk (is the disk full?)"
+for file in "${swaps[@]}"; do swap_on "$file"; done
 
 step="preparing the run"
 alert=$data/archive/.daily-alert.txt  # /srv/rag/archive/.daily-alert.txt in the container
@@ -151,7 +160,7 @@ restore() {  # Whatever happened, the site comes back, started as at every boot 
     email_text "Daily ingestion stopped without a report" \
       "The daily run stopped with exit status $code while $step. The site is being started again on the index it now has. Its log: journalctl -u daily-run on the server."
   fi
-  swapoff "$swap"
+  swaps_off
   # start.sh serves the bundle the parameter names, so a bundle the run switched to is recorded there first.
   bash "$here/record-bundle.sh" "$data" --run-ends || echo "Could not record the bundle served; the next start tries again." >&2
   # Still counted as going while the index loads (minutes), else the nightly restart would raise the down alarm.

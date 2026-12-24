@@ -47,6 +47,7 @@ if [ "$2" = run ]; then
   printf %s "$EIA_API_KEY" > "$FAKE/run-eia-key"
   printf %s "$BEA_API_KEY" > "$FAKE/run-bea-key"
   echo "$*" > "$FAKE/run-arguments"
+  cp "$FAKE/swaps" "$FAKE/swaps-during-run"
   if [ -e "$FAKE/takes-backup" ]; then
     mkdir -p "$RAG_DATA/archive/backups"
     touch "$RAG_DATA/archive/backups/daily-20261216T033000Z-before-daily.sqlite3"
@@ -58,7 +59,23 @@ exit 0
 # The nightly timer is on unless $FAKE/switched-off exists, and installed unless $FAKE/not-installed does.
 FAKE_SYSTEMCTL = LOGGER.replace("\n", '\n[ "$1" = is-enabled ] && { [ ! -e "$FAKE/switched-off" ]; exit; }\n'
                                  '[ "$1" = cat ] && { [ ! -e "$FAKE/not-installed" ]; exit; }\n', 1)
-FAKE_FALLOCATE = LOGGER + 'touch "$3"\n[ ! -e "$FAKE/disk-full" ]\n'
+# $FAKE/disk-full holds how many more files there is room for.
+FAKE_FALLOCATE = LOGGER + r'''touch "$3"
+[ -e "$FAKE/disk-full" ] || exit 0
+room=$(cat "$FAKE/disk-full")
+[ "$room" -gt 0 ] && echo $((room - 1)) > "$FAKE/disk-full"
+'''
+# The swap files that are on are the lines of $FAKE/swaps. As the real ones: a file that is on cannot be switched on
+# again, nor one that is off switched off.
+FAKE_SWAPON = LOGGER + r'''[[ "$1" == --show=* ]] && { cat "$FAKE/swaps"; exit; }
+! grep -qxF "$1" "$FAKE/swaps" && [ -s "$1" ] && echo "$1" >> "$FAKE/swaps"
+'''
+FAKE_SWAPOFF = LOGGER + r'''[ ! -e "$FAKE/swap-in-use" ] || [ "$1" != "$(cat "$FAKE/swap-in-use")" ] || exit 1
+grep -qxF "$1" "$FAKE/swaps" || exit 1
+{ grep -vxF "$1" "$FAKE/swaps" || true; } > "$FAKE/swaps.new"
+mv "$FAKE/swaps.new" "$FAKE/swaps"
+'''
+FAKE_MKSWAP = LOGGER + 'echo swap > "$1"\n'
 
 
 class ServerScripts(unittest.TestCase):
@@ -70,9 +87,9 @@ class ServerScripts(unittest.TestCase):
         (self.data / "chroma").mkdir(parents=True)
         (self.data / "archive").mkdir()
         (self.data / "index").mkdir()
+        (self.fake / "swaps").touch()
         tools = {"aws": FAKE_AWS, "docker": FAKE_DOCKER}
-        for name in ("flock", "swapon", "swapoff", "mkswap"):
-            tools[name] = LOGGER
+        tools |= {"flock": LOGGER, "swapon": FAKE_SWAPON, "swapoff": FAKE_SWAPOFF, "mkswap": FAKE_MKSWAP}
         tools |= {"systemctl": FAKE_SYSTEMCTL, "fallocate": FAKE_FALLOCATE}
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
@@ -221,12 +238,53 @@ class DailyScriptTests(ServerScripts):
         self.assert_did_not_start("while reading the site's parameters")
 
     def test_a_run_with_no_room_for_its_swap_emails_every_night_until_there_is(self):
-        (self.fake / "disk-full").touch()
-        for _ in range(2):  # what the first left half made does not pass for a swap file on the second
-            self.assert_did_not_start("is the disk full?")
-        self.assertFalse(list(self.data.glob("swapfile*")))
+        for room, made in ((0, []), (1, ["swapfile"])):  # for neither file, then for one of the two
+            with self.subTest(room=room):
+                (self.fake / "disk-full").write_text(f"{room}\n")
+                for _ in range(2):  # what the first left half made does not pass for a swap file on the second
+                    self.assert_did_not_start("is the disk full?")
+                self.assertEqual([path.name for path in self.data.glob("swapfile*")], made)
+                self.assertEqual(self.swaps(), [])
         (self.fake / "disk-full").unlink()
         self.assertEqual(self.run_daily(0).returncode, 0)
+
+    def swaps(self, moment="swaps"):
+        return [Path(line).name for line in (self.fake / moment).read_text().splitlines()]
+
+    def test_both_swap_files_are_on_for_the_run_and_off_however_it_ends(self):
+        for status in (0, 1, 137):
+            with self.subTest(status=status):
+                self.assertEqual(self.run_daily(status).returncode != 0, status != 0)
+                self.assertEqual(self.swaps("swaps-during-run"), ["swapfile", "swapfile-extra"])
+                self.assertEqual(self.swaps(), [])
+                log = self.log()  # off before the API, which needs none of it, loads its index again
+                self.assertLess(log.index(f"swapoff {self.data}/swapfile-extra"), log.index("systemctl restart rag-assistant"))
+                (self.fake / "log").unlink()
+        self.assertEqual(sorted(path.name for path in self.data.glob("swapfile*")), ["swapfile", "swapfile-extra"])
+
+    def test_the_swap_files_already_there_are_used_as_they_are_also_one_that_is_on(self):
+        for name in ("swapfile", "swapfile-extra"):
+            (self.data / name).write_text("made earlier")
+        for on in ("swapfile", "swapfile-extra"):  # by hand, or by a run that was killed outright
+            with self.subTest(on=on):
+                (self.fake / "swaps").write_text(f"{self.data}/{on}\n")
+                self.assertEqual(self.run_daily(0).returncode, 0)
+                self.assertEqual(sorted(self.swaps("swaps-during-run")), ["swapfile", "swapfile-extra"])
+                self.assertEqual(self.swaps(), [])
+                self.assertEqual((self.data / on).read_text(), "made earlier")
+        self.assertFalse([line for line in self.log() if line.startswith(("fallocate", "mkswap"))])
+
+    def test_a_run_that_stops_before_the_site_is_touched_switches_both_off_too(self):
+        (self.fake / "no-bundle-name").touch()
+        self.assertEqual(self.run_daily(0).returncode, 2)
+        self.assertEqual(len([line for line in self.log() if line.startswith(f"swapon {self.data}")]), 2)
+        self.assertEqual(self.swaps(), [])
+
+    def test_a_swap_file_that_will_not_go_off_leaves_neither_the_other_on_nor_the_site_down(self):
+        (self.fake / "swap-in-use").write_text(f"{self.data}/swapfile")
+        self.assertEqual(self.run_daily(0).returncode, 0)
+        self.assertEqual(self.swaps(), ["swapfile"])
+        self.assertIn("systemctl restart rag-assistant", self.log())
 
     def test_a_run_that_cannot_stop_the_api_emails_and_restarts_the_site(self):
         (self.fake / "api-will-not-stop").touch()
