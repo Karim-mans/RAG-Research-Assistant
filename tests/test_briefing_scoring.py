@@ -20,7 +20,7 @@ import cohere.errors
 import httpx
 import openai
 
-from evals.briefing import causes, copies, judge, leakage, paid, publishing_record, replay, scoring
+from evals.briefing import audit, causes, copies, judge, leakage, paid, publishing_record, reference, replay, scoring
 from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
@@ -300,6 +300,66 @@ def shown(*texts):
 def claim(number, quote):
     return {"id": f"claim-1-{number}", "statement": f"Claim {number}.",
             "citations": [{"ref": "P1.1", "quote": quote, "entry": "snapshot-1"}]}
+
+
+
+class AuditTests(unittest.TestCase):
+    """The free check of the real archive before a paid pass."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = new_archive(root / "archive.sqlite3")
+        self.corpus = new_corpus(corpus_path(self.archive))
+        for snapshot, document, day, seen in ((1, "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00"),
+                                              (2, "eia_news:2", "2026-06-01", "2026-11-19T08:00:00+00:00"),
+                                              (3, "eia_news:2", "2026-06-01", "2026-12-05T08:00:00+00:00")):
+            save_copy(self.archive, snapshot, "eia_news", document, day, seen, [f"Text {snapshot}."],
+                      url="https://example.org/07_01_2026.php" if snapshot == 1 else None)
+            add_passages(self.corpus, snapshot, document, ["Text."], published_on=day)
+        story = {**an_entry(document_id="eia_news:9"), "id": "never-collected"}
+        self.days = [{"cutoff": DAY.isoformat(), "items": [story]}]
+
+    def check(self, *more):
+        said = io.StringIO()
+        closed = AssertionError("the held-out days are closed")
+        with (unittest.mock.patch.object(reference, "load_development", return_value=(self.days, {"version": 1})),
+              unittest.mock.patch.object(reference, "load_held_out", side_effect=closed), redirect_stdout(said)):
+            code = audit.main([str(self.archive), *more])
+        return code, said.getvalue()
+
+    def test_an_archive_the_test_reads_rightly_passes_and_says_what_it_lacks(self):
+        before = self.archive.read_bytes(), self.corpus.read_bytes()
+        code, said = self.check()
+        self.assertEqual(code, 0, said)
+        for line in ("offered     1; not findable by its searches: none",
+                     "searchable  2; the leak check would report: none",
+                     "kept out    1 eia_news: a changed copy first seen on DATE",
+                     "required    never-collected not offered (held by the archive: True",
+                     f"1 {DAY} Document eia_news:1 https://example.org/07_01_2026.php",
+                     "Every rule that must hold does."):
+            self.assertIn(line, said)
+        self.assertEqual((self.archive.read_bytes(), self.corpus.read_bytes()), before)
+
+    def test_a_later_copy_the_searches_would_find_or_a_listed_document_they_would_not_fails(self):
+        listed = replay.replay_list
+
+        def with_(changed):
+            return lambda *args, **kinds: {**listed(*args, **kinds), **changed}
+        for changed, line in (({"later_copies": [], "stand_ins": []},
+                               "the leak check would report: 1 eia_news: a changed copy first seen on DATE"),
+                              ({"later_copies": [1, 3]}, "not findable by its searches: eia_news:1 (snapshot 1)")):
+            with self.subTest(line), unittest.mock.patch.object(replay, "replay_list", with_(changed)):
+                code, said = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn(line, said)
+                self.assertIn("2 documents break a rule that must hold.", said)  # one in each kind of run
+
+    def test_an_archive_without_its_passages_or_none_at_all_is_not_checked(self):
+        self.assertIn("no passage corpus", self.check("--corpus", str(self.corpus.with_name("other")))[1])
+        self.archive.unlink()
+        code, said = self.check()
+        self.assertEqual(code, 2)
+        self.assertIn("there is no archive", said)
 
 
 class CauseTests(unittest.TestCase):
