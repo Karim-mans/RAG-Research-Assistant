@@ -141,6 +141,33 @@ test("asks, shows each step while the run works, then the answer claim by claim"
   expect(fetch).toHaveBeenLastCalledWith("/api/runs/ask-1/events", expect.anything());
 });
 
+test.each([
+  ["answer", "The answer is ready."], ["refusal", "There is no answer this time. The page says why."],
+  ["clarify", "The assistant asks for one more detail."],
+])("a screen reader is told that the wait is over (%s), and the button keeps the keyboard's place", async (kind, words) => {
+  const stream = eventStream();
+  const fetch = vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response);
+  stubApi(fetch);
+  const { container } = render(<App />);
+  // On the page before its words, so that they are read out as a change.
+  const status = container.querySelector(".read-out")!;
+  expect(status).toHaveAttribute("aria-live", "polite");
+  await userEvent.type(screen.getByLabelText(/your question/i), "How did US gas stocks change?");
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter}");
+  const button = screen.getByRole("button", { name: "Answering…" });
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Enter}");
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/questions")).toHaveLength(1);
+  stream.send("answer", { ...answer, kind, message: kind === "answer" ? null : "Which country?" });
+  stream.send("end", { status: "finished", kind });
+  stream.close();
+  await waitFor(() => expect(status).toHaveTextContent(words));
+  expect(container.querySelector(".read-out")).toBe(status);
+  expect(screen.getByRole("button", { name: "Ask" })).toHaveFocus();
+});
+
 test("a refusal shows its outcome and no steps once the stream ends", async () => {
   const stream = eventStream();
   stubApi(vi.fn().mockReturnValueOnce(reply(202, { id: "ask-1" })).mockReturnValueOnce(stream.response));

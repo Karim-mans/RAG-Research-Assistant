@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { followRun, Paused } from "../api";
-import { AnswerView } from "../AnswerView";
+import { AnswerStatus, AnswerView } from "../AnswerView";
 import { dayName, monthName } from "../chart/model";
 import { Feedback } from "../Feedback";
 import { ShareLink } from "../ShareLink";
@@ -193,12 +193,25 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
     // The key names the target; the object itself is new on every render.
   }, [storageKey]);
   const shown = result?.id;
+  // The button goes when its answer comes, so the keyboard's place moves on to the answer; anyone who has moved elsewhere
+  // on the page meanwhile stays there.
+  const place = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (shown && pressed.current && document.activeElement === document.body) place.current?.focus({ preventScroll: true });
+    pressed.current = false;
+  }, [shown]);
+  function start(id?: string | null) {
+    pressed.current = true;
+    void ask("investigation", undefined, id);
+  }
   const canResume = (id: string | null) => id && !busy && id !== shown;
   if (looking) return <p>Looking for a saved explanation…</p>;
   return <>
+    <AnswerStatus answer={busy ? null : result && result.answer} />
     {!result && <p>Evidence through {dayName(target.expected_cutoff)}. Saved explanations are free.
       A new investigation uses one daily question.</p>}
-    {result && <div key={result.id}>
+    {result && <div key={result.id} ref={place} tabIndex={-1}>
       <p>{result.answer.title}</p>
       {result.answer.follow_up_to && <p>A follow-up to “{result.answer.follow_up_to}”</p>}
       <AnswerView askId={result.id} answer={result.answer} />
@@ -208,8 +221,8 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
     {busy && <Steps steps={steps} />}
     {notice && <p role="alert">{notice}</p>}
     {!result && (canResume(resume.investigation)
-      ? <button type="button" onClick={() => ask("investigation", undefined, resume.investigation)}>Resume investigation</button>
-      : <button type="button" disabled={busy} onClick={() => ask("investigation")}>{action}</button>)}
+      ? <button type="button" onClick={() => start(resume.investigation)}>Resume investigation</button>
+      : <button type="button" aria-disabled={busy} onClick={() => start()}>{action}</button>)}
     {result && followUps && canResume(resume.followUp) &&
       <button type="button" onClick={() => ask("followUp", undefined, resume.followUp)}>Resume follow-up</button>}
     {result && followUps && <form onSubmit={event => { event.preventDefault(); if (question.trim()) void ask("followUp", question.trim()); }}>
@@ -217,7 +230,7 @@ export function Inquiry({ target, action = "Investigate this change", onAnswer, 
         <textarea maxLength={500} required disabled={busy} value={question} onChange={event => edit(event.target.value)} />
       </label>
       <p>Uses one daily question and the same chart figures and cutoff. Previous answers are not included. {MAY_BE_SHARED}</p>
-      <button disabled={busy || !question.trim()}>Ask follow-up</button>
+      <button aria-disabled={busy || !question.trim()}>Ask follow-up</button>
     </form>}
   </>;
 }

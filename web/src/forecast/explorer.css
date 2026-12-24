@@ -121,6 +121,6 @@
 .investigate :is(.answer, .share, .feedback) button { padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
   color: var(--forecast); background: var(--panel); font-weight: 600; }
 .investigate :is(.gap, .share, .feedback) { margin-top: 16px; }
-.investigate button:disabled { opacity: .6; cursor: default; }
+.investigate :is(button:disabled, button[aria-disabled="true"]) { opacity: .6; cursor: default; }
 .investigate form { border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 16px; }
 .investigate form p, .investigate > p { font-size: 14px; color: var(--soft); }

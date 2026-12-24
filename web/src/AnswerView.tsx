@@ -14,13 +14,25 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   clarify: "One more detail is needed",
 };
 
-/** `askId` is the run-store ID the answer is read by, which its citations are opened with. */
+/** Tells a screen reader that the wait is over, which nothing visible says in words. `answer` is null until it has all
+ * arrived. The element stays on the page, empty: one that appears together with its words is often not read out. */
+export function AnswerStatus({ answer }: { answer: Answer | null }) {
+  return (
+    <p aria-live="polite" className="read-out">
+      {answer && (answer.kind === "answer" ? "The answer is ready."
+        : answer.kind === "clarify" ? "The assistant asks for one more detail."
+        : "There is no answer this time. The page says why.")}
+    </p>
+  );
+}
+
 /** A checked figure as the Explorer shows it: dollars and cents for prices, a short unit for quantities. */
 function figure(value: number, unit: string) {
   const { format, priceUnit } = unitFormat(unit);
   return priceUnit ? `${format(value)} ${priceUnit}` : format(value);
 }
 
+/** `askId` is the run-store ID the answer is read by, which its citations are opened with. */
 export function AnswerView({ askId, answer }: { askId: string; answer: Answer }) {
   return (
     <article className="answer" aria-label="Answer">

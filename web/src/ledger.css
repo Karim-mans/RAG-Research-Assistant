@@ -26,6 +26,8 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 /* When a section last changed and was last checked (SectionDate.tsx). */
 .ledger .section-date { margin: 0 0 16px; font-size: 14px; color: var(--soft); }
 .ledger .section-date strong { font-weight: 600; color: var(--ink); }
+/* Read out by a screen reader and not drawn (AnswerStatus). */
+.read-out { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 /* Under a question box: that the question may be listed (MAY_BE_SHARED in home/AskBox.tsx). */
 .may-be-shared { margin: 0; font-size: 14px; color: var(--soft); }
 .site-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 16px;

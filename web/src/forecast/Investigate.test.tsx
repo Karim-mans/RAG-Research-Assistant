@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ForecastExplorerPage } from "./ForecastExplorerPage";
 import index from "./fixtures/index.json";
@@ -73,6 +73,19 @@ test("a revision checks both displayed cells, replays its cited result and keeps
   await userEvent.click(await screen.findByRole("button", { name: "Resume investigation" }));
   expect(await screen.findByText(claim.statement)).toBeVisible();
   expect(posts()).toHaveLength(2);
+});
+
+test("a screen reader is told that an investigation has answered, and the keyboard's place moves on to it", async () => {
+  open("point=2026-04");
+  const button = await screen.findByRole("button", { name: "Investigate this change" });
+  const status = document.querySelector(".investigate .read-out")!;
+  expect(status).toBeEmptyDOMElement();
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  const statement = await screen.findByText(claim.statement);
+  await waitFor(() => expect(status).toHaveTextContent("The answer is ready."));
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toContainElement(statement);
 });
 
 test("a saved explanation shows at once, with follow-ups and without a button or a run", async () => {

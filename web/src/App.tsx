@@ -2,7 +2,7 @@ import "./research.css";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState, type FormEvent } from "react";
 import { askQuestion, continueAsk, fetchNotice, followRun, Paused, type Asked } from "./api";
-import { AnswerView } from "./AnswerView";
+import { AnswerStatus, AnswerView } from "./AnswerView";
 import { Clarify } from "./Clarify";
 import { Feedback } from "./Feedback";
 import { ShareLink } from "./ShareLink";
@@ -70,7 +70,7 @@ export function App({ retryMs }: { retryMs?: number }) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    void ask(question);
+    if (!waiting) void ask(question);
   }
 
   async function ask(question: string) {
@@ -122,10 +122,12 @@ export function App({ retryMs }: { retryMs?: number }) {
         <textarea id="question" aria-describedby="question-shared" rows={3} value={question}
           onChange={(e) => setQuestion(e.target.value)} />
         <p id="question-shared" className="may-be-shared">{MAY_BE_SHARED}</p>
-        <button type="submit" disabled={waiting || !question.trim()}>
+        {/* Not disabled while the answer is on its way, which would drop the keyboard's place on the page. */}
+        <button type="submit" disabled={!question.trim()} aria-disabled={waiting}>
           {waiting ? "Answering…" : "Ask"}
         </button>
       </form>
+      <AnswerStatus answer={waiting ? null : answer} />
       {waiting && !answer && <p className="waiting">The answer appears once its quotes have been checked. This takes about a minute.</p>}
       {steps.length > 0 && <Steps steps={steps} />}
       {notice && (
