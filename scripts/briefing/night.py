@@ -60,10 +60,10 @@ DRAFTS = "drafts"
 class Models:
     """What the night calls. `pick`, `write`, `check` and `repair` take (instructions, input text) and return the
     model's raw text, writing at most their stage's MAX_OUTPUT_TOKENS; `research(question, **options)` is run_question
-    with the night's index and clients. Real ones meter each call against the night's spend (money.py), which
-    make_models is given. `check` and `repair` are the writer's own model (the spec keeps one model); without them no
-    item can be checked, so none is kept. `priced_as` is the provider's model the cap prices a call by. Tests pass
-    fakes."""
+    with the night's index and clients. The real ones (models.make_models) meter each call against the night's spend
+    (money.py), which make_models is given. `check` and `repair` are the writer's own model (the spec keeps one
+    model); without them no item can be checked, so none is kept. `priced_as` is the provider's model the cap prices a
+    call by. Tests pass fakes."""
     name: str
     pick: Callable[[str, str], str]
     write: Callable[[str, str], str]

@@ -159,3 +159,48 @@ test("a release without forecasts keeps publisher information available", async 
   expect(await screen.findByText("Forecast data is unavailable for this release.")).toBeVisible();
   expect(screen.getByText(ons.publisher)).toBeVisible();
 });
+
+const source = (more: object) => ({ ...ons, latest_release: null, collected_through: null, shown: [], not_shown: [], search: "no", ...more });
+
+async function open(...sources: object[]) {
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { sources })));
+  render(<SourcesPage />);
+  return within((await screen.findAllByRole("listitem"))[0]);
+}
+
+test("each source says what of it is on the site and whether the Research Assistant can search it", async () => {
+  await open(source({ search: "yes", shown: ["figures"], latest_release: "2026-12-11" }),
+    source({ id: "hmt_forecasts", publisher: "HM Treasury", shown: ["figures"] }),
+    source({ id: "carbon", publisher: "Carbon Brief", shown: ["headlines"] }),
+    source({ id: "clew", publisher: "Clean Energy Wire", search: "yes", latest_release: "2026-12-10" }));
+  const entry = (name: string) => screen.getByRole("listitem", { name });
+  expect(entry("Office for National Statistics")).toHaveTextContent("Research Assistant: can search its documents");
+  expect(entry("Office for National Statistics")).toHaveTextContent("On the pages: figures");
+  expect(entry("Office for National Statistics")).toHaveTextContent("Latest release: 11 December 2026");
+  expect(entry("HM Treasury")).toHaveTextContent("Research Assistant: does not search it");
+  expect(entry("HM Treasury")).toHaveTextContent("On the pages: figures");
+  expect(entry("Carbon Brief")).toHaveTextContent("On the pages: headlines");
+  expect(entry("Clean Energy Wire")).not.toHaveTextContent("On the pages");
+  // A source with no documents in the archive has no release there to be late, and no check to report.
+  for (const name of ["HM Treasury", "Carbon Brief"]) {
+    expect(entry(name)).not.toHaveTextContent(/Latest release|Checked through/);
+  }
+});
+
+test("a source whose figures were all taken off stays, marked as not shown at the moment", async () => {
+  const entry = await open(source({ id: "bea", publisher: "US Bureau of Economic Analysis", not_shown: ["US PCE inflation"] }));
+  expect(entry.getByText("Not shown at the moment: US PCE inflation")).toBeVisible();
+  expect(entry.queryByText(/On the pages/)).toBeNull();
+  expect(entry.getByText(ons.credit)).toBeVisible();
+});
+
+test("a source with some of its figures taken off says which", async () => {
+  const entry = await open(source({ shown: ["figures"], not_shown: ["Daily Brent crude oil spot price", "Headlines"] }));
+  expect(entry.getByText("On the pages: figures")).toBeVisible();
+  expect(entry.getByText("Not shown at the moment: Daily Brent crude oil spot price; Headlines")).toBeVisible();
+});
+
+test("a source whose documents are withheld says that they cannot be searched at the moment", async () => {
+  const entry = await open(source({ search: "paused", latest_release: "2026-12-11" }));
+  expect(entry.getByText("Research Assistant: cannot search its documents at the moment")).toBeVisible();
+});

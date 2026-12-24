@@ -212,6 +212,42 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(item),
                          ["day 1, entry 1: the copy available that day does not hold a quote of fact 2"])
 
+    def value(self, series="NGHHUUS", day="2026-06-15", first_seen="2026-06-16T12:00:00+00:00"):
+        self.db.execute("INSERT INTO observation_versions VALUES (?, ?, 'daily', 3.12, 'request', ?)",
+                        (series, day, first_seen))
+
+    def a_figure_item(self, observed_on="2026-06-15", series="RNGWHHD", **evidence):
+        item = an_item(source="eia_api", availability="confirmed", **evidence)
+        del item["evidence"]["document_id"]
+        return {**item, "id": "henry-hub", "what": "Henry Hub was $3.12.",
+                "facts": [{"fact": "Henry Hub was $3.12.", "quotes": ["3.12"]}],
+                "figures": [{"series_id": series, "observed_on": observed_on}]}
+
+    def test_an_entry_may_rest_on_an_eia_value_seen_by_the_day(self):
+        self.value()
+        self.assertEqual(self.problems(self.a_figure_item(), an_item()), [])
+        self.assertEqual(self.problems(self.a_figure_item(series="NGHHUUS"), an_item()), [])
+
+    def test_a_value_not_seen_by_the_day_or_not_collected_is_a_problem(self):
+        self.value(day="2026-06-16", first_seen="2026-11-19T12:00:00+00:00")
+        self.assertEqual(self.problems(self.a_figure_item(observed_on="2026-06-16"), an_item()),
+                         ["day 1, entry 1: figure 1: the archive holds no version seen by the end of the day"])
+        self.assertEqual(self.problems(self.a_figure_item(series="NOT-A-FEED"), an_item()),
+                         ["day 1, entry 1: figure 1: no EIA feed collects this series"])
+
+    def test_figures_beside_a_document_are_checked_too(self):
+        item = {**an_item(), "figures": [{"series_id": "RNGWHHD", "observed_on": "2026-06-15"}]}
+        self.assertEqual(self.problems(item),
+                         ["day 1, entry 1: figure 1: the archive holds no version seen by the end of the day"])
+        self.value()
+        self.assertEqual(self.problems(item), [])
+
+    def test_held_evidence_names_a_document_or_figures(self):
+        item = an_item()
+        del item["evidence"]["document_id"]
+        self.assertEqual(shape_problems(a_day(items=[item])), [", entry 1: it is missing or not valid"])
+        self.assertEqual(shape_problems(a_day(items=[self.a_figure_item()])), [])
+
     def test_news_of_another_day_is_not_this_days_news(self):
         self.assertEqual(self.problems(an_item(), cutoff="2026-06-17"),
                          ["day 1, entry 1: it was not published on the day"])

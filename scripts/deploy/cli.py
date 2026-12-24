@@ -18,6 +18,8 @@ briefings show DAY [--version N] prints a published briefing as the store keeps 
 --note TEXT publishes FILE's items (`show`'s output, changed) as its next version with the note; briefings withdraw DAY
 --reason TEXT replaces its text by the reason; briefings restore DAY --version N brings back version N. Each keeps the
 earlier versions and is published at once (scripts/briefing/corrections.py).
+audit --root DIR --public DIR [--private DIR] checks every file a visitor can fetch: that it belongs to a listed feature,
+that each series in it is registered, shown and credited, and that nothing private is in it (scripts/deploy/audit.py).
 The store is a folder for now; the private S3 bucket comes later. Nothing here calls a paid API, but
 Chroma rebuilds the collection's embedding function from its saved settings, which reads OPENAI_API_KEY.
 """
@@ -41,6 +43,7 @@ from scripts.sources.permissions import permissions, switch as switch_series
 from scripts.sources.registry import REGISTRY
 
 from . import bundle
+from .audit import problems, public_files
 from .publish import publish, publish_lock, withdraw
 
 
@@ -80,19 +83,22 @@ def main(argv=None):
     briefings.add_argument("--note", help="correct: what the correction changes, shown on the page")
     briefings.add_argument("--reason", help="withdraw: why it was withdrawn, shown on the page")
     briefings.add_argument("--version", type=int, dest="number", help="show, restore: the version")
-    for action in (install, switch, rollback, status, prune, to_public, series, headlines, news_meter, briefings):
+    audit = actions.add_parser("audit", help="Check the public folder for unlisted files, uncredited series and private data")
+    audit.add_argument("--private", type=Path, help="The private briefing store beside the archive, whose trials are "
+                                                    "looked for (default: none)")
+    for action in (install, switch, rollback, status, prune, to_public, series, headlines, news_meter, briefings, audit):
         action.add_argument("--root", type=Path, required=True, help="Folder the app serves its index from")
-    for action in (install, switch, rollback, to_public, series, headlines, news_meter, briefings):
+    for action in (install, switch, rollback, to_public, series, headlines, news_meter, briefings, audit):
         action.add_argument("--public", type=Path,
                             help="Folder the web server hands out (default: RAG_API_PUBLIC_DIR)")
-    for action in (pack, install, switch, rollback, to_public, series, headlines, news_meter, briefings):
+    for action in (pack, install, switch, rollback, to_public, series, headlines, news_meter, briefings, audit):
         action.add_argument("--registry", type=Path, default=REGISTRY,
                             help="Source registry marking the publishers that may be served (default: sources.json)")
     args = parser.parse_args(argv)
 
     load_dotenv(ROOT / ".env")
     public = getattr(args, "public", None) or os.getenv("RAG_API_PUBLIC_DIR")
-    if args.action == "publish" and not public:
+    if args.action in ("publish", "audit") and not public:
         parser.error("Name the folder the web server hands out: --public, or RAG_API_PUBLIC_DIR.")
     if args.action == "series":
         change_series(parser, args, public)
@@ -105,6 +111,14 @@ def main(argv=None):
         return
     if args.action == "news-meter":
         change_news_meter(parser, args, public)
+        return
+    if args.action == "audit":
+        if found := problems(public, args.root, private=args.private, registry=args.registry):
+            parser.exit(1, "".join(f"{line}\n" for line in found))
+        private = "nothing private was found" if args.private else \
+            "no private text was found besides trial briefings, which were not looked for (name --private)"
+        print(f"{public} passed: {len(public_files(public))} files checked; every file belongs to a listed feature, "
+              f"every series in it is shown with a credit, and {private}.")
         return
     if args.action in ("pack", "install") and not os.getenv("OPENAI_API_KEY"):
         parser.error("Chroma needs OPENAI_API_KEY set to open the collection (no API call is made).")
