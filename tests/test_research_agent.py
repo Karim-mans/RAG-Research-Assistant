@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -171,6 +172,12 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(searched.call_args.args[2], index.keywords)
         row = saved.to_row()
         self.assertEqual((row["index"], row["archive"]), ("public", str(index.archive.resolve())))
+        self.assertNotIn("publishers", row)  # this index serves them all
+
+    def test_a_run_records_the_publishers_its_index_serves(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved, _, _ = self.run_on(replace(keyword_fixture(root, "public"), publishers=frozenset({"ons", "eia_news"})))
+        self.assertEqual(saved.to_row()["publishers"], ["eia_news", "ons"])
 
     def test_without_an_index_the_full_index_answers_and_the_row_is_unchanged(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -144,7 +144,7 @@ class ClarifyTests(Clarifying):
         [waiting] = events.events()
         self.assertEqual((waiting["ask_id"], waiting["outcome"], waiting["clarified"]), (ask_id, "clarify", None))
         self.reply(client, ask_id)
-        self.finished(client, ask_id)
+        self.stream(client, ask_id)  # ends after the event is written; the status reads finished just before
         [event] = events.events()
         self.assertEqual((event["ask_id"], event["run_id"], event["outcome"], event["clarified"]),
                          (ask_id, "run-replied", "evidence_gap", 1))
