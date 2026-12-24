@@ -26,8 +26,11 @@ current copy changed later (a correction notice dated after the day) and the rep
 /previous/vN and the archive saves as a document of its own, was available, that edition is offered under the
 bulletin's own document id. The replaced edition's own document is then left out as superseded: its text is already
 on the list, or it was not the edition of the day. A copy document_at names but the archive cannot find is left out
-(`copy_missing`) instead of stopping the replay. The list's `stand_ins` pair each other searchable copy of an offered
-document with the copy offered, so the night's research reads the edition of the day, never a later one (run.py).
+(`copy_missing`) instead of stopping the replay.
+
+The night's research must read what readers had on the day, whatever the date of the document. `later_copies` are the
+searchable copies dated by the day that nobody had then, which every search leaves out (copies.py), and `stand_ins`
+pair such a copy, or another copy of an offered document, with the one readers had, which is searched instead.
 """
 
 from contextlib import closing
@@ -44,6 +47,8 @@ from scripts.sources.cpi import is_superseded
 from scripts.sources.registry import briefing_outlets, briefing_publishers, sources as registered
 from scripts.sources.steo import readable_title
 
+from .copies import dated_copies, days_copy, later_copies
+
 FORMAT = "briefing-night/1"
 VALUES_OF = timedelta(days=7)  # a value of the week up to the day is still news on the day
 # Rules that leave a kind of document out of every list, whoever collects it: a miss they cause is a coverage gap.
@@ -55,8 +60,8 @@ LIMITATIONS = {
     "list_rules": "the nightly list's own rules on official publishers and on documents collected late are not "
                   "applied: every document a run source dated on the day is offered, an outlet's report of a release "
                   "of an earlier day included, which a real night leaves out once a briefing has listed the release",
-    "later_copies": "only documents dated on the day are searched as they were that day: an older document corrected "
-                    "after the day is read at its later copy",
+    "later_copies": "a document changed after the day is searched as readers had it when the archive kept that copy; "
+                    "when it did not, no search of the day finds the document at all",
     "value_labels": "values come from the nightly run's own feeds (those on hold left out) and are named by their API "
                     "series with the feed's unit; the off switch's labels and permissions are not applied",
 }
@@ -87,12 +92,15 @@ def replay_list(db, corpus, day, sources, *, version):
     of the passage corpus."""
     searchable = searchable_snapshots(corpus)
     documents, figures, left, levels = [], [], [], {}
-    for item, level, rule in day_documents(db, day, sources, searchable):
-        if rule:
-            left.append({**item, "rule": rule})
-        else:
-            documents.append(item)
-            levels[item["id"]] = level
+    with closing(dated_copies(db)) as dated:
+        for item, level, rule in day_documents(db, dated, day, sources, searchable):
+            if rule:
+                left.append({**item, "rule": rule})
+            else:
+                documents.append(item)
+                levels[item["id"]] = level
+        later = later_copies(dated, corpus, day)
+        replaced = stand_ins(dated, documents, later, searchable, day)
     documents = as_the_night_lists(db, documents)
     if "eia_api" in sources:
         for item, level in day_values(db, day):
@@ -103,7 +111,7 @@ def replay_list(db, corpus, day, sources, *, version):
                 figures.append(item)
                 levels[item["id"]] = level
     return {"format": FORMAT, "version": version, "publishing": "off", "day": day.isoformat(),
-            "stand_ins": stand_ins(db, documents, searchable),
+            "stand_ins": replaced, "later_copies": later,
             "cutoff": cutoff_of(day), "since": f"{day.isoformat()}T00:00:00+00:00", "newest_edition": None,
             "state": "listed" if documents or figures else "quiet", "documents": documents, "figures": figures,
             "outlook_changes": [], "left_out": left, "levels": levels, "sources": sorted(sources),
@@ -126,19 +134,20 @@ def copies_of(db, document_id):
     return [*document_copies(db, document_id), *superseded_editions(db, document_id)]
 
 
-def stand_ins(db, documents, searchable):
+def stand_ins(dated, documents, later, searchable, day):
     """[replaced, offered] snapshot pairs: every other searchable copy of an offered document, and of the editions a
-    corrected bulletin replaced, none of which a reader had on the day, so the day's research must not read it; the
-    search reads the offered copy there instead (SearchFilters.stand_ins). Only a searchable offered copy stands in,
-    and the search ignores a pair whose offered copy its own index lacks, so a document is never lost to it."""
-    pairs = []
+    corrected bulletin replaced, with the copy offered; and every later copy of an older document with the one readers
+    had on the day. The search reads the second wherever it would have found the first (SearchFilters.stand_ins), so a
+    search for an edition's month still finds the edition of the day. Only a searchable copy stands in."""
+    pairs = {}
     for item in documents:
-        if item["snapshot_id"] not in searchable:
-            continue
-        others = [copy["id"] for copy in copies_of(db, item["document_id"])]
-        pairs += [[other, item["snapshot_id"]] for other in dict.fromkeys(others)
-                  if other != item["snapshot_id"] and other in searchable]
-    return pairs
+        if item["snapshot_id"] in searchable:
+            pairs |= {copy["id"]: item["snapshot_id"] for copy in copies_of(dated, item["document_id"])
+                      if copy["id"] != item["snapshot_id"] and copy["id"] in searchable}
+    for snapshot in later:
+        if snapshot not in pairs and (had := days_copy(dated, snapshot, day)) in searchable and had not in later:
+            pairs[snapshot] = had
+    return [list(pair) for pair in pairs.items()]
 
 
 def unlevelled(listing):
@@ -153,18 +162,19 @@ def searchable_snapshots(corpus):
         return {snapshot for snapshot, in db.execute("SELECT DISTINCT snapshot_id FROM passages")}
 
 
-def day_documents(db, day, sources, searchable):
-    """(entry, level, rule that leaves it out or None) for each document dated on the day."""
+def day_documents(db, dated, day, sources, searchable):
+    """(entry, level, rule that leaves it out or None) for each document the archive `db` dates on the day. `dated`
+    says which copy was available (copies.dated_copies)."""
     names = {each["id"]: each["publisher"] for each in registered()}
     found = db.execute("SELECT DISTINCT document_id, source_id FROM document_metadata WHERE published_on = ? "
                        "ORDER BY document_id", (day.isoformat(),)).fetchall()
     for document_id, source in found:
-        available = document_at(db, document_id, day)
+        available = document_at(dated, document_id, day)
         if available is None:
             continue
         snapshot = available["snapshot_id"]
         # The copy may be an edition the bulletin replaced later (document_at offers those too).
-        copy = next((copy for copy in copies_of(db, document_id) if copy["id"] == snapshot), None)
+        copy = next((copy for copy in copies_of(dated, document_id) if copy["id"] == snapshot), None)
         if copy is None:
             yield {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
                    "document_id": document_id, "publisher": names.get(source, source), "title": None, "url": None,

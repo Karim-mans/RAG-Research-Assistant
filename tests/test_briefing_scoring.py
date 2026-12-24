@@ -20,7 +20,7 @@ import cohere.errors
 import httpx
 import openai
 
-from evals.briefing import causes, judge, leakage, paid, replay, scoring
+from evals.briefing import causes, copies, judge, leakage, paid, replay, scoring
 from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
@@ -117,6 +117,66 @@ class ReplayTests(unittest.TestCase):
         with closing(sqlite3.connect(self.corpus)) as db, db:
             db.execute("DELETE FROM passages WHERE snapshot_id = 317")
         self.assertEqual(self.listing(sources=("ons",))["stand_ins"], [])
+
+    def test_an_older_document_corrected_after_the_day_is_searched_as_readers_had_it(self):
+        """The search goes by the publisher's date, which a later copy shares with the first one."""
+        old = "2026-06-01"
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", old, "2026-11-19T08:00:00+00:00", ["As published."])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", old, "2026-12-05T08:00:00+00:00", ["Rewritten."])
+        # A government page updated after the day, whose earlier text nobody kept.
+        save_copy(self.archive, 3, "desnz", "desnz:1", old, "2026-11-19T08:00:00+00:00", ["Updated."],
+                  updated_at="2026-08-01T09:00:00+00:00")
+        save_copy(self.archive, 4, "eia_news", "eia_news:4", old, "2026-11-19T08:00:00+00:00", ["Never changed."])
+        save_copy(self.archive, 5, "eia_news", "eia_news:5", "2026-07-01", "2026-11-19T08:00:00+00:00", ["Later news."])
+        for snapshot, day in ((1, old), (2, old), (3, old), (4, old), (5, "2026-07-01")):
+            add_passages(self.corpus, snapshot, f"document:{snapshot}", ["Text."], published_on=day)
+        listing = self.listing()
+        self.assertEqual(listing["later_copies"], [2, 3])  # 5 is dated after the day, so no search finds it anyway
+        self.assertEqual(listing["stand_ins"], [[2, 1]])
+
+    def test_a_file_without_a_date_is_read_from_the_day_the_search_dates_it(self):
+        """Ofgem's cap files carry no date in their own copy: the search takes the letter's own, or the cap
+        announcement's, so the leakage check must not call the file unknown."""
+        cap = {"effective_from": "2026-07-01"}
+        save_copy(self.archive, 1, "ofgem", "ofgem:changes", DAY.isoformat(), "2026-11-19T08:00:00+00:00", ["The cap."],
+                  document_type="cap_announcement", **cap)
+        self.save_file(2, "ofgem", "https://www.ofgem.gov.uk/levels.pdf", "cap", ["26.32p per kWh."], cap)
+        self.save_file(3, "ofgem", "https://www.ofgem.gov.uk/summary.pdf", "letter", ["Date: 1 July 2026\nRevised."], cap)
+        for snapshot, day in ((1, DAY.isoformat()), (2, DAY.isoformat()), (3, "2026-07-01")):
+            add_passages(self.corpus, snapshot, f"document:{snapshot}", ["Text."], published_on=day)
+        self.assertEqual(self.listing(sources=("ofgem",))["later_copies"], [])
+        with closing(sqlite3.connect(self.archive)) as db, closing(copies.dated_copies(db)) as dated:
+            self.assertEqual([copies.problems(dated, snapshot, DAY) for snapshot in (1, 2)], [[], []])
+            self.assertEqual(copies.problems(dated, 3, DAY), ["dated 2026-07-01, after the day"])
+
+    def test_an_outlook_data_notice_counts_from_the_day_its_address_names(self):
+        """EIA links a notice from its edition's row, so the archive dates it by the edition it corrects."""
+        notices = "https://www.eia.gov/outlooks/steo/"
+        for snapshot, name in ((1, "notice_data_06_25_2026.php"), (2, "notice_data_06_10_2026.php"), (3, "notice.php")):
+            self.save_file(snapshot, "eia_steo", notices + name, f"n{snapshot}", ["Tables reissued."], {},
+                           title=name, published_on="2026-06-09")
+            add_passages(self.corpus, snapshot, f"document:{snapshot}", ["Text."], published_on="2026-06-09")
+        self.assertEqual(self.listing(sources=("eia_steo",))["later_copies"], [1, 3])
+        with closing(sqlite3.connect(self.archive)) as db:
+            edition_day = replay.replay_list(db, self.corpus, date(2026, 6, 9), {"eia_steo"}, version="test")
+        self.assertEqual(edition_day["documents"], [])
+
+    def test_a_copy_the_rules_cannot_place_is_kept_out_of_the_searches_instead_of_ending_the_pass(self):
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-01", "2026-11-19T08:00:00+00:00", ["A page."])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-01", "2026-11-19T08:00:00+00:00", ["A file."],
+                  document_type="source_file", url="https://example.org/file")
+        for snapshot in (1, 2):
+            add_passages(self.corpus, snapshot, f"document:{snapshot}", ["Text."], published_on="2026-06-01")
+        self.assertEqual(self.listing()["later_copies"], [1])
+
+    def save_file(self, snapshot, source, url, digest, paragraphs, metadata, *, title=None, published_on=None):
+        """A downloaded file as its collector saves it: the copy, and its line in the file registry."""
+        save_copy(self.archive, snapshot, source, f"file:{source}:{url}:{digest}", published_on,
+                  "2026-11-19T08:00:00+00:00", paragraphs, url=url, title=title or url, document_type="source_file",
+                  source_sha256=digest)
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            db.execute("INSERT INTO source_assets VALUES (?, 'pdf', ?, ?, 'x', '2026-11-19T08:00:00+00:00', ?)",
+                       (source, url, digest, json.dumps(metadata)))
 
     def test_a_copy_the_archive_cannot_find_leaves_its_document_out_and_never_stops_the_replay(self):
         save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["A."])
@@ -1503,8 +1563,26 @@ class DayEditionTests(unittest.TestCase):
                          "saved")
         [(question, options)] = asked
         self.assertEqual((question, options["as_of"]), ("Why?", "x"))
-        self.assertEqual(options["filters"], SearchFilters(published_through="2025-05-21", stand_ins=((316, 317),)))
-        self.assertIs(with_days_editions(models, {"stand_ins": []}), models)
+        self.assertEqual(options["filters"],
+                         copies.DayFilters(published_through="2025-05-21", stand_ins=((316, 317),), later=frozenset()))
+        self.assertIs(with_days_editions(models, {"stand_ins": [], "later_copies": []}), models)
+
+    def test_no_search_of_a_replayed_night_finds_a_copy_nobody_had_that_day(self):
+        from scripts.retrieval.corpus import SearchFilters
+
+        corpus = new_corpus(self.root / "searched.sqlite3")
+        for snapshot, day, month in ((1, "2025-05-21", None), (2, "2025-05-21", "2025-04"), (3, "2025-05-20", None),
+                                     (4, "2025-05-20", None), (5, "2025-05-28", None)):
+            with closing(sqlite3.connect(corpus)) as db, db:
+                db.execute("INSERT INTO releases VALUES (?, 'ons', ?, NULL, ?)", (snapshot, day, month))
+        filters = copies.DayFilters.of(SearchFilters(published_through="2025-05-22"), stand_ins=((2, 1),),
+                                       later=frozenset({2, 4}))
+        with closing(sqlite3.connect(corpus)) as db:
+            self.assertEqual(sorted(filters.snapshot_ids(db)), [1, 3])
+            # A search narrowed as the research narrows it (scripts/retrieval/search.py) keeps the day's limits.
+            narrowed = replace(filters, source_id="ons", reference_months=("2025-04",))
+            self.assertEqual(narrowed.snapshot_ids(db), [1])
+            self.assertEqual(sorted(copies.DayFilters(later=frozenset({4})).snapshot_ids(db)), [1, 2, 3, 5])
 
 
 class ProviderFailureTests(unittest.TestCase):

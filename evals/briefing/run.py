@@ -46,6 +46,7 @@ from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
 from scripts.retrieval.search import MAX_PER_DOCUMENT
 
 from . import causes, judge as judging, leakage, replay, scoring
+from .copies import DayFilters
 from .reference import MODEL, PARTS, _load, _read
 from .report import report
 
@@ -413,16 +414,17 @@ def unreadable_stop(results):
 
 
 def with_days_editions(models, listing):
-    """The night's models with research that searches the editions the replayed day offered, never a later copy
-    (a bulletin corrected after the day, say): the list's stand-ins go into every search's filters."""
+    """The night's models with research that searches what readers had on the replayed day, never a later copy (a
+    bulletin corrected after the day, say): the list's stand-ins and later copies go into every search's filters."""
     pairs = tuple(tuple(pair) for pair in listing.get("stand_ins") or ())
-    if not pairs:
+    later = frozenset(listing.get("later_copies") or ())
+    if not pairs and not later:
         return models
     research = models.research
 
     def days_research(question, **options):
-        return research(question, **{**options, "filters": replace(options.get("filters") or SearchFilters(),
-                                                                    stand_ins=pairs)})
+        return research(question, **{**options, "filters": DayFilters.of(options.get("filters") or SearchFilters(),
+                                                                         stand_ins=pairs, later=later)})
     return replace(models, research=days_research)
 
 
