@@ -691,8 +691,9 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
                 workflow = pipeline(research_graph, investigator.with_config(callbacks=[ModelCalls(calls)]),
                                     index.without(reading.publishers), runs=store, limits={},
                                     ask=partial(ask, **with_reply))
-                # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does.
-                with tracing_context(enabled=False, parent=False):
+                # The reason is visitor text: keep the whole graph out of automatic traces, as Studio does. The meter
+                # takes what the investigator's own calls charge (scripts/gateway.py); the retry has its own.
+                with tracing_context(enabled=False, parent=False), metering(services):
                     result = workflow.invoke({"run_id": run_id, "reason": reason}, {"callbacks": handlers})
             finally:
                 # Freed before the outcome is stored, as for a question.

@@ -63,8 +63,9 @@ class SavedRun:
     # One record per answer-model call, in order: model, seconds, input, output and cached tokens, and since
     # 2026-12-14 the dollars the gateway reported (each None if unreported).
     model_call_log: list[dict] | None = None
-    # The run's reranks and query embeddings, in order: kind, model, cost_usd and cost_source (gateway, estimate or
-    # None when not priced). None, and left out of the row, in runs saved before 2026-12-14.
+    # The run's reranks, query embeddings and model calls that were never answered (models.AnswerHttpClient), in order:
+    # kind, model, cost_usd and cost_source (gateway, estimate or None when not priced). None, and left out of the row,
+    # in runs saved before 2026-12-14.
     service_call_log: list[dict] | None = None
     rerank_model: str | None = None
     rerank_calls: int | None = None
