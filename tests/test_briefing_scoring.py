@@ -28,8 +28,8 @@ from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import carried, money, picking
 from scripts.deploy import briefing_ready
 from scripts.retrieval.rerank import MissingKeyError
-from evals.briefing.run import (MODEL_STAGES, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
-                                reranking_stop, saved_nights, score_part)
+from evals.briefing.run import (DESIGN, MODEL_STAGES, NIGHT_CODE, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused,
+                                Repo, RunFailed, moved_on, reranking_stop, saved_nights, score_part)
 from evals.briefing.score import RESULTS, main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
@@ -1158,14 +1158,17 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed)["response"], 1)
 
 class FakeRepo:
+    """A checkout whose files differ by `changed` from every commit, and by `since[commit]` from that one."""
+
     def __init__(self, changed=()):
-        self.changed = list(changed)
+        self.changed, self.since, self.at = list(changed), {}, "c0ffee"
 
     def head(self):
-        return "c0ffee"
+        return self.at
 
-    def changes_since(self, commit, paths=None):
-        return self.changed
+    def changes_since(self, commit, paths=DESIGN):
+        return [path for path in self.changed + self.since.get(commit, [])
+                if any(path == each or path.startswith(f"{each}/") for each in paths)]
 
 
 class RunnerTests(unittest.TestCase):
@@ -1443,10 +1446,47 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "writing.py"):
             self.score("held_out")
         self.repo.changed = []
+        self.score()
         first = self.score("held_out")
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
         self.assertEqual(json.loads((second / "result.json").read_text())["repeat_of"], [first.name])
+
+    def test_held_out_days_wait_for_a_complete_development_pass_of_the_same_code_and_judge(self):
+        """The rules' version is a digest of their words: a change to entry_level, say, leaves it as it was."""
+        approve("held_out", "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "f00d"}))
+        with self.assertRaisesRegex(Refused, "there is none"):
+            self.score("held_out")
+        passed = self.score()
+        manifest = json.loads((passed / "result.json").read_text())
+        judged = {**manifest["judge"]}
+        # Frozen again at a commit that changed the scoring, or what it is worked out with, after the pass.
+        for path in ("evals/briefing/run.py", "scripts/ingestion/availability.py", "scripts/daily/spend.py", "uv.lock"):
+            with self.subTest(path), self.assertRaisesRegex(Refused, f"ran at c0ffee, and since .* changed: {path}"):
+                self.repo.since = {"c0ffee": [path]}
+                self.score("held_out")
+        self.repo.since = {"0ld": ["scripts/briefing/writing.py"], "0lder": ["evals/briefing/scoring.py"]}
+        for changed, why in (
+                ({"state": "stopped"}, "not a complete pass"), ({"runs": {"scored": 0, "planned": 0}}, "not a complete"),
+                ({"uncommitted_design_changes": ["evals/briefing/run.py"]}, "not committed: evals/briefing/run.py"),
+                ({"judge": {**judged, "name": "another"}}, "judged by another, not fake-model and scripted fake judge"),
+                ({"judge": {**judged, "prompt_version": "0123"}}, "judge's instructions 0123, not the approved"),
+                ({"scoring_rules_version": "0123"}, "scoring rules 0123, not the approved"),
+                ({"nights_from": {"commits": ["c0ffee", "0ld"]}}, "ran at 0ld, .* scripts/briefing/writing.py")):
+            with self.subTest(why), self.assertRaisesRegex(Refused, f"{passed.name} .*{why}"):
+                (passed / "result.json").write_text(json.dumps({**manifest, **changed}))
+                self.score("held_out")
+        self.assertEqual([path.name for path in self.out.glob("held_out-*")], [])  # nothing was made or paid for
+        # Nights made before a change to the scoring alone are still this code's nights.
+        (passed / "result.json").write_text(json.dumps({**manifest, "nights_from": {"commits": ["0lder"]}}))
+        self.assertEqual(json.loads((self.score("held_out") / "result.json").read_text())["development_pass"],
+                         {"result": passed.name, "commit": "c0ffee"})
+        # A newer pass of other code does not hide the one that ran on this.
+        newer = self.out / "development-29991231T000000Z"
+        newer.mkdir()
+        (newer / "result.json").write_text(json.dumps({**manifest, "commit": "0lder"}))
+        self.score("held_out")
 
     def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
@@ -1455,6 +1495,10 @@ class RunnerTests(unittest.TestCase):
         approve("held_out", "Karim", folder=self.days)
         approve("development", "Karim", folder=self.days)
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.write_days([self.news], held_out=[news])
+        for part in ("held_out", "development"):
+            approve(part, "Karim", folder=self.days)
+        development = self.score()
         result, record = self.score("held_out"), self.out / "briefing_test.json"
 
         def recorded(folder=result):
@@ -1471,6 +1515,7 @@ class RunnerTests(unittest.TestCase):
                          ({"told": 1, "of": 1, "judge_unreadable": 0, "lost_to_provider": 0, "not_evaluable": 0},
                           {"required_stories": 0.8, "set_on": "2026-12-24"}))
         self.assertEqual(saved["repeat_of"], [])
+        self.assertEqual(saved["development_pass"], {"result": development.name, "commit": "c0ffee"})
         self.assertEqual((saved["scoring_rules"], saved["judge_instructions"]),
                          (scoring.RULES_VERSION, judge.PROMPT_VERSION))
         self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these, with any lost or "
@@ -1482,6 +1527,7 @@ class RunnerTests(unittest.TestCase):
         for changed, why in (({"part": "development"}, "development days"), ({"state": "stopped"}, "not a complete pass"),
                              ({"runs": {"scored": 1, "planned": 2}}, "1 of 2 runs"),
                              ({"runs": {"scored": 0, "planned": 0}}, "0 of 0 runs"),
+                             ({"development_pass": None}, "does not name the development pass"),
                              ({"scoring_rules_version": "0123456789abcdef"}, "scoring rules 0123456789abcdef"),
                              ({"judge": {**manifest["judge"], "prompt_version": "0123456789abcdef"}},
                               "judge's instructions 0123456789abcdef"),
@@ -1966,7 +2012,7 @@ class SavedNightsTests(unittest.TestCase):
         self.assertEqual([call.args[0]["day"] for call in made.call_args_list], ["2026-06-17", "2026-06-17"])
         manifest = json.loads((finished / "result.json").read_text())
         self.assertEqual((manifest["state"], manifest["runs"]), ("complete", {"scored": 6, "planned": 6}))
-        self.assertEqual(manifest["nights_from"], {"result": stopped.name, "commit": "c0ffee", "runs": [
+        self.assertEqual(manifest["nights_from"], {"result": stopped.name, "commit": "c0ffee", "commits": ["c0ffee"], "runs": [
             "2026-06-16 archive", "2026-06-16 production"]})
         self.assertEqual(self.recall_and_errors(finished), self.recall_and_errors(whole))
         report = (finished / "report.md").read_text()
@@ -2547,13 +2593,17 @@ class PaidPassTests(unittest.TestCase):
 
     def held_out_after(self, development_version, held_out_version):
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        complete = {"state": "complete", "runs": {"scored": 2, "planned": 2}, "uncommitted_design_changes": [],
+                    "model": "gpt-6-luna", "judge": {"name": "gpt-6-luna", "prompt_version": judge.PROMPT_VERSION},
+                    "scoring_rules_version": scoring.RULES_VERSION, "commit": "c0ffee"}
         if development_version:
             earlier = self.out / "development-20261201T000000Z"
             earlier.mkdir(parents=True)
-            (earlier / "result.json").write_text(json.dumps({"reported_versions": {"briefing": development_version}}))
+            (earlier / "result.json").write_text(json.dumps(
+                {**complete, "reported_versions": {"briefing": development_version}}))
         newer = self.out / "development-20261202T000000Z"  # a newer development result that recorded no version
         newer.mkdir(parents=True, exist_ok=True)
-        (newer / "result.json").write_text(json.dumps({"reported_versions": None}))
+        (newer / "result.json").write_text(json.dumps({**complete, "reported_versions": None}))
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.", "items": [an_entry()]}
         self.write_days([self.news], model="gpt-6-luna", held_out=[news])
         approve("development", "Karim", folder=self.days)
@@ -3213,6 +3263,9 @@ class FrozenDesignTests(unittest.TestCase):
         folder.mkdir(parents=True)
         for name in ("versions.json", "run.py"):
             (folder / name).write_text("1")
+        for name in ("scripts/ingestion", "scripts/deploy", "docs"):
+            (root / name).mkdir(parents=True)
+        (root / "scripts/ingestion/availability.py").write_text("1")
         repo = Repo(root)
         repo.git("init", "-q")
         repo.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x", "--allow-empty")
@@ -3221,10 +3274,17 @@ class FrozenDesignTests(unittest.TestCase):
         frozen = repo.head()
         (folder / "versions.json").write_text("2")  # a list approved after the freeze
         (folder / "frozen.json").write_text("{}")
+        (root / "scripts/deploy/briefing_test.json").write_text("{}")  # the final test's own record
+        (root / "docs/usage.md").write_text("")
         self.assertEqual(repo.changes_since(frozen), [])
+        self.assertEqual(moved_on(repo, [frozen], DESIGN), None)
+        self.assertIn("0000000, a commit this checkout does not hold", moved_on(repo, ["0" * 7], DESIGN))
         (folder / "run.py").write_text("2")
         (folder / "new.py").write_text("")
-        self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py"])
+        (root / "scripts/ingestion/availability.py").write_text("2")  # a story's level is worked out there
+        self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py",
+                                                      "scripts/ingestion/availability.py"])
+        self.assertEqual(repo.changes_since(frozen, NIGHT_CODE), ["scripts/ingestion/availability.py"])
 
 
 if __name__ == "__main__":

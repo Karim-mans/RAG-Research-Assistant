@@ -8,8 +8,8 @@ stories the nightly sources held, and how many of those the archive held the bri
 the day it was set. Stories lost to the provider, or whose judge's answer could not be read, count as not told
 (scoring.held_to_the_mark) and are counted apart too, as are those the scoring rules leave out. Totals only: nothing
 of the held-out days is read or written. A pass of another part, one that stopped or scored nothing, one of code that
-was not committed, or one scored by other rules or judge's instructions than Karim approved is refused. A pass below
-the mark is recorded as it is: `briefings on` refuses it. Free, and it calls nothing.
+was not committed, one scored by other rules or judge's instructions than Karim approved, or one that names no
+development pass that ran on the same code (run.tested_code) is refused. A pass below the mark is recorded as it is: `briefings on` refuses it. Free, and it calls nothing.
 """
 
 import argparse
@@ -39,11 +39,13 @@ def record_of(folder):
     rules, instructions = manifest["scoring_rules_version"], manifest["judge"]["prompt_version"]
     if other := unapproved(rules, instructions):
         raise Refused(f"{folder.name} was scored by {' and by '.join(other)}")
+    if not (rests_on := manifest.get("development_pass")):
+        raise Refused(f"{folder.name} does not name the development pass whose code it ran on")
     coverage, own = scores["nightly_source_coverage"], scores["runs"]["archive"]["recall"]["own"]
     told, of = held_to_the_mark(own)
     return {"format": FORMAT, "result": manifest["result"], "repeat_of": manifest["repeat_of"],
             "made_at": manifest["made_at"],
-            "commit": manifest["commit"], "model": manifest["model"], "reference": manifest["reference"]["fingerprint"],
+            "commit": manifest["commit"], "development_pass": rests_on, "model": manifest["model"], "reference": manifest["reference"]["fingerprint"],
             "scoring_rules": rules, "judge_instructions": instructions,
             "nightly_sources": manifest["production_sources"],
             "coverage": {"held": coverage["held"], "of": coverage["of"]},

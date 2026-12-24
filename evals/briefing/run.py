@@ -15,7 +15,9 @@ The runner refuses, before anything is paid for:
 - a list that differs from its recorded fingerprint (reference.ReferenceChanged);
 - a list nobody has checked (its `checked` entry in versions.json is empty);
 - held-out and older days until the design is frozen at a commit: `frozen.json` beside the lists names the commit, and
-  the briefing, research, retrieval and scoring code must be the same now, committed or not;
+  the code (DESIGN) must be the same now, committed or not;
+- held-out and older days until a complete development pass has run on that same code, with the same judge
+  (tested_code): the scoring rules' version is a digest of their words, which code can change the meaning of;
 - a model other than the one the days were chosen for, which `model.json` names;
 - an archive older than ARCHIVE_VERSION, which lacks the EIA values table the replay reads.
 
@@ -41,6 +43,7 @@ from scripts.briefing import checking, money, picking, writing
 from scripts.briefing import research as briefing_research
 from scripts.briefing.night import DRAFTS, BriefingFailed, Models, make_briefing
 from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.deploy.briefing_ready import unapproved
 from scripts.ingestion.availability import UNKNOWN, document_at
 from scripts.retrieval.corpus import SearchFilters
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
@@ -54,8 +57,11 @@ from .report import report
 NIGHTLY = frozenset(DAILY_SOURCES) - frozenset(PAUSED_SOURCES)
 RUN_KINDS = ("archive", "production")
 FROZEN = "frozen.json"
-# The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
-DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
+# The code a result depends on: it must not differ from the frozen commit when held-out or older days run. The scorer
+# loads most of the repository's code (a story's level is worked out in scripts/ingestion), so it is all of it: once
+# other work has moved on, run the final test in a checkout of the frozen commit.
+NIGHT_CODE = ("api", "scripts", "uv.lock")
+DESIGN = ("evals", *NIGHT_CODE)
 # Where a pass's spending is saved as it goes, each call before it is sent: the true total, even for a pass killed
 # before result.json caught up with its last run.
 NIGHT = "night.json"  # what a run's night left beside its list and store, saved before the judge is asked
@@ -158,10 +164,10 @@ class Repo:
         """Files under `paths` that differ from `commit` now, committed or not, untracked ones included."""
         changed = self.git("diff", "--name-only", commit, "--", *paths).split()
         changed += self.git("ls-files", "--others", "--exclude-standard", "--", *paths).split()
-        # The lists, their versions and the frozen and model records are data, not design: approving a list after
-        # the freeze changes no code.
-        return sorted(path for path in set(changed) if not (path.startswith("evals/briefing/") and
-                                                             path.endswith(".json")))
+        # The lists, their versions, the frozen and model records and the final test's own record are data, not
+        # design: approving a list after the freeze changes no code.
+        return sorted(path for path in set(changed) if path != "scripts/deploy/briefing_test.json" and not (
+            path.startswith("evals/briefing/") and path.endswith(".json")))
 
 
 # Refusals
@@ -199,7 +205,53 @@ def frozen_design(folder, repo):
         raise Refused(f"held-out and older days wait until the design is frozen at a commit ({FROZEN} names none)")
     commit = json.loads((folder / FROZEN).read_text())["commit"]
     if changed := repo.changes_since(commit):
-        raise Refused(f"the design was frozen at {commit[:12]}, and since then these changed: {', '.join(changed)}")
+        raise Refused(f"the design was frozen at {commit[:12]}, and since then these changed: {some(changed)}")
+
+
+def some(paths):
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+
+def tested_code(out, repo, *, model_name, judge_name):
+    """The development pass a held-out or older pass rests on, as {"result", "commit"}: the newest one in `out` that is
+    complete and ran on the code as it is now, or Refused. Nothing else would notice a change to the scoring code: the
+    rules' version is a digest of their words."""
+    why = []
+    for path in sorted(Path(out).glob("development-*/result.json"), reverse=True):
+        manifest = read_json(path) or {}
+        if not (problem := not_this_code(manifest, repo, model_name, judge_name)):
+            return {"result": path.parent.name, "commit": manifest["commit"]}
+        why.append(f"{path.parent.name} {problem}")
+    raise Refused(f"held-out and older days wait until a complete development pass in {out} has run on the code as it "
+                  f"is now: {why[0] if why else 'there is none'}")
+
+
+def not_this_code(manifest, repo, model_name, judge_name):
+    """Why a development pass's result is not one of this code, model and judge, or None if it is."""
+    runs = manifest.get("runs") or {}
+    if manifest.get("state") != "complete" or not 0 < runs.get("planned", 0) == runs.get("scored"):
+        return "is not a complete pass"
+    if changed := manifest["uncommitted_design_changes"]:
+        return f"scored code that was not committed: {some(changed)}"
+    used = (manifest["model"], manifest["judge"]["name"])
+    if used != (model_name, judge_name):
+        return f"was answered by {used[0]} and judged by {used[1]}, not {model_name} and {judge_name}"
+    if other := unapproved(manifest["scoring_rules_version"], manifest["judge"]["prompt_version"]):
+        return f"was scored by {' and by '.join(other)}"
+    return moved_on(repo, [manifest["commit"]], DESIGN) or moved_on(
+        repo, (manifest.get("nights_from") or {}).get("commits", ()), NIGHT_CODE)
+
+
+def moved_on(repo, commits, paths):
+    """What changed under `paths` since the first of these commits that differs from the code now, or None."""
+    for commit in commits:
+        try:
+            changed = repo.changes_since(commit, paths)
+        except subprocess.CalledProcessError:
+            return f"ran at {commit[:12]}, a commit this checkout does not hold"
+        if changed:
+            return f"ran at {commit[:12]}, and since then these changed: {some(changed)}"
+    return None
 
 
 # One run of one day
@@ -541,8 +593,13 @@ class SavedNights:
         shutil.copytree(run_store(self.folder / "days", cutoff, kind).parent, Path(folder) / cutoff / kind,
                         ignore=shutil.ignore_patterns("day.json"))
 
+    @property
+    def commits(self):
+        """Every commit its nights were made at: it may have taken some from a result before it."""
+        return sorted({self.manifest["commit"], *(self.manifest.get("nights_from") or {}).get("commits", ())})
+
     def record(self):
-        return {"result": self.folder.name, "commit": self.manifest["commit"],
+        return {"result": self.folder.name, "commit": self.manifest["commit"], "commits": self.commits,
                 "runs": [f"{day} {kind}" for day, kind in sorted(self.runs)]}
 
 
@@ -552,7 +609,8 @@ def saved_nights(folder, part, days, *, model_name, repo, nightly=NIGHTLY):
     model version, nor one the provider or a failed rerank cost anything, which is made again. The nightly sources
     must be the ones its production runs were offered, since coverage and recall are counted over them. While any night is
     still to be made, the code and settings the saved ones were made with must be the same now, or one result would
-    mix two briefings; when none is, they are graded as they are and the result names the commit they came from."""
+    mix two briefings; when none is, they are graded as they are and the result names the commit they came from.
+    Held-out and older nights must all have been made by the code as it is now."""
     folder = Path(folder)
     manifest = read_json(folder / "result.json")
     if manifest is None:
@@ -574,7 +632,10 @@ def saved_nights(folder, part, days, *, model_name, repo, nightly=NIGHTLY):
         if changed:
             raise Refused(f"{len(wanted) - len(runs)} nights are still to be made, and since {folder.name} the "
                           f"briefing changed: {', '.join(changed)}")
-    return SavedNights(folder, manifest, runs)
+    saved = SavedNights(folder, manifest, runs)
+    if part != "development" and (why := moved_on(repo, saved.commits, NIGHT_CODE)):
+        raise Refused(f"{folder.name} {why}")
+    return saved
 
 
 def whole_night(folder, cutoff, kind):
@@ -622,6 +683,10 @@ def version_note(out, part, reported):
             "it with.")
 
 
+def judge_named(judge):
+    return getattr(judge, "name", type(judge).__name__)
+
+
 def configuration(models, judge, nightly, repo):
     return {
         "model": models.name, "priced_as": models.priced_as,
@@ -631,7 +696,7 @@ def configuration(models, judge, nightly, repo):
                       "max_per_document": MAX_PER_DOCUMENT},
         "scoring_rules": scoring.RULES, "scoring_rules_version": scoring.RULES_VERSION,
         "thresholds": scoring.THRESHOLDS,
-        "judge": {"name": getattr(judge, "name", type(judge).__name__), "prompt_version": judging.PROMPT_VERSION,
+        "judge": {"name": judge_named(judge), "prompt_version": judging.PROMPT_VERSION,
                   "instructions": judging.INSTRUCTIONS},
         "production_sources": sorted(nightly),
         "commit": repo.head(), "uncommitted_design_changes": repo.changes_since("HEAD"),
@@ -660,6 +725,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
         raise Refused(f"the {part} list holds no day")
+    rests_on = None if part == "development" else tested_code(out, repo, model_name=model_name,
+                                                              judge_name=judge_named(judge))
     recent_archive(archive)
     sources = {"archive": archive_sources(archive), "production": set(nightly)}
     withheld = {"archive": frozenset(), "production": withheld_from(nightly, archive, corpus)}
@@ -675,7 +742,8 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     # What every save of this pass's result.json, scores.json and report shares.
     saving = {"part": part, "days": days, "version": version, "result": result, "earlier": earlier,
               "configured": configuration(models, judge, nightly, repo), "sources": sources, "withheld": withheld,
-              "nightly": nightly, "planned": len(runs), "guard": guard, "out": out, "saved": saved}
+              "nightly": nightly, "planned": len(runs), "guard": guard, "out": out, "saved": saved,
+              "rests_on": rests_on}
     results, stopped, provider_runs = [], None, 0
     for day, kind, each in runs:
         taken = saved is not None and (day["cutoff"], kind) in saved.runs
@@ -730,7 +798,7 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
 
 
 def save_result(results, stopped, state, *, part, days, version, result, earlier, configured, sources, withheld,
-                nightly, planned, guard, out, saved=None):
+                nightly, planned, guard, out, saved=None, rests_on=None):
     """Write result.json, scores.json and the report for the runs scored so far. `state` is "in progress" (saved after
     each run), "stopped" or "complete"; the report of any but a complete pass says its figures cover only those runs."""
     scores = scoring.part_scores(part, days, results, nightly)
@@ -744,6 +812,7 @@ def save_result(results, stopped, state, *, part, days, version, result, earlier
         # Nights taken from an earlier result keep the settings they were made with.
         **({key: saved.manifest[key] for key in NIGHT_CONFIGURATION} if saved else {}),
         "nights_from": saved.record() if saved else None,
+        "development_pass": rests_on,
         "response_models": {"research": response_models or "not recorded", "picking": NOT_RECORDED,
                             "writing": NOT_RECORDED, "checking": NOT_RECORDED},
         "archive_sources": sorted(sources["archive"]),

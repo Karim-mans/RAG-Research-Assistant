@@ -21,7 +21,7 @@ that could take the pass past it; the pass then stops and saves what it scored. 
 their total) and stops before anything is called. A lower `--most` is allowed down to one night and the judge's most;
 the pass then stops before any night that could take it past the cap. One pass runs at a time: it holds the archive's
 writer lock, and is refused if another run holds it. The part's refusals (an unchecked list,
-held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
+held-out and older days before the design is frozen or before a complete development pass has run on the same code, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
 
@@ -47,7 +47,7 @@ from scripts.ingestion.storage import ROOT
 from scripts.retrieval.keyword import ARCHIVE
 
 from .reference import HERE, PARTS, ReferenceChanged
-from .run import Refused, Repo, score_part
+from .run import Refused, Repo, score_part, some, tested_code
 
 LISTS = HERE  # the test lists and their records
 RESULTS = ROOT / "data" / "briefing-eval"
@@ -93,11 +93,16 @@ def paid_pass(args):
                   f"{counted['full']['passages']:,} full and {counted['public']['passages']:,} public passages)")
         most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo,
                                         earlier=args.earlier)
+        if args.part != "development" and args.judge_model:
+            rests_on = tested_code(out, repo, model_name=paid.ANSWER_MODEL, judge_name=args.judge_model)
+            print(f"It runs on the code of {rests_on['result']}, at commit {rests_on['commit'][:12]}.")
     except (Refused, ReferenceChanged) as refused:
         print(f"{args.part}: refused: {refused}. Nothing was called.")
         return 2
     for line in spend_lines(args.part, most, args.judge_model):
         print(line)
+    if changed := repo.changes_since("HEAD"):
+        print(f"  Not committed: {some(changed)}. The final test cannot rest on a pass of code that was not committed.")
     missing = [flag for flag, given in (("--judge-model MODEL", args.judge_model), ("--most USD", args.most),
                                         ("--yes", args.yes)) if not given]
     if missing:
