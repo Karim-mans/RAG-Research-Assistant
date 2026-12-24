@@ -114,9 +114,9 @@ class SpendRecord:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             steps = list(saved["steps"])
             for step in steps:
-                cost = () if step.get("cost") is None else (step["cost"],)
+                stage, cost = step["stage"], () if step.get("cost") is None else (step["cost"],)
                 if not all(map(is_amount, (step["most"], *cost, *(step.get("metered") or {}).values()))):
-                    raise ValueError(f"no sum of money in the {step['stage']} step")
+                    raise ValueError(f"no sum of money in the {stage} step")
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:  # unknown spend must not read as none
             self.unreadable = f"{self.path} cannot be read ({type(error).__name__}), so the whole cap counts as spent"
             return self

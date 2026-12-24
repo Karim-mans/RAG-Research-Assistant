@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from scripts.deploy.briefing_ready import PASS_MARK, PASS_MARK_SET
+from scripts.deploy.briefing_ready import PASS_MARK, PASS_MARK_SET, completed
 
 from .causes import CAUSES, UNCHECKED_STEPS
 from .scoring import held_to_the_mark
@@ -54,7 +54,7 @@ def levels(counts):
 
 def report(scores, manifest):
     lines = [f"# Briefing test days: {scores['part']}", "",
-             f"Result `{manifest['result']}`" + (f", a repeat of {', '.join(manifest['repeat_of'])}"
+             f"Result `{manifest['result']}`" + (f", a repeat of {', '.join(manifest['repeat_of'])}, which never counts for publishing"
                                                  if manifest["repeat_of"] else "") + ".",
              f"Reference version {manifest['reference']['version']}, fingerprint {manifest['reference']['fingerprint']}.",
              f"Commit {manifest['commit']}; model {manifest['model']}; judge {manifest['judge']['name']} "
@@ -69,7 +69,8 @@ def report(scores, manifest):
         lines[2:2] = [f"**Model version:** {note}", ""]
     if taken := manifest.get("nights_from"):
         lines += [f"{len(taken['runs'])} of these nights were made and paid for in {taken['result']}, at commit "
-                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then.", ""]
+                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then. "
+                  + completed(taken) + ".", ""]
     runs = manifest["runs"]
     if stopped := manifest.get("stopped"):
         when = STOPPED_WHEN.get(stopped["when"], stopped["when"])

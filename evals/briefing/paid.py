@@ -145,13 +145,14 @@ class Versions:
     judge is another model: any name, but one for the whole pass."""
 
     def __init__(self, expected):
-        self.expected, self.seen, self.stop, self.lock = expected, {"briefing": [], "judge": []}, None, Lock()
+        self.expected, self.seen, self.lock = expected, {"briefing": [], "judge": []}, Lock()
+        self.stop = self.changed = None  # why the pass must stop, and whose version it was: "briefing" or "judge"
 
     def briefing(self, reported):
         self.note("briefing", reported)
         if not re.fullmatch(rf"{re.escape(self.expected)}(-\d{{4}}-\d{{2}}-\d{{2}})?", str(reported)):
-            self.stopping(f"a briefing reply reported {reported}, which is neither {self.expected} nor a dated "
-                          f"snapshot of it")
+            self.stopping("briefing", f"a briefing reply reported {reported}, which is neither {self.expected} nor a "
+                                      f"dated snapshot of it")
 
     def judge(self, reported):
         self.note("judge", reported)
@@ -163,12 +164,13 @@ class Versions:
             seen = list(self.seen[who])
         if len(seen) > 1:
             name = "briefing model" if who == "briefing" else "judge's model"
-            self.stopping(f"the {name} changed partway through the pass: its replies reported "
-                          f"{', then '.join(map(str, seen))}")
+            self.stopping(who, f"the {name} changed partway through the pass: its replies reported "
+                               f"{', then '.join(map(str, seen))}")
 
-    def stopping(self, why):
+    def stopping(self, who, why):
         with self.lock:
-            self.stop = self.stop or why  # the first reason stands
+            if not self.stop:  # the first reason stands
+                self.stop, self.changed = why, who
 
     def record(self):
         """The version of each (the first reply's), and every one seen."""
@@ -534,11 +536,12 @@ def most_it_could_spend(part, *, judge_model, folder=HERE, repo, earlier=None, n
     are raised here. Every night counts at its whole $0.10: a restraint day's picking may still pick, and the night
     then goes on (quiet_result only reports it afterwards), and an empty day's list is known only once it is replayed,
     a list that is not quiet being briefed like any other. The judge counts at its most calls (judge_calls), each at
-    its most (judge_call_most); without `judge_model` it is not priced (None). `lowest` is the smallest `--most` a
+    its most (judge_call_most), even those whose answer is kept; without `judge_model` it is not priced (None). `lowest` is the smallest `--most` a
     pass may be given: one night and the judge's most. Nights taken from the result in `earlier` (run.saved_nights,
     given back as `saved`) cost nothing again."""
-    days, _ = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
-    saved = saved_nights(earlier, part, days, model_name=ANSWER_MODEL, repo=repo, nightly=nightly) if earlier else None
+    days, version = load_part(part, folder, model_name=ANSWER_MODEL, repo=repo)
+    saved = saved_nights(earlier, part, days, model_name=ANSWER_MODEL, repo=repo, nightly=nightly,
+                         fingerprint=version["fingerprint"]) if earlier else None
     runs, calls = len(days) * len(RUN_KINDS), judge_calls(days)
     to_make = runs - (len(saved.runs) if saved else 0)
     nights = to_make * money.CAP
@@ -562,7 +565,8 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
     under data/ (separate_folder), then unless its pieces belong to the archive (matching_folder), and the corpus is
     always the one beside it. With `earlier` (--from), a result folder, the nights saved in it that may be taken
     (run.saved_nights) are graded again instead of being made and paid for again, and only the others are made, by the
-    model version that made those."""
+    model version that made those; the judge is asked only for the answers it has not given readably (kept.py), and
+    must still be the version that gave the others."""
     archive = Path(archive)
     set_escalation_model(None)  # every night answers with model.json's model alone, whatever .env says
     if separate:
@@ -574,8 +578,12 @@ def score_paid(part, *, judge_model, most, out, repo, folder=HERE, archive=ARCHI
         planned = most_it_could_spend(part, judge_model=judge_model, folder=folder, repo=repo, earlier=earlier,
                                       nightly=nightly)
         saved = planned["saved"]
-        if saved and (made_by := (saved.manifest.get("reported_versions") or {}).get("briefing")):
-            versions.briefing(made_by)
+        if saved:
+            before, judged = saved.manifest.get("reported_versions") or {}, saved.manifest["judge"]
+            if made_by := before.get("briefing"):
+                versions.briefing(made_by)
+            if (judged["name"], judged["prompt_version"]) == (judge_model, judging.PROMPT_VERSION) and before.get("judge"):
+                versions.judge(before["judge"])
         guard = PassGuard(most, planned["judge"], versions)
         if planned["to_make"]:
             try:

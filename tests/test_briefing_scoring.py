@@ -1158,10 +1158,14 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed)["response"], 1)
 
 class FakeRepo:
-    """A checkout whose files differ by `changed` from every commit, and by `since[commit]` from that one."""
+    """A checkout whose files differ by `changed` from every commit, and by `since[commit]` from that one; `git` is the
+    folder its worktrees share."""
 
-    def __init__(self, changed=()):
-        self.changed, self.since, self.at = list(changed), {}, "c0ffee"
+    def __init__(self, git, changed=()):
+        self.git, self.changed, self.since, self.at = git, list(changed), {}, "c0ffee"
+
+    def shared(self):
+        return self.git
 
     def head(self):
         return self.at
@@ -1193,8 +1197,13 @@ class RunnerTests(unittest.TestCase):
                          {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [],
                           "quiet_test": "empty"}])
         approve("development", "Karim", folder=self.days)
-        self.repo = FakeRepo()
+        self.repo = FakeRepo(self.root)
+        self.enterContext(unittest.mock.patch.object(briefing_ready, "TEST", self.root / "briefing_test.json"))
         self.made = []
+
+    def approve_judge(self, name=ScriptedJudge.name):
+        """The held-out days are scored by the approved judge model alone: here a fake."""
+        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", name))
 
     def write_days(self, development, model="fake-model", held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
                                                  "quiet_test": "empty"},)):
@@ -1447,6 +1456,9 @@ class RunnerTests(unittest.TestCase):
             self.score("held_out")
         self.repo.changed = []
         self.score()
+        with self.assertRaisesRegex(Refused, "the judge model scripted fake judge, not the approved gpt-6-luna"):
+            self.score("held_out")
+        self.approve_judge()
         first = self.score("held_out")
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
@@ -1454,6 +1466,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_held_out_days_wait_for_a_complete_development_pass_of_the_same_code_and_judge(self):
         """The rules' version is a digest of their words: a change to entry_level, say, leaves it as it was."""
+        self.approve_judge()
         approve("held_out", "Karim", folder=self.days)
         (self.days / "frozen.json").write_text(json.dumps({"commit": "f00d"}))
         with self.assertRaisesRegex(Refused, "there is none"):
@@ -1491,6 +1504,7 @@ class RunnerTests(unittest.TestCase):
     def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
                 "items": [an_entry(), {**an_entry(held=False), "id": "elsewhere"}]}
+        self.approve_judge()
         self.write_days([], held_out=[news])
         approve("held_out", "Karim", folder=self.days)
         approve("development", "Karim", folder=self.days)
@@ -1516,8 +1530,9 @@ class RunnerTests(unittest.TestCase):
                           {"required_stories": 0.8, "set_on": "2026-12-24"}))
         self.assertEqual(saved["repeat_of"], [])
         self.assertEqual(saved["development_pass"], {"result": development.name, "commit": "c0ffee"})
-        self.assertEqual((saved["scoring_rules"], saved["judge_instructions"]),
-                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
+        self.assertEqual((saved["scoring_rules"], saved["judge_instructions"], saved["judge_model"]),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION, ScriptedJudge.name))
+        self.assertIsNone(saved["nights_from"])
         self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these, with any lost or "
                       "unreadable counted as missed: met (1 of 1)", (result / "report.md").read_text())
         self.assertNotIn("elsewhere", record.read_text())  # totals only, no story of the held-out days
@@ -1531,6 +1546,9 @@ class RunnerTests(unittest.TestCase):
                              ({"scoring_rules_version": "0123456789abcdef"}, "scoring rules 0123456789abcdef"),
                              ({"judge": {**manifest["judge"], "prompt_version": "0123456789abcdef"}},
                               "judge's instructions 0123456789abcdef"),
+                             ({"judge": {**manifest["judge"], "name": "gpt-6-sol"}},
+                              "the judge model gpt-6-sol, not the approved"),
+                             ({"repeat_of": ["held_out-1"]}, "repeats held_out-1, and only the first final test counts"),
                              ({"uncommitted_design_changes": ["scripts/briefing/writing.py"]}, "not committed")):
             with self.subTest(why):
                 (result / "result.json").write_text(json.dumps({**manifest, **changed}))
@@ -1995,8 +2013,9 @@ class SavedNightsTests(unittest.TestCase):
 
     def saved(self, folder, **changed):
         days = json.loads((self.days / "development.json").read_text())["days"]
-        return saved_nights(folder, "development", days, **{"model_name": "fake-model", "repo": self.repo,
-                                                            "nightly": NIGHTLY_IN_TESTS, **changed})
+        return saved_nights(folder, "development", days, **{
+            "model_name": "fake-model", "repo": self.repo, "nightly": NIGHTLY_IN_TESTS,
+            "fingerprint": reference.current_version(self.days)["fingerprint"], **changed})
 
     def test_the_night_a_failed_judge_call_left_ungraded_is_taken_and_only_the_others_are_made(self):
         whole = self.score()
@@ -2012,8 +2031,10 @@ class SavedNightsTests(unittest.TestCase):
         self.assertEqual([call.args[0]["day"] for call in made.call_args_list], ["2026-06-17", "2026-06-17"])
         manifest = json.loads((finished / "result.json").read_text())
         self.assertEqual((manifest["state"], manifest["runs"]), ("complete", {"scored": 6, "planned": 6}))
-        self.assertEqual(manifest["nights_from"], {"result": stopped.name, "commit": "c0ffee", "commits": ["c0ffee"], "runs": [
-            "2026-06-16 archive", "2026-06-16 production"]})
+        self.assertEqual(manifest["nights_from"], {
+            "result": stopped.name, "commit": "c0ffee", "results": [stopped.name], "commits": ["c0ffee"],
+            "runs": ["2026-06-16 archive", "2026-06-16 production"],
+            "nights_made_again": 0, "nights_made_later": 4, "answers_asked_again": 0})
         self.assertEqual(self.recall_and_errors(finished), self.recall_and_errors(whole))
         report = (finished / "report.md").read_text()
         self.assertIn(f"2 of these nights were made and paid for in {stopped.name}, at commit c0ffee", report)
@@ -2033,7 +2054,8 @@ class SavedNightsTests(unittest.TestCase):
             "reranking": {"searches": 3, "failed": 1, "errors": ["503"]}}))
         manifest = json.loads((whole / "result.json").read_text())
         (whole / "result.json").write_text(json.dumps(manifest | {"stopped": {
-            "day": "2026-06-18", "run": "production", "when": "after", "why": "another version"}}))
+            "day": "2026-06-18", "run": "production", "when": "after", "why": "another version",
+            "changed": "briefing"}}))
         (whole / "days/2026-06-17/archive/night.json").unlink()  # killed in its night
         self.assertEqual(self.saved(whole).runs, {("2026-06-16", "production"), ("2026-06-17", "production"),
                                                   ("2026-06-18", "archive")})
@@ -2946,7 +2968,8 @@ class PaidCommandTests(unittest.TestCase):
         argv = ("development", "--judge-model", "gpt-6-luna", "--from", str(made))
         code, printed = self.run_main(*argv)
         self.assertEqual(code, 2)
-        self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again.", printed)
+        self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again; the "
+                      "judge is asked only for what it has not answered readably", printed)
         self.assertIn("Nights: at most $0.00 (0 nights at $0.10;", printed)
         self.assertIn("down to $0.04 (the judge's most)", printed)
         code, _ = self.run_main(*argv, "--most", "0.04", "--yes")
@@ -2954,6 +2977,31 @@ class PaidCommandTests(unittest.TestCase):
         code, printed = self.run_main("development", "--from", str(self.root / "nowhere"))
         self.assertEqual(code, 2)
         self.assertIn("refused: there is no result to take nights from", printed)
+
+    def test_a_held_out_dry_run_says_whether_the_pass_would_count_and_refuses_another_judge(self):
+        self.write_days([self.news], model="gpt-6-luna", held_out=[self.news])
+        for part in ("development", "held_out"):
+            approve(part, "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.enterContext(unittest.mock.patch("evals.briefing.score.Repo", lambda root: self.repo))
+        self.models = lambda *args: replace(RunnerTests.models(self, *args), name="gpt-6-luna")
+        luna = ScriptedJudge()
+        luna.name = "gpt-6-luna"
+        RunnerTests.score(self, model_name="gpt-6-luna", judge=luna)
+        argv = ("held_out", "--out", str(self.out), "--judge-model")
+        _, printed = self.run_main(*argv, "gpt-6-luna")
+        self.assertIn("It is the final test, which counts once", printed)
+        with unittest.mock.patch.dict("scripts.daily.spend.PRICES", {"gpt-6-sol": (1.0, 5.0)}):
+            code, printed = self.run_main(*argv, "gpt-6-sol", "--most", "9", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("refused: held-out and older days would be scored by the judge model gpt-6-sol, not the approved "
+                      "gpt-6-luna", printed)
+        first = RunnerTests.score(self, "held_out", model_name="gpt-6-luna", judge=luna, nightly=NIGHTLY)
+        _, printed = self.run_main(*argv, "gpt-6-luna")
+        self.assertIn(f"It would NOT count: the final test counts once, and this would repeat {first.name}", printed)
+        _, printed = self.run_main(*argv, "gpt-6-luna", "--from", str(first))
+        self.assertIn(f"It completes the final test begun in {first.name}, and counts.", printed)
+        self.paid.assert_not_called()
 
     def test_without_archive_the_pass_is_unchanged(self):
         self.paid.return_value = self.root
@@ -3285,6 +3333,16 @@ class FrozenDesignTests(unittest.TestCase):
         self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py",
                                                       "scripts/ingestion/availability.py"])
         self.assertEqual(repo.changes_since(frozen, NIGHT_CODE), ["scripts/ingestion/availability.py"])
+
+    def test_every_worktree_of_a_checkout_shares_the_folder_the_final_tests_are_listed_in(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        main_checkout, worktree = Repo(root / "main"), Repo(root / "other")
+        main_checkout.root.mkdir()
+        main_checkout.git("init", "-q")
+        main_checkout.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty")
+        main_checkout.git("worktree", "add", "-q", "--detach", str(worktree.root))
+        self.assertEqual(worktree.shared(), main_checkout.shared())
+        self.assertEqual(worktree.shared(), root / "main/.git")
 
 
 if __name__ == "__main__":
