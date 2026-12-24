@@ -135,6 +135,20 @@ test("closing the viewer returns focus to the citation's button", async () => {
   expect(screen.getByRole("button", { name: "Show in passage" })).toHaveFocus();
 });
 
+test("Tab stays inside the viewer, in both directions", async () => {
+  const { viewer } = await open("rose 5 percent", "Stocks rose 5 percent.");
+  const [close, source] = [within(viewer).getByRole("button", { name: "Close" }), within(viewer).getByRole("link", { name: /Storage report/ })];
+  expect(close).toHaveFocus();
+  for (const [shift, reached] of [[false, source], [false, close], [true, source], [true, close]] as const) {
+    await userEvent.tab({ shift });
+    expect(reached).toHaveFocus();
+  }
+  // From the passage's own text, where a click leaves no control focused.
+  close.blur();
+  await userEvent.tab();
+  expect(close).toHaveFocus();
+});
+
 const TABLE = ["Month / Price | Change", "January / 3.52 | Change / -2%", "February / 3.61 | Change / 3%"];
 
 test("a cited table row is shown inside its whole table with the row marked", async () => {

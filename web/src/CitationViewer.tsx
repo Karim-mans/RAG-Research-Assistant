@@ -15,6 +15,7 @@ type ViewerProps = { citation: Citation; onClose: () => void } & (
 );
 export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  const dialog = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -35,7 +36,16 @@ export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) 
     // Focus moves into the dialog on opening and back to what opened it (the citation's button) on closing.
     const opener = document.activeElement as HTMLElement | null;
     close.current?.focus();
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && closing.current();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closing.current();
+      if (event.key !== "Tab") return;
+      // The page behind is still there, and on a phone out of sight: Tab goes round the dialog's own controls.
+      event.preventDefault();
+      const stops = [...dialog.current!.querySelectorAll<HTMLElement>("button, a[href]")];
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const next = event.shiftKey ? (at > 0 ? at : stops.length) - 1 : (at + 1) % stops.length;
+      stops[next].focus();
+    };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
@@ -47,7 +57,7 @@ export function CitationViewer({ askId, citation, onClose, load }: ViewerProps) 
   const source = loaded.status === "found" ? loaded.passage : citation;
   return (
     <div className="viewer-backdrop" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Cited passage" className="viewer" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Cited passage" className="viewer" onClick={(e) => e.stopPropagation()}>
         <button type="button" ref={close} className="viewer-close" onClick={onClose}>Close</button>
         <p className="viewer-source">
           <span className="publisher">{source.publisher ?? "Unknown publisher"}</span>
