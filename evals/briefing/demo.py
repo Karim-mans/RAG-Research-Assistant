@@ -28,11 +28,12 @@ def new_archive(path):
 
 
 def save_copy(archive, snapshot_id, source, document_id, published_on, retrieved_at, paragraphs, *, title=None,
-              url=None, updated_at=None, notices=None, document_type="article"):
-    """One saved copy of a document, as a collector saves it."""
+              url=None, updated_at=None, notices=None, document_type="article", **more):
+    """One saved copy of a document, as a collector saves it. `more` are fields only some publishers' documents have,
+    such as an outlet's `links` and `source_labels`."""
     doc = {"source": source, "title": title or f"Document {document_id}", "url": url or f"https://example.org/{document_id}",
            "published_on": published_on, "paragraphs": list(paragraphs),
-           "metadata": {"document_id": document_id, "document_type": document_type, "updated_at": updated_at}}
+           "metadata": {"document_id": document_id, "document_type": document_type, "updated_at": updated_at}, **more}
     if notices:
         doc["correction_notices"] = [{"date_as_displayed": when, "text": text} for when, text in notices]
     digest = hashlib.sha256(json.dumps(paragraphs).encode()).hexdigest()

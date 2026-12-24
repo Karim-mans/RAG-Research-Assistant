@@ -25,7 +25,7 @@ from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
-from scripts.briefing import money
+from scripts.briefing import money, picking
 from scripts.retrieval.rerank import MissingKeyError
 from evals.briefing.run import (MODEL_STAGES, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
                                 reranking_stop, score_part)
@@ -147,6 +147,47 @@ class ReplayTests(unittest.TestCase):
     def test_a_value_first_seen_on_an_earlier_day_is_not_news_any_more(self):
         save_value(self.archive, "NGHHUUS", "2026-06-12", 3.0, "2026-06-13T12:00:00+00:00")
         self.assertEqual((self.listing()["figures"], self.listing()["state"]), ([], "quiet"))
+
+    def test_the_picking_call_sees_a_days_document_as_a_real_night_names_it(self):
+        save_copy(self.archive, 1, "eia_steo", "eia_steo:mar26", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["Oil."],
+                  title="mar26.pdf", url="https://www.eia.gov/outlooks/steo/archives/mar26.pdf")
+        add_passages(self.corpus, 1, "eia_steo:mar26", ["Oil."])
+        [document] = picking.model_list(self.listing(sources=("eia_steo",)), {})[0]["documents"]
+        self.assertEqual((document["title"], document["publisher"]),
+                         ("Short-Term Energy Outlook, March 2026", "EIA · Short-Term Energy Outlook"))
+
+    def test_an_outlets_document_says_what_it_is_how_it_opens_and_which_release_of_the_day_it_reports(self):
+        release = "https://www.eia.gov/todayinenergy/detail.php?id=1"
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00", ["Peak."],
+                  title="Electricity peak demand sets records in June", url=release)
+        save_copy(self.archive, 2, "clew", "clew:a", DAY.isoformat(), "2026-06-16T20:00:00+00:00",
+                  ["Reuters", "Demand for power peaked."], title="US electricity demand sets June records",
+                  url="https://www.cleanenergywire.org/news/a", source_labels=["Reuters"],
+                  links=[{"label": "EIA", "url": release}])
+        for snapshot, document, source in ((1, "eia_news:1", "eia_news"), (2, "clew:a", "clew")):
+            add_passages(self.corpus, snapshot, document, ["Text."], source=source)
+        by_id = {each["id"]: each for each in self.listing()["documents"]}
+        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.OUTLET_FIELDS)}, {
+            "publisher": "Clean Energy Wire", "reporting": "relayed", "opening": "Reuters Demand for power peaked.",
+            "reports_on": "snapshot-1"})
+        self.assertNotIn("reporting", by_id["snapshot-1"])
+
+    def test_two_stories_of_one_roundup_stay_two_picks_as_on_a_real_night(self):
+        save_copy(self.archive, 1, "clew", "clew:brief", DAY.isoformat(), "2026-06-16T20:00:00+00:00",
+                  ["Reuters: EU approves offshore wind aid", "Eleven billion euros.", "Handelsblatt: Coal plant closes"],
+                  title="In brief | 16 June", url="https://www.cleanenergywire.org/news/brief-16-june-26",
+                  document_type="news_roundup",
+                  links=[{"label": "EU approves offshore wind aid", "url": "https://example.org/a"},
+                         {"label": "Coal plant closes", "url": "https://example.org/b"}])
+        add_passages(self.corpus, 1, "clew:brief", ["Text."], source="clew")
+        listing = self.listing()
+        payload, _ = picking.model_list(listing, {})
+        self.assertEqual(payload["documents"][0]["reporting"], "roundup")
+        self.assertIn("offshore wind aid", payload["documents"][0]["opening"])
+        accepted, _, merged = picking.checked_picks(
+            [{"development": name, "rests_on": ["snapshot-1"], "question": f"{name}?"} for name in ("Aid", "Coal")],
+            payload, listing)
+        self.assertEqual((len(accepted), merged), (2, []))
 
     def test_the_kinds_the_replay_cannot_build_are_named(self):
         self.assertIn("outlook_changes", self.listing()["limitations"])

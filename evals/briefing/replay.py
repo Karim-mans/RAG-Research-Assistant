@@ -11,6 +11,10 @@ This lists instead, for the run's sources:
 
 A day runs from midnight to midnight UTC, so the cutoff is the day's last second and searches stop at the day itself.
 
+A document is named as the nightly list names it: its publisher's name, a readable title, and for an outlet's report
+what kind it is, how it opens and which release of the day it reports on, or a roundup's stories `tells`
+(what_is_new.with_outlets), so the picking call sees of it what it would on a real night.
+
 Every offered entry carries its availability level (confirmed or estimated) in `levels`, by its list id. The level is
 kept beside the entry and not in it, because a figure entry is read back into a checked figure field by field
 (picking.figure_of). Unknown material is never offered: it is left out with the rule `availability_unknown`, as is a
@@ -31,12 +35,14 @@ from datetime import timedelta
 import json
 import sqlite3
 
-from scripts.briefing.what_is_new import entry
+from scripts.briefing.what_is_new import entry, with_outlets
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.ingestion.availability import (CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies,
                                             observations_at, superseded_editions)
 from scripts.rag_assistant.research_agent.utils.figures import ObservedFigure
 from scripts.sources.cpi import is_superseded
+from scripts.sources.registry import briefing_outlets, briefing_publishers, sources as registered
+from scripts.sources.steo import readable_title
 
 FORMAT = "briefing-night/1"
 VALUES_OF = timedelta(days=7)  # a value of the week up to the day is still news on the day
@@ -47,7 +53,8 @@ LIMITATIONS = {
                        "they were staged), so an outlook change is never on a replayed list",
     "moves": "the replay lists values but not the day's and week's moves the nightly list works out from them",
     "list_rules": "the nightly list's own rules on official publishers and on documents collected late are not "
-                  "applied: every document a run source dated on the day is offered",
+                  "applied: every document a run source dated on the day is offered, an outlet's report of a release "
+                  "of an earlier day included, which a real night leaves out once a briefing has listed the release",
     "later_copies": "only documents dated on the day are searched as they were that day: an older document corrected "
                     "after the day is read at its later copy",
     "value_labels": "values come from the nightly run's own feeds (those on hold left out) and are named by their API "
@@ -86,6 +93,7 @@ def replay_list(db, corpus, day, sources, *, version):
         else:
             documents.append(item)
             levels[item["id"]] = level
+    documents = as_the_night_lists(db, documents)
     if "eia_api" in sources:
         for item, level in day_values(db, day):
             if level == UNKNOWN:
@@ -100,6 +108,17 @@ def replay_list(db, corpus, day, sources, *, version):
             "state": "listed" if documents or figures else "quiet", "documents": documents, "figures": figures,
             "outlook_changes": [], "left_out": left, "levels": levels, "sources": sorted(sources),
             "limitations": LIMITATIONS}
+
+
+def as_the_night_lists(db, documents):
+    """The day's documents with what the nightly list says of an outlet's (what_is_new.with_outlets), newest id first
+    as there. Only releases of the day can be tied to: no earlier briefing exists here to have listed one."""
+    journalism = briefing_outlets()
+    groups = {(item["source_id"], item["document_id"]): [{"id": item["snapshot_id"], "url": item["url"],
+                                                          "title": item["title"], "published_on": item["published_on"]}]
+              for item in documents}
+    listed, _ = with_outlets(db, documents, groups, journalism, briefing_publishers() - journalism, frozenset())
+    return sorted(listed, key=lambda item: (item["published_on"], item["id"]), reverse=True)
 
 
 def copies_of(db, document_id):
@@ -136,6 +155,7 @@ def searchable_snapshots(corpus):
 
 def day_documents(db, day, sources, searchable):
     """(entry, level, rule that leaves it out or None) for each document dated on the day."""
+    names = {each["id"]: each["publisher"] for each in registered()}
     found = db.execute("SELECT DISTINCT document_id, source_id FROM document_metadata WHERE published_on = ? "
                        "ORDER BY document_id", (day.isoformat(),)).fetchall()
     for document_id, source in found:
@@ -147,14 +167,15 @@ def day_documents(db, day, sources, searchable):
         copy = next((copy for copy in copies_of(db, document_id) if copy["id"] == snapshot), None)
         if copy is None:
             yield {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
-                   "document_id": document_id, "publisher": source, "title": None, "url": None,
+                   "document_id": document_id, "publisher": names.get(source, source), "title": None, "url": None,
                    "published_on": day.isoformat(), "collected_at": None, "class": None}, available["availability"], \
                 "copy_missing"
             continue
         doc = json.loads(db.execute("SELECT document_json FROM snapshots WHERE id = ?", (snapshot,)).fetchone()[0])
         item = {"id": f"snapshot-{snapshot}", "kind": "document", "snapshot_id": snapshot, "source_id": source,
-                "document_id": document_id, "publisher": source, "title": doc.get("title"), "url": doc.get("url"),
-                "published_on": doc.get("published_on"), "collected_at": copy["retrieved_at"],
+                "document_id": document_id, "publisher": names.get(source, source),
+                "title": readable_title(source, doc["title"]) if doc.get("title") else None, "url": doc.get("url"),
+                "published_on": doc.get("published_on") or day.isoformat(), "collected_at": copy["retrieved_at"],
                 "class": "revised" if copy["changed"] else "new"}
         level = available["availability"]
         # Superseded by the document's own newest address, not the offered copy's: a replaced edition offered under
