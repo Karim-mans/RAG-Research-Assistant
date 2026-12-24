@@ -2,7 +2,8 @@
 
 On the Mac: pack --archive data/public.sqlite3 --collection NAME --store DIR. Where the app runs:
 install VERSION --store DIR --root DIR; rollback --root DIR; switch VERSION --root DIR; status --root DIR;
-prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous;
+prune --root DIR, once the app has restarted on the current bundle, deletes all but current and previous, or, with
+--rollback-to VERSION, all but current and that one;
 publish --root DIR --public DIR writes the served bundle's public files, without the data series that may not be shown,
 to where the web server reads them, and does the same for the publications kept; install, switch and
 rollback do so too where RAG_API_PUBLIC_DIR names that folder, as it does in the API's container.
@@ -69,6 +70,7 @@ def main(argv=None):
     rollback = actions.add_parser("rollback", help="Serve the previous bundle again")
     status = actions.add_parser("status", help="Show the current and previous bundles")
     prune = actions.add_parser("prune", help="Delete bundles other than current and previous (after the app restarts)")
+    prune.add_argument("--rollback-to", metavar="VERSION", help="Keep this bundle, if installed, as the previous one")
     series = actions.add_parser("series", help="Take data series off the site, or put them back")
     series.add_argument("state", choices=("off", "on", "status"))
     series.add_argument("ids", nargs="*", metavar="ID", help="Series IDs, as `series status` lists them")
@@ -143,7 +145,7 @@ def main(argv=None):
             bundle.rollback(args.root)
             print(f"Rolled back; serving {bundle.status(args.root)['current']}.")
         elif args.action == "prune":
-            removed = bundle.prune(args.root)
+            removed = bundle.prune(args.root, rollback_to=args.rollback_to)
             print(f"Deleted {', '.join(removed)}." if removed else "Nothing to delete.")
         elif args.action == "status":
             print("\n".join(f"{name}: {version or 'none'}" for name, version in bundle.status(args.root).items()))

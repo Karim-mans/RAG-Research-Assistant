@@ -80,6 +80,7 @@ from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_c
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
 from scripts.daily.measure import machine, measured
+from scripts.daily.quiet import quiet
 from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
@@ -246,6 +247,8 @@ class Steps:
                 continue
             self.checked_at = timestamp()
             self.added[source] = {"documents": run.added, "checked": run.processed, "files": run.files}
+            if run.notes:
+                self.added[source].update(noted(self.paths.records, self.today, source, run.notes))
             if run.not_collected:
                 self.added[source]["not_collected"] = run.not_collected
             if run.observations:
@@ -570,13 +573,27 @@ class Steps:
         except Exception as error:
             self.coverage = {"error": f"{type(error).__name__}: {error}"}
         detail = {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+        if lines := self.quiet_sources():
+            detail["notice"] = " ".join(lines)
         if self.paths.public:
             try:
                 detail["published_files"] = len(publish(root, self.paths.public, registry=self.registry))
             except Exception as error:
-                detail["notice"] = ("The pages' files were not published; the next start of the site publishes them "
-                                    f"({type(error).__name__}: {error}).")
+                detail["notice"] = " ".join([*lines, "The pages' files were not published; the next start of the site "
+                                             f"publishes them ({type(error).__name__}: {error})."])
         return detail
+
+    def quiet_sources(self):
+        """The sources read tonight that have released nothing for too long, told like a collector's notes. The new index
+        is served by now, so nothing that goes wrong here fails the run."""
+        try:
+            read = [source for source in self.sources if "error" not in self.added.get(source, {})]
+            last = max(published_runs(self.paths.records), key=lambda record: datetime.fromisoformat(record["ended_at"]),
+                       default={"day": self.today.isoformat()})
+            return untold(self.today, quiet(self.coverage, read, self.today),
+                          quiet(last.get("coverage") or {}, read, date.fromisoformat(last["day"])))
+        except Exception as error:
+            return [f"No check was made for sources that have gone quiet ({type(error).__name__}: {error})."]
 
 
 def clear_stale_staging(root):
@@ -586,18 +603,42 @@ def clear_stale_staging(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def published_runs(records):
-    """The records of the runs that served their index, in no order. A run's record is saved before the next run
-    starts, so a run never finds itself."""
+def ended_runs(records):
+    """The records of the runs that ended, in no order. A run's record is saved before the next run starts, so a run
+    never finds itself."""
     found = []
     for path in Path(records).glob("*.json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if record.get("status") in PUBLISHED and record.get("ended_at"):
+        if record.get("ended_at"):
             found.append(record)
     return found
+
+
+def published_runs(records):
+    """The records of the runs that served their index, in no order."""
+    return [record for record in ended_runs(records) if record.get("status") in PUBLISHED]
+
+
+def untold(today, notes, before):
+    """The notes for the night's email. One that stands, so that the last run had it too, is told again only on Mondays:
+    one that lasts for weeks does not make every night's email look the same."""
+    return notes if today.weekday() == 0 else [note for note in notes if note not in before]
+
+
+def noted(records, today, source, notes):
+    """What a source's collector wants seen, with the notice for the night's email."""
+    new = untold(today, notes, last_notes(records, source))
+    return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
+
+
+def last_notes(records, source):
+    """What a source's collector noted when it was last read."""
+    reads = [(datetime.fromisoformat(record["ended_at"]), record["added"][source]) for record in ended_runs(records)
+             if "error" not in (record.get("added") or {}).get(source, {"error": None})]
+    return max(reads, key=lambda read: read[0])[1].get("notes", []) if reads else []
 
 
 def last_published(records):

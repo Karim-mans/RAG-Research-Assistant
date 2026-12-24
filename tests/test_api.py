@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
+import http.client
 import io
 import json
 import logging
@@ -18,13 +19,14 @@ from unittest.mock import DEFAULT, Mock, patch
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
+import uvicorn
 
 from api.__main__ import main as api_main
 from api.app import CAPPED, FEEDBACK_FAILED, SPEND_CAPPED, capped_reply, create_app
 from api.config import Settings, from_environment
 from api.events import EventStore
 from api.limits import DAILY_QUESTIONS
-from api.progress import Channel
+from api.progress import MAX_STREAMS, Channel
 from api.shared import main as shared_command
 from api.sources import source_list
 from api.store import RunStore
@@ -1032,6 +1034,41 @@ class StreamTests(ApiCase):
     def test_streaming_an_unknown_id_is_not_found(self):
         self.assertEqual(self.client(FakeAssistant()).get("/api/runs/nope/events").status_code, 404)
 
+    def test_many_streams_on_one_question_leave_the_api_answering_everyone_else(self):
+        # On a real server: each stream waits on one of its worker threads (40), which every other request needs too.
+        release = threading.Event()
+
+        def answer(question, **options):
+            release.wait(60)
+            return cited_run()
+
+        app = create_app(Settings(run_store=self.folder / "runs.sqlite3", visitor_key="test-visitor-key"),
+                         answer=answer, open_collection=lambda index: "collection")
+        server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
+        thread = threading.Thread(target=server.run)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(setattr, server, "should_exit", True)
+        self.addCleanup(release.set)
+        while not server.started:
+            time.sleep(0.01)
+        address = server.servers[0].sockets[0].getsockname()
+
+        def request(method, path, body=None):
+            connection = http.client.HTTPConnection(*address, timeout=5)
+            self.addCleanup(connection.close)
+            connection.request(method, path, body, {"Content-Type": "application/json"})
+            return connection.getresponse()
+
+        ask_id = json.load(request("POST", "/api/questions", '{"question": "How did US gas stocks change?"}'))["id"]
+        streams = [request("GET", f"/api/runs/{ask_id}/events") for _ in range(45)]
+        self.assertEqual(json.load(request("GET", "/api/health"))["status"], "ok")
+        # The newest stream still gets the answer; the oldest ended without one, which the page takes as a dropped
+        # connection and opens again.
+        release.set()
+        self.assertEqual([name for name, _ in read_events(streams[-1].read().decode())][-1], "end")
+        self.assertEqual({name for name, _ in read_events(streams[0].read().decode())}, {"progress"})
+
 
 class LogPrivacyTests(ApiCase):
     """The page tells visitors no IP address is kept: no log line may hold their address or their question."""
@@ -1418,6 +1455,28 @@ class ChannelTests(unittest.TestCase):
         channel.add({"step": "read"})
         channel.close()
         self.assertEqual(list(following), [{"step": "read"}])
+
+    def test_a_stream_too_many_ends_the_oldest_one(self):
+        # A visitor who reloads the page always gets the new stream; the one left behind makes room for it.
+        channel = Channel()
+        channel.add({"step": "start"})
+        following = [channel.follow(timeout=0.01) for _ in range(MAX_STREAMS + 1)]
+        for stream in following:
+            self.assertEqual(next(stream), {"step": "start"})
+        self.assertEqual([next(stream, "ended") for stream in following], ["ended"] + [None] * MAX_STREAMS)
+        channel.close()
+        self.assertEqual([list(stream) for stream in following[1:]], [[]] * MAX_STREAMS)
+
+    def test_a_stream_that_was_closed_makes_room_for_another(self):
+        channel = Channel()
+        channel.add({"step": "start"})
+        first = channel.follow(timeout=0.01)
+        next(first)
+        for _ in range(MAX_STREAMS * 2):
+            stream = channel.follow(timeout=0.01)
+            next(stream)
+            stream.close()
+        self.assertIsNone(next(first))
 
 
 class ExampleAnswerTests(ApiCase):
