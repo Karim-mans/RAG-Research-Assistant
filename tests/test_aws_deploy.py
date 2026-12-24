@@ -18,10 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 # Answers the few calls site.sh makes, from files under $FAKE: parameters/NAME holds a parameter's value, a tag listed
 # in $FAKE/unhealthy never becomes healthy, and every restart is logged with the image tag it starts. While
 # $FAKE/daily-running exists the server refuses every restart, as the restart document does during the daily run.
+# site.sh is killed at the call to Systems Manager that $FAKE/cut-at counts down to, or that it names.
 FAKE_AWS = r'''#!/bin/bash
 set -euo pipefail
 args="$*"
 arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
+if [ "$1" = ssm ] && [ -e "$FAKE/cut-at" ]; then
+  at=$(cat "$FAKE/cut-at")
+  if [ "$at" = 1 ] || [ "$at" = "$2" ]; then kill -KILL 0; fi
+  [[ "$at" == *-* ]] || echo $((at - 1)) > "$FAKE/cut-at"
+fi
 case "$1 $2" in
   "cloudformation describe-stacks")
     printf 'ServerId i-1\nBucketName site-bucket\nApiRepository 1.dkr.ecr/api\nProxyRepository 1.dkr.ecr/proxy\n'
@@ -118,7 +124,16 @@ class SiteTest(unittest.TestCase):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
                "RAG_POLL_SECONDS": "0", "GITHUB_ACTIONS": "true"}
         return subprocess.run(["bash", "deploy/aws/site.sh", *command], check=False, cwd=self.repo, env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                              start_new_session=True)  # killed on its own (cut_off)
+
+    def cut_off(self, *command, at):
+        """The command killed just before a call to Systems Manager: number `at`, or the first of that name. It runs
+        whole if it makes no such call."""
+        (self.fake / "cut-at").write_text(f"{at}\n")
+        result = self.site(*command)
+        (self.fake / "cut-at").unlink()
+        return result
 
     def log(self):
         log = self.fake / "log"
@@ -184,6 +199,7 @@ class DeployTests(SiteTest):
         # The run restarts the site when it ends, on whatever the parameters then name: unverified new images
         # would come up with nothing to roll them back.
         old = self.parameter("image-tag")
+        self.parameter("previous-image-tag", "older")
         start = self.repo / "deploy" / "aws" / "server" / "start.sh"
         start.write_text(start.read_text() + "\n# a change\n")
         self.change_the_app()
@@ -192,7 +208,7 @@ class DeployTests(SiteTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("daily run", result.stderr)
         self.assertNotIn("site is down", result.stderr)
-        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, None))
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, "older"))
         self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{old}:deploy/aws/server/start.sh") + "\n")
 
     def test_a_rollback_during_the_daily_run_changes_nothing(self):
@@ -212,6 +228,31 @@ class DeployTests(SiteTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.log(), [])
         self.assertEqual(self.parameter("image-tag"), served)
+
+    def test_a_failed_deploy_leaves_the_images_a_rollback_serves_as_they_were(self):
+        old = self.parameter("image-tag")
+        self.parameter("previous-image-tag", "older")
+        (self.fake / "unhealthy").write_text(self.change_the_app() + "\n")
+        self.assertNotEqual(self.site("deploy").returncode, 0)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (old, "older"))
+
+    def test_with_no_earlier_images_there_is_nothing_to_roll_back_to(self):
+        old = self.parameter("image-tag")
+        self.assertNotEqual(self.site("rollback").returncode, 0)
+        (self.fake / "unhealthy").write_text(self.change_the_app() + "\n")
+        self.assertNotEqual(self.site("deploy").returncode, 0)  # nor after a first deploy that failed
+        restarts = self.log()
+        result = self.site("rollback")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No previous images", result.stderr)
+        self.assertEqual((self.parameter("image-tag"), self.log()), (old, restarts))
+
+    def test_images_published_and_started_by_hand_can_be_rolled_back(self):
+        old = self.parameter("image-tag")
+        new = self.change_the_app()
+        self.assertEqual(self.site("images").returncode, 0)
+        self.assertEqual(self.site("restart").returncode, 0)
+        self.assertEqual((self.parameter("image-tag"), self.parameter("previous-image-tag")), (new, old))
 
     def write(self, *paths):
         for path in paths:
@@ -258,6 +299,98 @@ class DeployTests(SiteTest):
         self.commit("rename")
         self.assertEqual(self.site("deploy").returncode, 0)
         self.assertEqual(self.parameter("image-tag"), self.head())
+
+
+class CutOffDeployTests(SiteTest):
+    """A deploy whose run on GitHub ends before the server has answered: "good" served, "older" before it, and "new"
+    was being deployed. Nobody saw whether "new" works."""
+
+    def setUp(self):
+        super().setUp()
+        for path in _server_files():  # only what the tests read, as each is uploaded at every deploy
+            if not path.endswith("/start.sh"):
+                (self.repo / path).unlink()
+        self.commit("older")
+        self.older = self.head()
+        self.good, self.new = self.change("good"), self.change("new")
+        self.names(self.good, self.older)
+
+    def change(self, text):
+        (self.repo / "api" / "app.py").write_text(f"{text}\n")
+        self.commit(text)
+        return self.head()
+
+    def names(self, *values):
+        """What is named to serve and to go back to, set first if given."""
+        for name, value in zip(("image-tag", "previous-image-tag"), values, strict=False):
+            self.parameter(name, value)
+        return self.parameter("image-tag"), self.parameter("previous-image-tag")
+
+    def cut_off_while_waiting(self):
+        self.names(self.good, self.older)
+        self.assertNotEqual(self.cut_off("deploy", at="get-command-invocation").returncode, 0)
+        self.assertEqual(self.log()[-1], f"restart {self.new}")
+
+    def test_wherever_it_is_cut_off_a_rollback_goes_back_one_release_and_the_next_deploy_forgets_the_untried_one(self):
+        fixed = self.change("fixed")
+        served = set()
+        for at in range(1, 30):
+            self.names(self.good, self.older)
+            self.git("checkout", "-q", self.new)
+            result = self.cut_off("deploy", at=at)
+            if result.returncode == 0:
+                break
+            left = self.names()
+            served.add(left[0])
+            with self.subTest(at=at, left=left):
+                self.assertEqual(self.site("rollback").returncode, 0)
+                self.assertEqual(self.parameter("image-tag"), self.good if left[0] == self.new else self.older)
+                self.names(*left)
+                self.git("checkout", "-q", fixed)
+                self.assertEqual(self.site("deploy").returncode, 0)
+                self.assertEqual(self.names(), (fixed, self.good))
+        self.assertEqual(self.names(), (self.new, self.good))
+        self.assertEqual(served, {self.good, self.new})  # cut off on both sides of the switch
+
+    def test_a_rollback_after_it_can_be_undone(self):
+        self.cut_off_while_waiting()
+        for expected in ((self.good, self.new), (self.new, self.good)):
+            self.assertEqual(self.site("rollback").returncode, 0)
+            self.assertEqual(self.names(), expected)
+
+    def test_a_next_deploy_that_fails_too_goes_back_to_the_images_that_worked(self):
+        self.cut_off_while_waiting()
+        broken = self.change("broken")
+        (self.fake / "unhealthy").write_text(broken + "\n")
+        self.assertNotEqual(self.site("deploy").returncode, 0)
+        self.assertEqual(self.names(), (self.good, self.older))
+        self.assertEqual(self.log()[-2:], [f"restart {broken}", f"restart {self.good}"])
+
+    def test_the_same_deploy_run_again_or_a_merge_of_docs_tries_the_images_again(self):
+        for docs in (False, True):
+            with self.subTest(docs=docs):
+                self.cut_off_while_waiting()
+                if docs:
+                    (self.repo / "notes.md").write_text("docs only\n")
+                    self.commit("docs")
+                self.assertEqual(self.site("deploy").returncode, 0)
+                self.assertEqual(self.names(), (self.head(), self.good))
+                self.assertEqual(self.log()[-1], f"restart {self.head()}")
+
+    def test_a_restart_that_works_settles_it(self):
+        self.cut_off_while_waiting()
+        self.assertEqual(self.site("restart").returncode, 0)
+        self.assertEqual(self.names(), (self.new, self.good))
+
+    def test_a_deploy_or_rollback_refused_during_the_daily_run_changes_nothing(self):
+        self.cut_off_while_waiting()
+        left = self.names()
+        (self.fake / "daily-running").touch()
+        self.change("fixed")
+        for command in ("deploy", "rollback"):
+            self.assertNotEqual(self.site(command).returncode, 0)
+            self.assertEqual(self.names(), left)
+            self.assertEqual((self.fake / "server-start.sh").read_text(), self.git("show", f"{self.new}:deploy/aws/server/start.sh") + "\n")
 
 
 class SecretsTests(SiteTest):

@@ -233,8 +233,42 @@ images() {
   push_image ApiRepository deploy/api.Dockerfile "$tag" "$platform"
   push_image ProxyRepository deploy/proxy.Dockerfile "$tag" "$platform"
   server_files
-  printf %s "$tag" | put_parameter image-tag String
+  try_images "$tag"
   echo "Published images $tag; run: deploy/aws/site.sh restart"
+}
+
+# previous-image-tag names the images a rollback serves. While new ones are tried it reads "TAG new-untried OLDER":
+# TAG are the last that worked, OLDER the ones before those. The restart that sees the new ones work makes it "TAG". A
+# deploy cut off before that leaves it so: a rollback then goes back one release, not two, and the next deploy does not
+# take images nobody saw working for the ones to go back to.
+working_images() {  # working_images IMAGE_TAG PREVIOUS_IMAGE_TAG: "TAG OLDER", the last that worked and those before.
+  case "$2" in *" new-untried"*) echo "${2/ new-untried/}" ;; *) echo "$1 $2" ;; esac
+}
+
+try_images() {  # try_images TAG: name TAG as the images to serve, which the next restart has yet to see working.
+  local running previous working older
+  running=$(get_parameter image-tag)
+  previous=$(get_parameter previous-image-tag)
+  read -r working older <<<"$(working_images "$running" "$previous")"
+  if [ "$working" = "$1" ]; then  # The same images again: nothing new to try.
+    previous=$older
+  elif [ -n "$working" ]; then
+    previous="$working new-untried${older:+ $older}"
+  fi
+  [ -z "$previous" ] || printf %s "$previous" | put_parameter previous-image-tag String
+  printf %s "$1" | put_parameter image-tag String
+}
+
+images_work() {  # The site came up on the images named.
+  local previous
+  previous=$(get_parameter previous-image-tag) || return 1
+  case "$previous" in *" new-untried"*) printf %s "${previous%% *}" | put_parameter previous-image-tag String ;; esac
+}
+
+name_images() {  # name_images TAG PREVIOUS: images already published, with their server files, and what a rollback serves.
+  printf %s "$1" | put_parameter image-tag String
+  [ -z "$2" ] || printf %s "$2" | put_parameter previous-image-tag String
+  server_files "$1"
 }
 
 server_files() {  # What the server's start-up service fetches before each start, as of commit $1 (default HEAD).
@@ -264,7 +298,10 @@ restart() {
     break
   done
   echo "Restart: $state"
-  [ "$state" = Success ] && return
+  if [ "$state" = Success ]; then
+    images_work || echo "Could not record that the images work; the next restart tries again." >&2
+    return 0
+  fi
   # 75: the server refused because the daily run is going; it restarts the site itself when the run ends.
   if [ "$(aws ssm get-command-invocation --command-id "$command" --instance-id "$server" \
       --query ResponseCode --output text 2>/dev/null)" = 75 ]; then
@@ -281,15 +318,19 @@ restart() {
 # seconds, the API until it has loaded the index. If it never passes its health check (start.sh waits up to 20
 # minutes), the images and server files that were running are started again and the deploy fails.
 deploy() {
-  local running
+  local running previous working older
   running=$(get_parameter image-tag)
+  previous=$(get_parameter previous-image-tag)
+  read -r working older <<<"$(working_images "$running" "$previous")"
   if [ -n "$running" ] && git cat-file -e "$running^{commit}" 2>/dev/null; then
-    if git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
+    # Images whose own deploy was cut off are not skipped: this deploy sees whether they, or this commit's, work.
+    if [ "$running" = "$working" ] && git diff --quiet "$running" HEAD -- "${SITE_FILES[@]}" "${PAGE_TESTS[@]}"; then
       echo "Nothing the site runs has changed since $running; not deploying."
       return
     fi
     # Tests for two merges can finish out of order: never replace a newer commit with an older one.
-    if git merge-base --is-ancestor HEAD "$running"; then
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$running^{commit}")" ] &&
+      git merge-base --is-ancestor HEAD "$running"; then
       echo "$running is newer than this commit and already served; not deploying."
       return
     fi
@@ -297,41 +338,32 @@ deploy() {
   images
   local code=0
   restart || code=$?
-  if [ "$code" = 0 ]; then
-    [ -z "$running" ] || printf %s "$running" | put_parameter previous-image-tag String
-    return
-  fi
+  [ "$code" != 0 ] || return 0
   if [ "$code" = 75 ] && [ -n "$running" ]; then  # Refused during the daily run: put back what was published.
-    printf %s "$running" | put_parameter image-tag String
-    server_files "$running"
+    name_images "$running" "$previous"
     return 1
   fi
-  if [ -n "$running" ]; then
-    echo "The new images never became healthy; going back to $running." >&2
-    printf %s "$running" | put_parameter image-tag String
-    server_files "$running"
+  if [ -n "$working" ]; then
+    echo "The new images never became healthy; going back to $working." >&2
+    name_images "$working" "$older"
     restart || echo "The previous images did not become healthy either; at most the pages are up." >&2
   fi
   return 1
 }
 
 rollback() {  # Swap the running and previous images, so a second rollback undoes the first.
-  local running previous
+  local running previous target older
   running=$(get_parameter image-tag)
   previous=$(get_parameter previous-image-tag)
-  [ -n "$previous" ] || { echo "No previous images are recorded." >&2; return 1; }
-  echo "Rolling back from $running to $previous."
-  printf %s "$previous" | put_parameter image-tag String
-  printf %s "$running" | put_parameter previous-image-tag String
-  server_files "$previous"
+  read -r target older <<<"$(working_images "$running" "$previous")"
+  [ "$target" != "$running" ] || target=$older  # What runs is known to work, so the ones before it.
+  if [ -z "$target" ] || [ "$target" = "$running" ]; then echo "No previous images are recorded." >&2; return 1; fi
+  echo "Rolling back from $running to $target."
+  name_images "$target" "$running"
   local code=0
   restart || code=$?
-  [ "$code" != 0 ] || return 0
-  if [ "$code" = 75 ]; then  # Refused during the daily run: swapped back, as if never asked.
-    printf %s "$running" | put_parameter image-tag String
-    printf %s "$previous" | put_parameter previous-image-tag String
-    server_files "$running"
-  fi
+  # Refused during the daily run: swapped back, as if never asked.
+  [ "$code" != 75 ] || name_images "$running" "$previous"
   return "$code"
 }
 
