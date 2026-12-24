@@ -292,6 +292,38 @@ class WhatIsNewTest(Nights):
         self.assertEqual(self.left_out(record), {"Why Henry Hub gas prices climbed": "official_release_listed_before"})
 
 
+    def test_an_outlets_report_of_a_release_no_briefing_listed_is_kept(self):
+        # EIA is switched off on the night its article arrives, so that night leaves the article out.
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        self.collectors.articles[0]["title"] = "Henry Hub prices rose in November"
+        release = self.collectors.articles[0]["url"]
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=True)
+        self.assertEqual(self.left_out(self.night(14)), {"Henry Hub prices rose in November": "switched_off"})
+        switch(self.paths.bundle_root, ["RNGWHHD"], off=False)
+        self.collectors.articles = []
+        self.outlet("night-after", "Why Henry Hub prices climbed", date(2026, 12, 14), ["EIA said prices rose."], release, archived=14)
+        self.outlet("brief-14-december-26", "In brief | 14 December", date(2026, 12, 14), ["EIA: Gas dearer", "A rise."],
+                    archived=14, labelled={"Gas dearer": release})
+        record = self.night(15)
+        self.assertEqual(self.left_out(record), {})
+        listed = {entry["title"]: entry for entry in self.saved(record)["documents"]}
+        self.assertEqual(set(listed), {"Why Henry Hub prices climbed", "In brief | 14 December"})
+        self.assertNotIn("reports_on", listed["Why Henry Hub prices climbed"])  # the release is not on tonight's list
+        self.assertEqual(listed["In brief | 14 December"]["opening"], "EIA: Gas dearer A rise.")
+
+    def test_a_report_of_a_listed_release_is_left_out_though_a_same_worded_copy_of_the_release_came_since(self):
+        self.night(13)
+        first = article(date(2026, 12, 13), "1", "Henry Hub prices rose.")
+        first["title"] = "Henry Hub prices rose in November"
+        self.collectors.articles = [first]
+        self.assertEqual(self.listed(self.night(14)), [("Henry Hub prices rose in November", "new")])
+        self.collectors.articles = []
+        self.archived({**first, "source_labels": ["Gas"]}, 14)  # another copy with the same words
+        self.outlet("night-after", "Why Henry Hub prices climbed", date(2026, 12, 14), ["EIA said."], first["url"], archived=14)
+        self.assertEqual(self.left_out(self.night(15)), {"Henry Hub prices rose in November": "unchanged",
+                                                         "Why Henry Hub prices climbed": "official_release_listed_before"})
+
     def test_a_roundup_loses_only_the_story_whose_release_an_earlier_night_listed(self):
         self.night(13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]

@@ -287,6 +287,11 @@ class CauseTests(unittest.TestCase):
         self.draft["picking"]["skipped_for_money"] = [{"pick": "pick-1", "question": "Why?", "reason": "cap"}]
         self.assertEqual(self.cause(), ("selection failure", "money ran out"))
 
+    def test_a_question_the_money_ran_out_during_is_named(self):
+        self.draft["research"] = [{"pick": "pick-1", "question": "Why?", "outcome": "capped", "counts": False,
+                                   "run_id": "run-9", "error": "CapReached: the step's plan could be passed"}]
+        self.assertEqual(self.cause(), ("selection failure", "money ran out"))
+
     def test_an_entry_held_back_from_the_picking_call_is_named(self):
         self.draft["picking"]["received"]["documents"] = []
         self.draft["picking"]["screened_out"] = ["snapshot-1"]

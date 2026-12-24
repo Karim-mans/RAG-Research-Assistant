@@ -28,8 +28,8 @@ NIGHTS = "nights"
 HELD = "held: no briefing models are switched on (they would be paid under the $0.10 cap); the list is kept for the trials"
 
 
-def last_briefing(store, served_versions):
-    """The record of the newest briefing whose night served its index, or None."""
+def earlier_briefings(store, served_versions):
+    """The records of the briefings whose night served its index, oldest first."""
     found = []
     for path in (Path(store) / NIGHTS).glob("*.json"):
         try:
@@ -38,7 +38,7 @@ def last_briefing(store, served_versions):
             continue
         if record.get("version") in served_versions and record.get("cutoff"):
             found.append(record)
-    return max(found, key=lambda record: datetime.fromisoformat(record["cutoff"]), default=None)
+    return sorted(found, key=lambda record: datetime.fromisoformat(record["cutoff"]))
 
 
 def save(store, record):
@@ -61,11 +61,12 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
         with closing(open_corpus(served)) as db:
             before = news.snapshots(db)
     # A night whose briefing failed saved its list but briefed nothing, so the one before it counts (briefing_failed).
-    previous = last_briefing(store, {record["version"] for record in records
-                                     if record.get("version") and not briefing_failed(record)})
+    earlier = earlier_briefings(store, {record["version"] for record in records
+                                        if record.get("version") and not briefing_failed(record)})
+    listed_before = {entry["snapshot_id"] for briefing in earlier for entry in briefing.get("documents", ())}
     with closing(open_corpus(archive)) as db:
-        listing = what_is_new(db, shown=shown, served=before, records=records, previous=previous, day=day,
-                              cutoff=cutoff, registry=registry, perms=perms, cards=cards)
+        listing = what_is_new(db, shown=shown, served=before, records=records, previous=earlier[-1] if earlier else None,
+                              listed_before=listed_before, day=day, cutoff=cutoff, registry=registry, perms=perms, cards=cards)
     listing = {"version": version, "publishing": publishing, **listing}
     save(store, listing)
     detail = {"state": listing["state"], "publishing": publishing,

@@ -4,7 +4,7 @@ The list holds, since the last briefing's cutoff:
 
     documents        newly published or revised documents of official publishers and of the outlets a briefing may
                      draw on (outlets.py), classed as the news list classes them (scripts/daily/news.py); a document
-                     collected late is left out, and so is an outlet's report of a release an earlier night listed
+                     collected late is left out, and so is an outlet's report of a release an earlier briefing listed
     figures          new daily and weekly values from EIA's data API, as checked figures with their day, unit, version
                      and request, and the moves code works out from them (a day's and a week's)
     outlook_changes  the Latest changes cards of an outlook edition the last briefing did not have, each with the two
@@ -115,8 +115,9 @@ def document_rule(row, shown, allowed, eligible, withheld):
     return None
 
 
-def documents(db, shown, served, nights, since, day, registry, withheld):
-    """(listed, left out) among the documents whose newest copy arrived since `since`."""
+def documents(db, shown, served, nights, since, day, registry, withheld, listed_before):
+    """(listed, left out) among the documents whose newest copy arrived since `since`. `listed_before` are the
+    snapshots on the lists of earlier briefings."""
     db.row_factory = sqlite3.Row
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
     allowed, eligible, journalism = public_publishers(registry), briefing_publishers(registry), briefing_outlets(registry)
@@ -154,26 +155,26 @@ def documents(db, shown, served, nights, since, day, registry, withheld):
             left.append({**item, "rule": rule})
         else:
             listed.append(item)
-    listed, repeated = with_outlets(db, listed, left, groups, journalism, eligible - journalism)
+    listed, repeated = with_outlets(db, listed, groups, journalism, eligible - journalism, listed_before)
     listed.sort(key=lambda item: (item["published_on"], item["id"]), reverse=True)
     return listed, left + repeated
 
 
-def with_outlets(db, listed, left, groups, journalism, official):
+def with_outlets(db, listed, groups, journalism, official, listed_before):
     """(listed, left out) once each outlet's document says what kind it is, how it opens and which listed official
-    document it reports on, or a roundup's stories `tells`. What reports a release that an earlier night had is left
-    out, since that release was the news: a report whole, a roundup without that story."""
+    document it reports on, or a roundup's stories `tells`. What reports a release that an earlier briefing listed is
+    left out, since that release was the news: a report whole, a roundup without that story. A release on no list,
+    tonight's or an earlier briefing's, stands for nothing: its report may be the only word of it."""
     dates = [date.fromisoformat(item["published_on"]) for item in listed if item["source_id"] in journalism]
     if not dates:
         return listed, []
     tonight = {item["id"]: item for item in listed if item["source_id"] in official}
-    # A release left out tonight was on no list, so it stands for nothing.
-    unlisted, first = {item["id"] for item in left}, (min(dates) - outlets.REPORTED_WITHIN).isoformat()
+    first = (min(dates) - outlets.REPORTED_WITHIN).isoformat()
     releases = [{"id": f"snapshot-{copies[-1]['id']}", "url": copies[-1]["url"],
                  "title": readable_title(source, copies[-1]["title"] or ""), "published_on": copies[-1]["published_on"]}
                 for (source, _), copies in groups.items()
                 if source in official and (copies[-1]["published_on"] or "") >= first
-                and f"snapshot-{copies[-1]['id']}" not in unlisted]
+                and (f"snapshot-{copies[-1]['id']}" in tonight or any(copy["id"] in listed_before for copy in copies))]
     kept, repeated = [], []
     for item in listed:
         if item["source_id"] not in journalism:
@@ -354,15 +355,17 @@ def cell_figures(db, card):
 # The whole list
 
 
-def what_is_new(db, *, shown, served, records, previous, day, cutoff, registry, perms, cards=None):
+def what_is_new(db, *, shown, served, records, previous, listed_before, day, cutoff, registry, perms, cards=None):
     """The night's list as saved, from an open archive. `shown` are the snapshots of the new public index, `served`
     those of the index served until now, `records` the earlier nights that served theirs, `previous` the last
-    briefing's own record (or None) and `cards` the staged Latest changes cards."""
+    briefing's own record (or None), `listed_before` the snapshots earlier briefings listed and `cards` the staged
+    Latest changes cards."""
     nights = briefed_nights(records)
     since = since_when(previous, nights)
     listed, left, figures = [], [], []
     if since is not None:
-        listed, left = documents(db, shown, served, nights, since, day, registry, perms.withheld_publishers())
+        listed, left = documents(db, shown, served, nights, since, day, registry, perms.withheld_publishers(),
+                                 listed_before)
         figures, left_figures = observed(db, since, cutoff, day, perms)
         left += left_figures
     # With no good night yet nothing can be new, an outlook included; its edition is still noted for the next night.

@@ -153,9 +153,11 @@ class MoneyTest(unittest.TestCase):
     def test_a_call_that_could_pass_its_steps_plan_is_refused(self):
         detail = self.normal(Researcher(metered=[(0.02, 0.02), (0.011, 0.011)]))
         [found] = self.draft()["research"]
-        self.assertEqual(found["outcome"], "failed")
+        self.assertEqual(found["outcome"], "capped")
         self.assertIn("CapReached", found["error"])
-        self.assertEqual(detail["state"], "nothing_researched")
+        self.assertEqual((detail["state"], self.draft()["capped_in"]), ("capped", "research"))
+        self.assertIn("the money ran out during research for pick-1", detail["problems"][0])
+        self.assertIn("cap stopped the night in research", detail["problems"][-1])
         [step] = [step for step in self.record()["steps"] if step["stage"] == "research"]
         self.assertEqual(step["cost"], 0.02)  # the refused call was never sent
         self.assertLessEqual(self.total(), money.CAP)
@@ -242,7 +244,7 @@ class MoneyTest(unittest.TestCase):
                 detail = None
             totals.append(self.total())
             self.assertLessEqual(self.total(), money.CAP)
-        self.assertEqual(detail["state"], "nothing_researched")  # the last runs could not pay for the question
+        self.assertEqual((detail["state"], self.draft()["capped_in"]), ("capped", "research"))  # it could not be paid for
         self.assertEqual(len(self.draft()["picking"]["skipped_for_money"]), 1)
         self.assertLessEqual(sum(s["most"] for s in self.record()["steps"] if s["stage"] == "research"),
                              money.SHARES["research"])

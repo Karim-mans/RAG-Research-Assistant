@@ -11,7 +11,8 @@ failed, before generation and unchecked for a night stopped before writing or a 
     collection failure  a run source published it by the cutoff, but it is missing from the archive, from the
                         searchable passages or from the day's list (the first place it is missing is named)
     selection failure   it was on the list, and no pick that went on to research names it: held back before the
-                        picking call, not picked, a pick code rejected, or the money ran out before its question
+                        picking call, not picked, a pick code rejected, or the money ran out before its question or
+                        during it
     retrieval failure   a pick names it, but a quote a fact needs is in none of the passages shown to the research
     generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
@@ -337,9 +338,12 @@ def selected(listed, records):
     failed = [each for each in went_on if provider_failed(each)]
     if failed and len(failed) == len(went_on):
         raise Proved("provider failure", "research", f"the provider failed its question: {failed[0]['error']}")
-    went_on = [each for each in went_on if each not in failed]
+    capped = [each for each in went_on if each.get("outcome") == "capped"]
+    went_on = [each for each in went_on if each not in failed and each not in capped]
     if went_on:
         return went_on
+    if capped:
+        raise Proved("selection failure", "money ran out", f"the money ran out during its question: {capped[0]['error']}")
     skipped = {each["pick"] for each in picking.get("skipped_for_money", [])}
     if any(each["id"] in skipped for each in naming):
         raise Proved("selection failure", "money ran out", "its pick was skipped: the money ran out before its question")

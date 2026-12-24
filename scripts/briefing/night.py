@@ -13,7 +13,9 @@ is. A night with no item left that lost any that way never ends as if nothing pa
 checking when every such item was lost to money, as any stage that cannot be paid for is, and otherwise fails in
 checking. Every paid step goes through the briefing's own $0.10 cap (money.py):
 planned at its most before it starts, writing's and checking's shares set aside first, a question that no longer fits
-skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit. A
+skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
+when no research counts and the money left out or stopped any question (the next night then lists its stories again:
+what_is_new.NO_BRIEFING). A
 night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
 and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
@@ -223,6 +225,10 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
         found = {entry["pick"]: entry for entry in record["research"]}
         counted = [each for each in picks if each["id"] in found and found[each["id"]]["counts"]]
         if not counted:
+            unpaid = [each["reason"] for each in record["picking"]["skipped_for_money"]]
+            unpaid += [each["error"] for each in record["research"] if each["outcome"] == "capped"]
+            if unpaid:
+                raise CapReached("; ".join(dict.fromkeys(unpaid)))
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
@@ -290,6 +296,8 @@ def finish(record, store, state, spend):
     save(store, record)
     found = record.get("research") or []
     problems = [f"research for {each['pick']} failed: {each['error']}" for each in found if each["outcome"] == "failed"]
+    problems += [f"the money ran out during research for {each['pick']}: {each['error']}"
+                 for each in found if each["outcome"] == "capped"]
     problems += checking_problems((record.get("checking") or {}).get("unchecked", []))
     if state == "capped":
         problems.append(f"the briefing's ${money.CAP} cap stopped the night in {record['capped_in']}: {record['capped']}")

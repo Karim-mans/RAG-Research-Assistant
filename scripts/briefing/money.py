@@ -20,7 +20,7 @@ The money is split into shares, one per stage, that the stages cannot take from 
 Writing's and checking's shares are set aside before anything is spent, so no picking or research can use them. A
 question is planned at the most a Research Assistant answer can cost,
 counting its possible fifth search; one that no longer fits in what is left of research's share is skipped and named
-in the picking record's `skipped_for_money`.
+in the picking record's `skipped_for_money`, and one the cap stops partway ends as "capped" in the research record.
 
 Inside a step, the real models' clients (models.make_models) reserve each call before sending it and settle it
 afterwards, the same `reserve` and `settle` the prepared explanations' metered clients call
@@ -234,9 +234,10 @@ class NightSpend(SpendRecord):
     def paid_call(self, stage, call, *, model, max_output_tokens, inputs=(), usable):
         """`call(instructions, text)` made a paid step of `stage`: reused when the same instructions and text were
         already answered tonight, else planned at the most it can cost first. Only an answer `usable(answer)` accepts
-        without a ValueError is kept for reuse, so a night run again asks again after an answer it could not read."""
+        without a ValueError is kept for reuse, so a night run again asks again after an answer it could not read. A
+        caller that needs more of its answer than that gives a `usable` of its own with the call."""
 
-        def ask(instructions, text):
+        def ask(instructions, text, usable=usable):
             step_key = key(stage, model, *inputs, instructions, text)
             if done := self.reused(step_key):
                 return done["bought"]
