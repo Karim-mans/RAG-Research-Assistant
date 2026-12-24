@@ -160,7 +160,7 @@ The server keeps the current and the previous bundle installed (about 3.8 GB eac
 deploy/aws/site.sh series off RNGWHHD
 ```
 
-This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way, it takes all forecast files down, so the Explorer says they are unavailable until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. While any of EIA's series is off, the Research Assistant and the MCP search leave out EIA's reports and articles, the saved answers that read them are hidden, and investigations are paused; EIA's items also leave the news list and the new documents, since a title can state a figure. Switching it on again restores them. What the switch covers, its limits, and what a page already open keeps showing, are in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
+This takes a series off every published file at once, with no deploy, index change or restart, and works during the nightly run. `deploy/aws/site.sh series status` lists the series and their IDs, and `series on ID` puts one back. Wait for it to say that every publication was replaced. If switching a series off fails part-way (on a full disk, say), it takes all forecast files and briefings down, so the Explorer says the forecasts are unavailable and no briefing is shown until you run it again; only a command killed outright can leave old files shown, and the next publish (or running it again) fixes that. While any of EIA's series is off, the Research Assistant and the MCP search leave out EIA's reports and articles, the saved answers that read them are hidden, and investigations are paused; EIA's items also leave the news list and the new documents, since a title can state a figure. Switching it on again restores them. What the switch covers, its limits, and what a page already open keeps showing, are in [forecast-files.md](forecast-files.md#permissions-and-the-off-switch).
 
 The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it; images built before it covered the Assistant would answer from EIA's reports again, and images built before the news list would show EIA's titles in the new documents again.
 
@@ -180,7 +180,13 @@ Each night's daily briefing is a private trial on the dashboard until you turn p
 deploy/aws/site.sh briefings on
 ```
 
-From the next night, a night that drafts a briefing publishes it; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
+It is refused, saying what is missing, until three things are there:
+
+- **The final test.** The held-out test days were scored in one complete pass. After it, `uv run python -m evals.briefing.publishing_record RESULT` writes `scripts/deploy/briefing_test.json` from the result folder; commit it and merge it, and the next deploy brings it to the server. It holds totals only, nothing of the test days.
+- **Source coverage.** In that test the nightly sources held at least half of the stories a briefing should have had, and none of the sources it counted has been paused since.
+- **Ten trial nights.** Ten nights each drafted a briefing that was kept private. Quiet and failed nights do not count, and two runs of one day are one night.
+
+The test has no passing score: whether its results and the trials are good enough is yours to decide. From the next night, a night that drafts a briefing publishes it; trials made before stay private. `briefings off` stops new briefings and leaves the published ones as they are (taking one down is a separate withdrawal), and `briefings status` says which it is; the dashboard shows it too. Neither needs a deploy or restart. The decision is the file `/data/index/briefing-publishing.json`, which is not in the daily backup: on a new data disk publishing is off.
 
 A published briefing can be corrected, withdrawn or brought back to an earlier version, each published at once with no deploy, restart or nightly run:
 

@@ -10,6 +10,7 @@ import json
 from statistics import mean
 
 from scripts.briefing.money import CAP
+from scripts.deploy.briefing_ready import COVERAGE_MINIMUM
 
 from .causes import CAUSES
 from .coverage import coverage_groups
@@ -27,8 +28,8 @@ RERANK_STOP = 2
 # (cut off at the output limit, not JSON): they count against the briefing, but a fault that takes every night would
 # pay for a whole pass that measures nothing else.
 UNREADABLE_STOP = 2
-THRESHOLDS = {"nightly_source_coverage_minimum": 0.50, "nightly_source_coverage_target": 0.75, "cap_usd": CAP,
-              "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP,
+THRESHOLDS = {"nightly_source_coverage_minimum": COVERAGE_MINIMUM, "nightly_source_coverage_target": 0.75,
+              "cap_usd": CAP, "provider_stop_runs": PROVIDER_STOP, "rerank_stop_runs": RERANK_STOP,
               "unreadable_stop_nights": UNREADABLE_STOP}
 
 RULES = {

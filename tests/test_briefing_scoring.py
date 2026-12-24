@@ -20,12 +20,13 @@ import cohere.errors
 import httpx
 import openai
 
-from evals.briefing import causes, copies, judge, leakage, paid, replay, scoring
+from evals.briefing import causes, copies, judge, leakage, paid, publishing_record, replay, scoring
 from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import carried, money, picking
+from scripts.deploy import briefing_ready
 from scripts.retrieval.rerank import MissingKeyError
 from evals.briefing.run import (MODEL_STAGES, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
                                 reranking_stop, saved_nights, score_part)
@@ -1376,6 +1377,40 @@ class RunnerTests(unittest.TestCase):
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
         self.assertEqual(json.loads((second / "result.json").read_text())["repeat_of"], [first.name])
+
+    def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
+        news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
+                "items": [an_entry(), {**an_entry(held=False), "id": "elsewhere"}]}
+        self.write_days([], held_out=[news])
+        approve("held_out", "Karim", folder=self.days)
+        approve("development", "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        result, record = self.score("held_out"), self.out / "briefing_test.json"
+
+        def recorded(folder=result):
+            said = io.StringIO()
+            with redirect_stdout(said):
+                code = publishing_record.main([str(folder)], path=record)
+            return code, said.getvalue()
+
+        self.assertEqual(recorded()[0], 0)
+        saved = json.loads(record.read_text())
+        self.assertEqual((saved["coverage"], saved["commit"], saved["nightly_sources"]),
+                         ({"held": 1, "of": 2}, "c0ffee", sorted(NIGHTLY_IN_TESTS)))
+        self.assertNotIn("elsewhere", record.read_text())  # totals only, no story of the held-out days
+        self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS), [])  # half is enough
+        record.unlink()
+        manifest = json.loads((result / "result.json").read_text())
+        for changed, why in (({"part": "development"}, "development days"), ({"state": "stopped"}, "not a complete pass"),
+                             ({"runs": {"scored": 1, "planned": 2}}, "1 of 2 runs"),
+                             ({"uncommitted_design_changes": ["scripts/briefing/writing.py"]}, "not committed")):
+            with self.subTest(why):
+                (result / "result.json").write_text(json.dumps({**manifest, **changed}))
+                code, said = recorded()
+                self.assertEqual(code, 2)
+                self.assertIn(why, said)
+                self.assertFalse(record.exists())
+        self.assertEqual(recorded(self.out / "nothing")[0], 2)
 
     def test_a_model_changed_without_a_new_version_is_refused(self):
         (self.days / "model.json").write_text(json.dumps({"model": "other"}))
