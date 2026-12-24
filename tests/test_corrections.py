@@ -289,8 +289,11 @@ class OfgemTest(Nights):
 
     def site(self, **pages):
         return Publisher({
-            "default-tariff-levels": b'<section><h2>1 January to 31 March 2027</h2><a href="/rates.xlsx">Energy price cap '
-                                     b"levels</a></section>",
+            "default-tariff-levels": b"""<section><h2>1 January to 31 March 2027</h2>
+                <a href="/rates.xlsx">Energy price cap levels: rates model</a><a href="/levels.xlsx">Energy price cap levels</a>
+                <a href="/annex-9.xlsx">Final levelised cap rates model (Annex 9)</a>
+                <a href="/summary.xlsx">Summary of changes to energy price cap</a></section>""",
+            **dict.fromkeys(("levels.xlsx", "annex-9.xlsx", "summary.xlsx"), workbook(["Unit rate", 5.93])),
             "sitemap.xml": b"<urlset><url><loc>https://www.ofgem.gov.uk/press-release/energy-price-cap-january-2027</loc>"
                            b"</url></urlset>",
             CAP: self.article("Electricity costs 26.32p per kWh."), "rates.xlsx": workbook(["Unit rate", 26.32]),

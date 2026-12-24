@@ -53,6 +53,8 @@ PRESS_RELEASE_DAYS = 7
 # such as the methodology annexes and the demand and losses workbook, which alone is 245,000 passages a quarter.
 CAP_FILE = re.compile(r"energy price cap levels|levelised cap rates model|summary of changes to energy price cap", re.I)
 CAP_FILES = 4  # every quarter since 2025 links at least these; fewer may mean Ofgem reworded a link
+# How long before a quarter starts its cap must be on the page. Ofgem announces it about five weeks ahead.
+ANNOUNCED_BY = timedelta(days=20)
 
 
 def collect_announcement(run, url, start, end, since):
@@ -114,14 +116,13 @@ def collect(run):
     announced, press_releases = ({url: date.fromisoformat(day) for url, day in run.db.execute(
         "SELECT canonical_url, published_on FROM document_metadata WHERE source_id='ofgem' AND document_type=? "
         "ORDER BY snapshot_id", (kind,))} for kind in ("cap_announcement", "cap_press_release"))
-    published = {}
-    sections = 0
+    published, quarters = {}, []
     for section in page.xpath("//section[.//h2]"):
         match = PERIOD.fullmatch(clean_text(section.xpath(".//h2")[0]))
         if not match:
             continue
-        sections += 1
         start = datetime.strptime(f"1 {match[1]} {match[3]}", "%d %B %Y").date()
+        quarters.append(start)
         end = datetime.strptime(f"{match[2]} {match[3]}", "%d %B %Y").date()
         # Announcements precede the effective quarter. Use the date on the article for inclusion.
         if end < run.since or start.year > run.until.year + 1:
@@ -158,10 +159,14 @@ def collect(run):
             run.renew(asset_url, asset_url in saved_urls, partial(
                 collect_file, run, asset_url, name, Path("research_sources/ofgem") / str(start), saved, metadata))
         if cap_files < CAP_FILES:
-            print(f"Ofgem links {cap_files} of the usual {CAP_FILES} cap files for {start} to {end}; "
-                  f"check the link texts at {archive}.")
-    if not sections:
+            run.note(f"Ofgem links {cap_files} of the usual {CAP_FILES} cap files for {start} to {end}; "
+                     f"check the link texts at {archive}.")
+    if not quarters:
         raise ValueError(f"No cap periods found at {archive}")
+    due = run.until + ANNOUNCED_BY
+    due = date(due.year, (due.month - 1) // 3 * 3 + 1, 1)
+    if max(quarters) < due:
+        run.note(f"Ofgem's page lists no price cap for the quarter from {due}; check its headings at {archive}.")
     # A press release already held is read again at its own address. The sitemap is read only to find one.
     held = {day for day in press_releases.values() if day < run.since}
     for url, day in press_releases.items():
@@ -175,4 +180,4 @@ def collect(run):
     for url in dict.fromkeys(press_links(run, urljoin(archive, "/sitemap.xml"), min(wanted))):
         matched.add(collect_press_release(run, url, {day: published[day] for day in wanted}, since))
     for day in sorted(wanted - matched):
-        print(f"Ofgem has no matching press release in the sitemap for the {day} announcement.")
+        run.note(f"Ofgem has no matching press release in the sitemap for the {day} announcement.")

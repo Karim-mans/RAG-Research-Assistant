@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
+from scripts.ingestion.collectors.eia_steo import TABLES
 from scripts.ingestion.evidence import file_id
 
 from .series import ECONOMY, TRACKED
@@ -30,7 +31,7 @@ def registered_workbooks(db):
             "SELECT url, sha256, retrieved_at, metadata_json FROM source_assets "
             "WHERE source_id = 'eia_steo' AND kind = 'workbook'"):
         name = PurePosixPath(urlsplit(url).path).name
-        if not name.endswith("_base.xlsx"):
+        if not name.endswith(TABLES):
             continue
         meta = json.loads(meta)
         yield {"edition": meta["edition"], "released_on": meta["released_on"], "file_name": name, "url": url,

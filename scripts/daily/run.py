@@ -79,6 +79,7 @@ from scripts.daily.checkout import (Busy, StaleCheckout, age, back_up, current_c
                                    is_stale, take_writer_lock, writer_lock)
 from scripts.daily.growth import check_growth
 from scripts.daily.measure import machine, measured
+from scripts.daily.quiet import quiet
 from scripts.daily.spend import JOURNAL, Budget, CapReached, MeteredEmbeddings, MeteredResponses, spent_on
 from scripts.daily.vector_search import check_vector_search
 from scripts.deploy import bundle
@@ -548,13 +549,27 @@ class Steps:
         except Exception as error:
             self.coverage = {"error": f"{type(error).__name__}: {error}"}
         detail = {"bundle": manifest.version, "passages": manifest.passage_count, "publishers": list(manifest.publishers)}
+        if lines := self.quiet_sources():
+            detail["notice"] = " ".join(lines)
         if self.paths.public:
             try:
                 detail["published_files"] = len(publish(root, self.paths.public, registry=self.registry))
             except Exception as error:
-                detail["notice"] = ("The pages' files were not published; the next start of the site publishes them "
-                                    f"({type(error).__name__}: {error}).")
+                detail["notice"] = " ".join([*lines, "The pages' files were not published; the next start of the site "
+                                             f"publishes them ({type(error).__name__}: {error})."])
         return detail
+
+    def quiet_sources(self):
+        """The sources read tonight that have released nothing for too long, told like a collector's notes. The new index
+        is served by now, so nothing that goes wrong here fails the run."""
+        try:
+            read = [source for source in self.sources if "error" not in self.added.get(source, {})]
+            last = max(published_runs(self.paths.records), key=lambda record: datetime.fromisoformat(record["ended_at"]),
+                       default={"day": self.today.isoformat()})
+            return untold(self.today, quiet(self.coverage, read, self.today),
+                          quiet(last.get("coverage") or {}, read, date.fromisoformat(last["day"])))
+        except Exception as error:
+            return [f"No check was made for sources that have gone quiet ({type(error).__name__}: {error})."]
 
 
 def clear_stale_staging(root):
@@ -583,11 +598,15 @@ def published_runs(records):
     return [record for record in ended_runs(records) if record.get("status") in PUBLISHED]
 
 
+def untold(today, notes, before):
+    """The notes for the night's email. One that stands, so that the last run had it too, is told again only on Mondays:
+    one that lasts for weeks does not make every night's email look the same."""
+    return notes if today.weekday() == 0 else [note for note in notes if note not in before]
+
+
 def noted(records, today, source, notes):
-    """What a source's collector wants seen, with the notice for the night's email. A note that stands is told once and
-    then each Monday, so that one that lasts for weeks does not make every night's email look the same."""
-    told = () if today.weekday() == 0 else last_notes(records, source)
-    new = [note for note in notes if note not in told]
+    """What a source's collector wants seen, with the notice for the night's email."""
+    new = untold(today, notes, last_notes(records, source))
     return {"notes": notes, **({"notice": f"{source}: {' '.join(new)}"} if new else {})}
 
 
