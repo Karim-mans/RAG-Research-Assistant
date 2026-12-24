@@ -28,11 +28,13 @@ def new_archive(path):
 
 
 def save_copy(archive, snapshot_id, source, document_id, published_on, retrieved_at, paragraphs, *, title=None,
-              url=None, updated_at=None, notices=None, document_type="article"):
-    """One saved copy of a document, as a collector saves it."""
+              url=None, updated_at=None, notices=None, document_type="article", source_sha256=None, **more):
+    """One saved copy of a document, as a collector saves it. `more` are fields only some publishers' documents have,
+    such as an outlet's `links` and `source_labels`."""
     doc = {"source": source, "title": title or f"Document {document_id}", "url": url or f"https://example.org/{document_id}",
            "published_on": published_on, "paragraphs": list(paragraphs),
-           "metadata": {"document_id": document_id, "document_type": document_type, "updated_at": updated_at}}
+           "metadata": {"document_id": document_id, "document_type": document_type, "updated_at": updated_at,
+                        "source_sha256": source_sha256}, **more}
     if notices:
         doc["correction_notices"] = [{"date_as_displayed": when, "text": text} for when, text in notices]
     digest = hashlib.sha256(json.dumps(paragraphs).encode()).hexdigest()
@@ -54,12 +56,16 @@ def new_corpus(path):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""CREATE TABLE passages(position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, text TEXT NOT NULL,
                       snapshot_id INTEGER NOT NULL, metadata TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE releases(snapshot_id INTEGER PRIMARY KEY, source_id TEXT, published_on TEXT,
+                      release_family TEXT, reference_period TEXT)""")
     return Path(path)
 
 
 def add_passages(corpus, snapshot_id, document_id, texts, published_on=None, source=None):
-    """A document's passages; `source` is its publisher, as the corpus's metadata names it (source_id)."""
+    """A document's passages; `source` is its publisher, as the corpus's metadata names it (source_id), and
+    `published_on` the date a search limited to a day goes by."""
     with closing(sqlite3.connect(corpus)) as db, db:
+        db.execute("INSERT OR REPLACE INTO releases VALUES (?, ?, ?, NULL, NULL)", (snapshot_id, source, published_on))
         for number, text in enumerate(texts, 1):
             db.execute("INSERT INTO passages (id, text, snapshot_id, metadata) VALUES (?, ?, ?, ?)",
                        (f"{document_id}:{snapshot_id}:h:{number}", text, snapshot_id,

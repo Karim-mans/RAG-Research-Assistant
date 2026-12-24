@@ -13,7 +13,7 @@ import sqlite3
 
 from scripts.sources.registry import REGISTRY, LicenceError, check_server_source
 
-from .common import Collection, fetch, limited, paced
+from .common import Collection, fetch, limited, limited_waits, paced
 from .evidence import prepare_files
 from .pdf_tables import prepare_tables
 from .storage import ROOT, SCHEMA_VERSION, prepare_database
@@ -47,6 +47,7 @@ def extract(db, data_dir, source=None):
         f" {failed} pages failed; run --extract-tables again to retry them." if failed else ""), flush=True)
 
 
+@limited_waits()
 def refresh(source, since, until, db_path, *, recent=False, server=False, registry=REGISTRY, read=None):
     """Collect and prepare the source. Server STEO and Ofgem runs leave OCR and PDF tables to the Mac.
 

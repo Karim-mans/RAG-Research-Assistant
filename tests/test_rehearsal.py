@@ -9,7 +9,7 @@ night did; the headlines, the briefings and the meter are there; and the public 
 (scripts/deploy/audit.py). The API failing to start is in tests/test_aws_start.py, and the pages through each of these
 steps in a browser in web/e2e/rehearsal.spec.ts."""
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import date
 import json
 import shutil
@@ -21,7 +21,7 @@ from unittest.mock import patch
 from scripts.briefing import publishing
 from scripts.daily import run as daily
 from scripts.daily.checks import RESTORED
-from scripts.daily.sections import SECTIONS
+from scripts.daily.sections import FED_PROJECTIONS, SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.audit import problems
 from scripts.deploy.permitted import permitted
@@ -146,6 +146,11 @@ class RehearsalTest(test_section_status.SectionStatusTest):
         self.assert_site(self.current_bundle())
         self.assertEqual(self.section("explorer")[0], "updated")
 
+    @staticmethod
+    def failing_projections():
+        """The Fed's projections are read from pages already held, not collected, so the fake collectors can't fail them."""
+        return patch.object(daily.fed_projections, "save", side_effect=ValueError("Table 1 is missing"))
+
     def test_each_source_failing_alone_marks_only_its_own_sections_and_the_rest_are_served(self):
         self.good_nights()
         for n, source in enumerate(daily.DAILY_SOURCES):
@@ -153,7 +158,8 @@ class RehearsalTest(test_section_status.SectionStatusTest):
             with self.subTest(source=source):
                 self.collectors.fail = source
                 self.collectors.articles = [article(date(2026, 12, day), f"s{n}", f"Story {n} about Henry Hub.")]
-                record = self.night(day)
+                with self.failing_projections() if source == FED_PROJECTIONS else nullcontext():
+                    record = self.night(day)
                 self.assertEqual(record["status"], "partial", self.problems)
                 self.assertIn(f"Collecting {source} failed", step(record, "collect")["error"])
                 self.assert_site(self.current_bundle())

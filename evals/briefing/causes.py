@@ -11,7 +11,8 @@ failed, before generation and unchecked for a night stopped before writing or a 
     collection failure  a run source published it by the cutoff, but it is missing from the archive, from the
                         searchable passages or from the day's list (the first place it is missing is named)
     selection failure   it was on the list, and no pick that went on to research names it: held back before the
-                        picking call, not picked, a pick code rejected, or the money ran out before its question
+                        picking call, not picked, a pick code rejected, or the money ran out before its question or
+                        during it
     retrieval failure   a pick names it, but a quote a fact needs is in none of the passages shown to the research
     generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
@@ -75,6 +76,7 @@ from langchain_core.exceptions import (ContextOverflowError, ModelAPIError, Mode
 import langchain_openai  # noqa: F401  (defines the subclasses research's errors are saved under)
 import openai
 
+from scripts.briefing.screening import UnreadableAnswer
 from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
 
@@ -164,6 +166,17 @@ def provider_stop(draft):
 def provider_failed(question):
     """Whether the provider failed a pick's research (its record's outcome and error)."""
     return question.get("outcome") == "failed" and provider_error(question.get("error"))
+
+
+def unreadable_night(draft):
+    """"<stage>: <error>" when the night failed because its model's own answers could not be read (cut off, not JSON),
+    else None. In checking, when any item it lost was lost that way."""
+    draft = draft or {}
+    if draft.get("state") != "failed":
+        return None
+    unread = (any(each["step"] == UNCHECKED["unreadable answer"] for each in unchecked_items(draft))
+              if draft["failed_in"] == "checking" else draft["error"].startswith(f"{UnreadableAnswer.__name__}: "))
+    return f"{draft['failed_in']}: {draft['error']}" if unread else None
 
 
 def provider_losses(draft):
@@ -314,6 +327,12 @@ def present(entry, records):
     return listed
 
 
+def named_ids(answer):
+    """The ids a rejected pick names, from the model's raw answer, which may hold anything where they belong."""
+    named = answer.get("rests_on") if isinstance(answer, dict) else None
+    return {each for each in named if isinstance(each, str)} if isinstance(named, list) else set()
+
+
 def selected(listed, records):
     """The research records of the picks that name the entry, or the selection failure that kept it from research."""
     draft = records.draft
@@ -337,9 +356,12 @@ def selected(listed, records):
     failed = [each for each in went_on if provider_failed(each)]
     if failed and len(failed) == len(went_on):
         raise Proved("provider failure", "research", f"the provider failed its question: {failed[0]['error']}")
-    went_on = [each for each in went_on if each not in failed]
+    capped = [each for each in went_on if each.get("outcome") == "capped"]
+    went_on = [each for each in went_on if each not in failed and each not in capped]
     if went_on:
         return went_on
+    if capped:
+        raise Proved("selection failure", "money ran out", f"the money ran out during its question: {capped[0]['error']}")
     skipped = {each["pick"] for each in picking.get("skipped_for_money", [])}
     if any(each["id"] in skipped for each in naming):
         raise Proved("selection failure", "money ran out", "its pick was skipped: the money ran out before its question")
@@ -347,8 +369,7 @@ def selected(listed, records):
         raise Proved("provider failure", "research", f"the provider stopped the night in research: {draft['error']}")
     if naming:
         raise unknown("research record")
-    rejected = [each for each in picking.get("rejected", [])
-                if isinstance(each.get("answer"), dict) and listed & set(each["answer"].get("rests_on") or [])]
+    rejected = [each for each in picking.get("rejected", []) if listed & named_ids(each.get("answer"))]
     if rejected:
         raise Proved("selection failure", "code rejected the pick", f"its pick was rejected: {rejected[0]['reason']}")
     raise Proved("selection failure", "not picked", "the picking call did not pick it")
@@ -505,8 +526,11 @@ def lost(step, pick, records, lead):
     if step == UNCHECKED["failed call"] and provider_error(why := unchecked(records.draft, pick)[1]):
         raise Proved("provider failure", "checking", f"{lead}; it was written, and the provider failed its check or "
                      f"repair: {why}")
-    if step in ("quote check", "handed in") and (stage := provider_stop(records.draft)) in ("research", "writing"):
-        # Its kept claims, or the value handed straight to the writer, were waiting for a writer that never ran.
+    waiting = any(each["pick"] == pick and each.get("counts") for each in records.draft.get("research") or [])
+    if waiting and step in ("quote check", "handed in") and (
+            stage := provider_stop(records.draft)) in ("research", "writing"):
+        # Its kept claims, or the value handed straight to the writer, were waiting for a writer that never ran. Only
+        # research that counts goes to the writer, so another question's outage lost nothing of one that does not.
         raise Proved("provider failure", stage, f"{lead}; the provider stopped the night in {stage} before it was "
                      f"written: {records.draft['error']}")
     if step in UNCHECKED_STEPS:

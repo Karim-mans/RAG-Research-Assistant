@@ -44,9 +44,17 @@ class CohereRerankerTests(unittest.TestCase):
         with patch.dict(os.environ, {"RAG_RERANK_USD_PER_SEARCH": "$0.0025"}), self.assertRaisesRegex(ValueError, "RAG_RERANK"):
             rerank_passages("q", {"A": "a"}, SimpleNamespace(rerank=never), top_n=1)
 
-    def test_a_rerank_without_reported_units_stays_unpriced(self):
-        (call,) = self.rerank_charges(None)
-        self.assertEqual((call["cost_usd"], call["cost_source"]), (None, None))
+    def test_a_rerank_whose_units_are_not_reported_is_charged_as_the_search_it_was(self):
+        # Cohere's newest rerankers leave the units out, and a call counted as free never reaches the spend cap.
+        silent = SimpleNamespace(billed_units=SimpleNamespace(search_units=None, input_tokens=5200))
+        for meta in (None, silent):
+            with self.subTest(meta):
+                self.assertEqual(self.rerank_charges(meta), [{"kind": "rerank", "model": "rerank-v5.0-pro",
+                                                              "cost_usd": 0.0025, "cost_source": "estimate"}])
+        passages = {f"P{n}": "a" for n in range(101)}  # one search holds up to 100 documents
+        with gateway.metering([]) as calls:
+            rerank_passages("q", passages, self.client(range(101)), top_n=101)
+        self.assertEqual(calls[0]["cost_usd"], 0.005)
 
     def test_an_invalid_ranking_is_a_rerank_error(self):
         with self.assertRaisesRegex(RerankError, "incomplete or invalid"):
