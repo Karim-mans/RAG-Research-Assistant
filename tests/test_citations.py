@@ -139,18 +139,24 @@ class QuoteCheckTests(unittest.TestCase):
         table = source("CPI table\n\n"
                        "Category / All items less food and energy....... | 1-month / 0.2 | C-CPI-U / 3.1 | CPI-U / 3.3\n"
                        "Category / Energy 2 ....... | 1-month / -4.2 | C-CPI-U / 1.5 r | CPI-U / -0.7\n"
-                       "Fuels | Category / Motor fuel | 1-month / 0.6 | CPI-U / 2.0", evidence_type="pdf_table")
+                       "Fuels | Category / Motor fuel | 1-month / 0.6 | CPI-U / 2.0\n"
+                       "Category / Crude oil production (a)....... | 2025 / 13.6 | 2026 / 13.5\n"
+                       "Category / Consumption (million barrels per day) (a) (b) | 2025 / 20.6 | 2026 / 20.7",
+                       evidence_type="pdf_table")
         for quote in ("All items | 3.1", "All items | 1-month / 0.2", "food and energy | 1-month / 0.2",
                       "food and energy....... | 1-month / 0.2", "items less food and energy | 3.1",
                       "Energy | 4.2", "Energy 2 | 1-month / 4.2", "Energy | 0.7", "4.2 | 1.5",
-                      "All items less food and energy | CPI-U / 3.1", "Motor | 0.6", "fuel | CPI-U / 2.0"):
+                      "All items less food and energy | CPI-U / 3.1", "Motor | 0.6", "fuel | CPI-U / 2.0",
+                      "Crude oil | 13.6", "production | 13.6", "Crude oil production (b) | 13.6", "Consumption | 20.6"):
             with self.subTest(quote), self.assertRaisesRegex(ValueError, "exact supporting quote"):
                 verified_source(Citation(ref="P1.1", quote=quote), "Prices.", {"P1.1": table})
-        # The label may leave out what the table adds around it: its column heading, dotted leader and footnote number.
+        # The label may leave out what the table adds around it: its column heading, dotted leader and footnote marks.
         for quote in ("All items less food and energy | 3.1", "Category / All items less food and energy....... | 1-month / 0.2",
                       "All items less food and energy....... | 1-month / 0.2 | CPI-U / 3.3", "Energy | -4.2",
                       "Energy 2 | 1-month / -4.2 | 1.5", "Energy 2 ....... | C-CPI-U / 1.5 r", "Motor fuel | 0.6 | 2.0",
-                      "Fuels | Motor fuel | 1-month / 0.6", "CPI-U / 3.3"):
+                      "Fuels | Motor fuel | 1-month / 0.6", "CPI-U / 3.3", "Crude oil production | 2025 / 13.6",
+                      "Crude oil production (a) | 13.6 | 13.5", "Consumption (million barrels per day) | 2026 / 20.7",
+                      "Category / Consumption (million barrels per day) (a) (b) | 20.6"):
             with self.subTest(quote):
                 self.assertIs(verified_source(Citation(ref="P1.1", quote=quote), "Prices.", {"P1.1": table}), table)
 

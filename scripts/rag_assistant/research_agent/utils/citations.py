@@ -112,14 +112,16 @@ def holds_cells(text, quote):
 
 # A figure alone in its cell, with any footnote letter ("0.4", "-$2.5", "3%", "0.4 r").
 _FIGURE_CELL = re.compile(rf"[-+]?{_CURRENCY}-?\.?\d[\d.,]*%?(?: ?\(?[a-z]\)?)?")
-# The footnote numbers after a label ("repair 4", "repair4", "repair (1)(2)", "repair 1,2").
-_LABEL_NOTES = re.compile(r"(?<=[^\W\d_]) ?(?:\d{1,2}(?:, ?\d{1,2})*|\(\d{1,2}\)(?: ?\(\d{1,2}\))*)$")
+# The footnote marks after a label: numbers ("repair 4", "repair4", "repair (1)(2)", "repair 1,2") or letters
+# ("Crude oil production (a)", "Consumption (million barrels per day) (a) (b)", "Coal (a,b)").
+_LABEL_NOTES = re.compile(r"(?<=[^\W\d_]) ?(?:\d{1,2}(?:, ?\d{1,2})*|\(\d{1,2}\)(?: ?\(\d{1,2}\))*)$"
+                          r"|(?: ?\([a-z](?:, ?[a-z])*\))+$")
 
 
 def in_cell(cell, piece):
     """True when a cell of a table row holds a quoted cell: a figure, from the start of the cell or of the part after
     a column heading; or else its whole text, since part of a label names another row ("All items" of "All items less
-    food and energy"). A label may leave out its column heading, dotted leader and footnote number."""
+    food and energy"). A label may leave out its column heading, dotted leader and footnote marks."""
     if _FIGURE_CELL.fullmatch(piece.rpartition(" / ")[2]):
         return re.search(rf"(?:^| / )\+?{_CURRENCY} ?{_whole(piece)}", cell) is not None
     cell, piece = f" / {cell.rstrip(' .')}", f" / {piece.rstrip(' .')}"
