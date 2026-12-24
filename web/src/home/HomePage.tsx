@@ -6,6 +6,7 @@ import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
 import { News } from "../news/News";
+import { Part } from "../Part";
 import { useHas } from "../publication";
 import { SectionDate } from "../SectionDate";
 import { TOPICS } from "../topic/topics";
@@ -42,7 +43,7 @@ export function HomePage() {
         {held && <Status state="loading" label="the briefing and latest changes" />}
         {!late && <BriefingBlock read={briefing} />}
         <div className="home-changes" hidden={held}>
-          <Changes />
+          <Part name="The latest forecast changes"><Changes /></Part>
         </div>
         <AskBox />
         <News />
@@ -85,13 +86,17 @@ function Changes() {
     <>
       {date}
       <Withheld names={data.withheld} />
-      <Featured card={biggest} investigations={investigations} partial={Boolean(data.withheld)} />
+      <Part name="The biggest change">
+        <Featured card={biggest} investigations={investigations} partial={Boolean(data.withheld)} />
+      </Part>
       {others.length > 0 && (
         <section className="latest" aria-labelledby="latest-heading">
           <h2 id="latest-heading">Latest changes</h2>
           <div className="move-grid">
             {others.slice(0, 3).map((card) => (
-              <Move key={card.id} card={card} investigations={investigations} fresh={card.new_today && data.built_at.startsWith(today)} />
+              <Part key={card.id} name="This change">
+                <Move card={card} investigations={investigations} fresh={card.new_today && data.built_at.startsWith(today)} />
+              </Part>
             ))}
           </div>
           <a href="/latest">All latest changes and new documents →</a>

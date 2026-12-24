@@ -13,6 +13,7 @@ import { useInvestigations } from "../forecast/investigations";
 import { isOff, notShown, useNotices } from "../forecast/notices";
 import type { ForecastIndex, ForecastSeriesFile } from "../forecast/types";
 import { ViewLink } from "../forecast/ViewLink";
+import { attempt, Part } from "../Part";
 import { NotPublished, useFile, usePublication, type Load } from "../publication";
 import { EventList, PickedEvent, type EventsState } from "./EventList";
 import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
@@ -37,8 +38,11 @@ export function ReplayPage({ load: given }: { load?: Load }) {
   const off = Boolean(entry && notices && isOff(notices, entry.id));
   // An address for another series, or for none, says nothing about a step or an outcome of this one.
   const place = requested.series === entry?.id ? requested : { ...requested, step: null, revealed: false };
-  const { data: file, error: missing } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
-  const found = file && index && resolveReplay(place, file, index.editions);
+  const { data: file, error: unread } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
+  // Null inside when the file has no month to replay; null itself when the file is damaged, which counts as unread.
+  const resolved = file && index && attempt(() => ({ found: resolveReplay(place, file, index.editions) }));
+  const found = resolved?.found;
+  const missing = unread || resolved === null;
   const events = seriesEvents(useFile<EventsFile>(load, EVENTS_FILE), entry?.id);
 
   let content;
@@ -68,7 +72,9 @@ export function ReplayPage({ load: given }: { load?: Load }) {
         </div>
         {off ? <p role="status">{notShown(entry.label)} Please choose another series.</p>
           : missing ? <p role="alert">{entry.label} is not available yet. Please try again later or choose another series.</p>
-          : file && found ? <Replay file={file} found={found} place={place} events={events} onChange={setPlace} />
+          : file && found ? (
+            <Part name="The replay"><Replay file={file} found={found} place={place} events={events} onChange={setPlace} /></Part>
+          )
           : file ? <p role="status">No month of {entry.label} has been forecast by two editions yet.</p>
           : <p className="loading">Loading {entry.label}…</p>}
       </>
@@ -90,7 +96,7 @@ function seriesEvents({ data, error }: { data?: EventsFile; error?: unknown }, s
   if (error) return error instanceof NotPublished ? "missing" : "failed";
   if (data === undefined || series === undefined) return "loading";
   if (data?.format !== EVENTS_FORMAT || !Array.isArray(data.events)) return "failed";
-  return data.events.filter(event => event.commodities.includes(series));
+  return attempt(() => data.events.filter(event => event.commodities.includes(series))) ?? "failed";
 }
 
 function Replay({ file, found, place, events, onChange }: {

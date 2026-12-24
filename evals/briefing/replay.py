@@ -20,7 +20,9 @@ Every offered entry carries its availability level (confirmed or estimated) in `
 kept beside the entry and not in it, because a figure entry is read back into a checked figure field by field
 (picking.figure_of). Unknown material is never offered: it is left out with the rule `availability_unknown`, as is a
 document of a publisher that is not a source of the run, an earlier ONS edition, or a document with no searchable
-passages. `limitations` names what the replay cannot build, so a miss it causes is a coverage gap.
+passages. Unknown counts what the publisher says in its own words, as the searches do (copies.dated_copies): an article
+edited on a day it does not give is not offered on its own day. `limitations` names what the replay cannot build, so a
+miss it causes is a coverage gap.
 
 A bulletin corrected after the day is offered as the edition readers had on the day: when document_at finds that the
 current copy changed later (a correction notice dated after the day) and the replaced edition, which the ONS keeps at

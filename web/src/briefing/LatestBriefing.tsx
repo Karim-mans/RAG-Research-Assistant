@@ -3,6 +3,7 @@
 // While publishing is off the list is empty, and this takes no room.
 import { useEffect, useState } from "react";
 import { dayName } from "../chart/model";
+import { Part } from "../Part";
 import { useSectionRun } from "../SectionDate";
 import { AboutBriefing, BriefingItems } from "./BriefingItems";
 import { briefingPath, readBriefing, readList, shownItems, type Briefing } from "./briefing";
@@ -52,9 +53,21 @@ export function LatestBriefing({ topic, leave }: { topic?: string; leave?: (path
   return <BriefingBlock read={useLatestBriefing(topic)} topic={topic} leave={leave} />;
 }
 
+type Props = { read: Read | null; topic?: string; leave?: (path: string) => void };
+
 /** The briefing once read; Home reads it itself, since it decides where the briefing goes. */
-export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic?: string; leave?: (path: string) => void }) {
+export function BriefingBlock(props: Props) {
+  return <Part name="The energy briefing"><Block {...props} /></Part>;
+}
+
+/** How the last nightly run went for the briefing, whose last one is `last`'s. */
+function RunNotice({ last }: { last: string }) {
   const run = useSectionRun("briefing");
+  const said = run && notice(run.state, run.checked_at, last);
+  return said ? <p className="briefing-notice">{said}</p> : null;
+}
+
+function Block({ read, topic, leave }: Props) {
   // Nothing published, or not while it loads: the place takes no room. "failed" is a briefing the list names.
   if (read === null || read === "none") return null;
   const heading = topic ? "From the energy briefing" : "Energy briefing";
@@ -67,13 +80,12 @@ export function BriefingBlock({ read, topic, leave }: { read: Read | null; topic
   const { briefing, last } = read;
   const items = shownItems(briefing, topic);
   // The night's notice is about the last briefing of all; a topic page may show an older one, and says so.
-  const said = run && notice(run.state, run.checked_at, last);
   const older = briefing.date !== last && `The last briefing with an item about ${topic} is from ${dayName(briefing.date)}.`;
   return (
     <section className="briefing" aria-labelledby="briefing-heading">
       <h2 id="briefing-heading">{heading}</h2>
       <p className="section-date"><strong>Briefing of {dayName(briefing.date)}</strong></p>
-      {said && <p className="briefing-notice">{said}</p>}
+      <Part name="How the last update went"><RunNotice last={last} /></Part>
       {older && <p className="briefing-notice">{older}</p>}
       <AboutBriefing />
       <BriefingItems briefing={briefing} items={items} leave={leave} />
