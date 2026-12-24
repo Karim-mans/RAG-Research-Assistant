@@ -69,7 +69,7 @@ flowchart LR
 | Evaluation | Benchmark, retrieval, answer, agent and paired whole-assistant evaluations | [api/](api/), [web/](web/) | The public site: a FastAPI service and a React and TypeScript page ([guide](docs/usage.md#run-the-web-page-and-its-api), [design system](docs/design-system.md)) |
 | [evals/](evals/) |
 
-Optional LangSmith traces carry run metadata, stage timings, token counts and rerank usage. The monitoring code excludes prompt and passage text from those traces. OpenAI receives content for embeddings, answers and grading, and Cohere receives candidate passages for reranking. [Monitoring](scripts/monitoring.py)
+Optional LangSmith traces carry run metadata, stage timings, token counts and rerank usage. The monitoring code excludes prompt and passage text from those traces. OpenAI receives content for embeddings, answers and grading, and Cohere receives each question or search with its candidate passages for reranking. [Monitoring](scripts/monitoring.py)
 
 ## Engineering decisions
 
