@@ -251,7 +251,7 @@ Your steps, once:
 
 To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 16 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
 
-**When the site is down:** the alarm goes off when the pages or only the API are down, or the data disk is full, so open the site first: if the pages load, the web server is fine. If they load but say that data is missing, the pages' data files are gone: a `series off` that failed part-way removes them all on purpose, and `deploy/aws/site.sh restart` or running that command again publishes them. For a full disk, see [below](#when-a-disk-is-getting-full). `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
+**When the site is down:** the alarm goes off when the pages or only the API are down, or the data disk is full. Its email names only the health check, because that text is part of the stack. So open the site first: if the pages load, the web server is fine. If they load but say that data is missing, the pages' data files are gone: a `series off` that failed part-way removes them all on purpose, and `deploy/aws/site.sh restart` or running that command again publishes them. For a full disk, see [below](#when-a-disk-is-getting-full). `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
 
 ## Daily backup
 
@@ -425,7 +425,7 @@ A full data disk stops the nightly run, and on a disk that is completely full ev
 
 | Disk | Emails below | While a run, a deploy or a restart is going |
 | --- | --- | --- |
-| Data disk (`/data`) | What a run needs, worked out from the size of the index, and 1,000 MB more: about 10 GB in December 2026 | 1,000 MB |
+| Data disk (`/data`) | What a run needs, worked out from the size of the index, and 2,000 MB more: about 11 GB in December 2026 | 1,000 MB |
 | System disk (`/`) | 2,000 MB; a deploy takes about 1.2 GB until it removes the older images | 500 MB |
 
 The lower limits keep a normal night quiet, since a run takes about 8.5 GB for a while and gives it back. The dashboard shows the least room each step of the last runs left. A run that would not fit does not start, and emails you that too.

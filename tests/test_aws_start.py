@@ -23,7 +23,8 @@ FAKE_AWS = LOGGER + r'''
 arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
 name=$(arg --name "$@")
 case "$1 $2" in
-  "sns publish") [ ! -e "$FAKE/no-email" ] || exit 1 ;;
+  "sns publish")  # $FAKE/no-email: the emails that hold its text cannot be sent, or none when it is empty
+    [ ! -e "$FAKE/no-email" ] || [[ "$*" != *"$(cat "$FAKE/no-email")"* ]] || exit 1 ;;
   "s3 sync")
     # From the bucket ($FAKE/bucket) as the real command decides it: a file of the same size counts as the same when
     # the bucket's is newer, or, with --exact-timestamps, only when the times are equal too.
@@ -113,7 +114,8 @@ FAKE_SYSTEMCTL = LOGGER + '''[ "$*" != "restart rag-assistant" ] || exec bash "$
 '''
 # The room left in MB on the disk asked about: $FAKE/free-system for /, $FAKE/free-data for the rest.
 FAKE_DF = '''#!/bin/bash
-[ "${*: -1}" = / ] && free=$(cat "$FAKE/free-system") || free=$(cat "$FAKE/free-data") || exit 1
+[ "${*: -1}" = / ] && disk=system || disk=data
+free=$(cat "$FAKE/free-$disk") || exit 1
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/disk 41152736 1 $((free * 1024)) 1% /"
 '''
@@ -418,11 +420,11 @@ class HeartbeatDuringTheRunTests(HeartbeatTests):
 class DiskWatchTests(ServerTest):
     """deploy/aws/server/disk-watch.sh, which emails while a disk still has some room."""
 
-    def emails(self):
-        """The disks and the room left that one check emails about."""
+    def emails(self, *, status=0):
+        """The disks and the room left that one check emails about, or tries to."""
         (self.fake / "log").unlink(missing_ok=True)
         result = self.script("disk-watch.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, status, result.stderr)
         log = self.fake / "log"
         return re.findall(r"--subject The server's disk (\S+) is getting full: (\d+) MB left", log.read_text() if log.exists() else "")
 
@@ -431,8 +433,8 @@ class DiskWatchTests(ServerTest):
         self.quiet = self.limit()
 
     def limit(self):
-        """The room below which the data disk is emailed about between runs: what a run needs, and 1,000 MB."""
-        return int(self.script("run-needs.sh", str(self.data)).stdout) + 1000
+        """The room below which the data disk is emailed about between runs: what a run needs, and 2,000 MB."""
+        return int(self.script("run-needs.sh", str(self.data)).stdout) + 2000
 
     def test_a_disk_with_room_sends_nothing(self):
         self.assertEqual(self.emails(), [])
@@ -459,6 +461,17 @@ class DiskWatchTests(ServerTest):
                 os.utime(mark, (time.time() - hours * 3600,) * 2)
             self.assertEqual(self.emails(), emails)
 
+    def test_a_run_that_starts_in_between_does_not_make_it_a_second_email_that_day(self):
+        self.free(data=900, system=400)  # low enough for an email both between runs and during one
+        both = [(str(self.data), "900"), ("/", "400")]
+        self.assertEqual(self.emails(), both)
+        (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
+        self.assertEqual(self.emails(), [])
+        shutil.rmtree(self.root / "disk-marks")
+        self.assertEqual(self.emails(), both)
+        (self.root / "daily.pid").unlink()
+        self.assertEqual(self.emails(), [])
+
     def test_the_room_a_night_a_deploy_or_a_new_bundle_takes_for_a_while_is_not_reported_but_a_nearly_full_disk_is(self):
         def night():
             (self.root / "daily.pid").write_text(f"{os.getpid()}\n")
@@ -472,12 +485,24 @@ class DiskWatchTests(ServerTest):
                 shutil.rmtree(self.root / "disk-marks")
                 (self.root / "daily.pid").unlink(missing_ok=True)
 
-    def test_an_email_that_could_not_be_sent_is_tried_again(self):
-        self.free(data=500)
-        (self.fake / "no-email").touch()
-        self.assertNotEqual(self.script("disk-watch.sh").returncode, 0)
-        (self.fake / "no-email").unlink()
-        self.assertEqual(self.emails(), [(str(self.data), "500")])
+    def test_an_email_that_could_not_be_sent_is_tried_again_and_does_not_hold_up_the_other_disk_s(self):
+        self.free(data=500, system=400)
+        for refused, again in ((f"disk {self.data} is", [(str(self.data), "500")]), ("disk / is", [("/", "400")])):
+            with self.subTest(refused=refused):
+                (self.fake / "no-email").write_text(refused)
+                self.assertEqual(self.emails(status=1), [(str(self.data), "500"), ("/", "400")])
+                (self.fake / "no-email").unlink()
+                self.assertEqual(self.emails(), again)
+                shutil.rmtree(self.root / "disk-marks")
+
+    def test_a_disk_whose_room_cannot_be_read_does_not_hold_up_the_other(self):
+        self.free(data=500, system=400)
+        for unread, told in (("data", [("/", "400")]), ("system", [(str(self.data), "500")])):
+            with self.subTest(unread=unread):
+                (self.fake / f"free-{unread}").rename(self.fake / "aside")
+                self.assertEqual(self.emails(status=1), told)
+                (self.fake / "aside").rename(self.fake / f"free-{unread}")
+                shutil.rmtree(self.root / "disk-marks")
 
     def test_the_email_fits_and_names_a_section_the_guide_has(self):
         self.free(data=500)
