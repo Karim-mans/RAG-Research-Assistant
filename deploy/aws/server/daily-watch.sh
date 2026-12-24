@@ -23,7 +23,7 @@ if [ ! -e "$ended" ]; then
 fi
 ! bash "$(dirname "$0")/daily-running.sh" || exit 0  # one is going now, and will say how it went
 last=$(cat "$ended")
-[ "$(date -u -d "$last" +%s)" -lt "$(date -u -d "$(date -u +%F) $night" +%s)" ] || exit 0
+[[ "$last" < "$(date -u +%F)T$night:00Z" ]] || exit 0  # both written 2026-12-15T03:30:00Z, so in order as text
 
 why="Its log: journalctl -u daily-run on the server. Run it now with deploy/aws/site.sh daily-run, or wait for the next night. If you skipped the night on purpose, there is nothing to do."
 [ "$on" = yes ] || why="The nightly run is not switched on, which happens when the server is replaced: switch it on with deploy/aws/site.sh daily-on, or stop these emails with deploy/aws/site.sh daily-off."
