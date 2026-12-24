@@ -1,0 +1,8 @@
+[Unit]
+Description=Email when a disk of the server is getting full (deploy/aws/server/disk-watch.sh)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/rag/site.env
+ExecStart=/bin/bash /opt/rag/server/disk-watch.sh

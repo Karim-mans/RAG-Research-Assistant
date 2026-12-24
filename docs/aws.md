@@ -21,7 +21,8 @@ The template `deploy/aws/template.yaml` describes every AWS piece, and CloudForm
 | GitHub sign-in | IAM OIDC provider | Lets AWS accept the short-lived token GitHub hands each workflow run, so no AWS key is stored in GitHub. |
 | Deploy permissions | IAM role `DeployRole` | What a deploy from GitHub may do: only runs on `main` of this repository may take it, and it can push images, upload the server's start-up files, set which images run and restart the site. It cannot read the keys, the bundles or the archive. |
 | Restart command | Systems Manager document `RestartSite` | The one command a deploy may send the server: restart the site's service. Without it, a deploy could run any command on the server. |
-| Heartbeat | systemd timer on the server | Every minute it calls the API's health check through the proxy (during the nightly run, a page and a data file instead) and, if they answer, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
+| Heartbeat | systemd timer on the server | Every minute it asks, through the proxy, for the home page, a data file and the API's health check (during the nightly run, not the last), looks whether the data disk has room to save a question, and, if all is well, counts one healthy minute in CloudWatch (`deploy/aws/server/heartbeat.sh`). |
+| Disk watch | systemd timer on the server | Every ten minutes it looks at the room left on both disks and emails you, at most once a day for each, before a disk is full (`deploy/aws/server/disk-watch.sh`; [what it means](#when-a-disk-is-getting-full)). |
 | Daily backup | systemd timer on the server | At 03:00 UTC it copies visitors' saved runs and feedback, and the question log, into the bucket as `backups/DAY/runs.tar.gz` (`deploy/aws/server/backup.sh`), the published briefings as `backups/DAY/briefings.tar.gz`, and apart from them the private briefing store (trials, night lists, research runs, spend and marks, in `archive/briefings/`) as `backups/DAY/briefing-trials.tar.gz`. The bucket deletes them after 7 days: each already holds up to 90 days of questions, so nothing outlives the 90-day retention rule by more than a week. |
 | Alarms | CloudWatch alarms `SiteDown`, `BackupMissing` and `ServerFailing` | `SiteDown` goes off when no healthy minute has arrived for 10 minutes: a stopped container, a stopped proxy and a dead server all look the same, because each sends nothing. `BackupMissing` goes off when no backup has arrived for 26 hours. `ServerFailing` goes off when AWS's own checks of the machine fail (a hung server or failing hardware). |
 | Alert email | SNS topic `Alerts` | Emails you when an alarm goes off and again when it clears. |
@@ -41,7 +42,7 @@ Prices are AWS's on-demand list prices for Stockholm (eu-north-1), read from the
 | Bucket (about 8 GB: two bundles and the archive) | about 0.20 |
 | Image registries (about 2 GB) | about 0.20 |
 | Parameter Store (standard parameters), Session Manager, CloudFormation, the GitHub sign-in and deploy role | 0 |
-| Three alarms, two custom metrics, the alert emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
+| Three alarms, two custom metrics, the alarm and warning emails and about 44,000 metric reports a month (inside the always-free 10 alarms, 10 metrics, 1,000 emails and 1 million requests) | 0 |
 | Backups, a few MB a day kept 7 days | under 0.01 |
 | Once public: the fixed address replaces the changing one at the same price while the server runs (about $3.65 a month while it is stopped); the two web ports and the certificate are free | 0 more while the server runs |
 | **AWS total** | **about 21** |
@@ -117,7 +118,7 @@ The web server (the proxy container) starts on its own and is stopped by nothing
 | started but still loading its index, after either | up | shared answers work; a question, an investigation or an MCP search waits until the index is loaded |
 | unable to start | up | an error; after a nightly run, the pause first, until the start gives up (20 minutes at most) |
 
-What this does not cover: the pages are down whenever the server, Docker, the web server or the data disk is. A deploy whose new web server does not start takes them down until the previous images are back. One that starts but serves nothing is not noticed by the deploy, only by the alarm; run `deploy/aws/site.sh rollback` then. The Sources page opens, but its lists come from the API.
+What this does not cover: the pages are down whenever the server, Docker, the web server or the data disk is. A deploy whose new web server does not start takes them down until the previous images are back. One that starts but serves nothing is not noticed by the deploy, only by the `SiteDown` alarm; run `deploy/aws/site.sh rollback` then. The Sources page opens, but its lists come from the API.
 
 ## Automatic deploys from GitHub
 
@@ -246,7 +247,7 @@ deploy/aws/site.sh briefings restore 2026-12-14 --version 1
 
 ## Alerts when the site is down
 
-The server reports one healthy minute to CloudWatch for each minute the API answers its health check through the web server. During the nightly run, which stops the API, it asks for the home page and one data file instead. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
+The server reports one healthy minute to CloudWatch for each minute in which the site works, seen through the web server: the home page and one data file are served, the API answers its health check, and the data disk has the room to save a question (100 MB; on a full disk every question fails, though the health check answers). During the nightly run, which stops the API, only the page and the file count. The check looks at whether the files are served, not at how the page looks in a browser. When none has arrived for 10 minutes, the `SiteDown` alarm emails you, and it emails again when the site is back. Ten minutes rather than five, so that a usual deploy or restart, which takes the API away while the index loads, does not email you. In practice the email comes about 16 minutes after the last healthy minute (measured on 2026-12-15): while that minute is still recent, CloudWatch looks back past the 10 periods and counts it. A restart that also downloads a new index bundle can take longer and send a down email followed by an "OK" one. A dead server sends nothing, so it raises the same alarm. The start script installs the heartbeat on the server, so a deploy brings it there.
 
 Your steps, once:
 
@@ -256,7 +257,7 @@ Your steps, once:
 
 To try it: stop the API on the server (`aws ssm start-session --target SERVER_ID`, then `sudo docker stop $(sudo docker ps -qf name=api)`), wait for the email (about 16 minutes), and then `sudo systemctl restart rag-assistant` and wait for the "OK" email. The alarm's history is in the CloudWatch console under **Alarms**.
 
-**When the site is down:** the alarm also goes off when only the API is down, so open the site first: if the pages load, the web server is fine. `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
+**When the site is down:** the alarm goes off when the pages or only the API are down, or the data disk is full, so open the site first: if the pages load, the web server is fine. If they load but say that data is missing, the pages' data files are gone: a `series off` that failed part-way removes them all on purpose, and `deploy/aws/site.sh restart` or running that command again publishes them. For a full disk, see [below](#when-a-disk-is-getting-full). `deploy/aws/site.sh status` shows whether the server is running and what it is meant to serve. On the server, `sudo journalctl -u rag-assistant -n 50` shows the start script's last output, and `sudo docker compose ls` and `sudo docker ps` show the containers. `deploy/aws/site.sh restart` restarts the site; `rollback` serves the images that ran before the last deploy. If `ServerFailing` went off, stop and start the server in the EC2 console, which moves it to healthy hardware (the data disk is kept).
 
 ## Daily backup
 
@@ -415,6 +416,7 @@ What visitors see in each case, and what to do. Each case was rehearsed on a loc
 | **A failed night** (email: failed, with the step and the reason) | Yesterday's pages, which say "Update failed. This is the last good version." | Fix what the email names: disk space, a growth limit (see [Daily ingestion](#daily-ingestion)), the spend cap or a check. Then either wait for the next night or run `deploy/aws/site.sh daily-run` (the spend cap applies). |
 | **A run that was killed** (email with its exit status; 137 is out of memory) | Pages keep the last complete publication. After 36 hours without a check, they say the sections are late. | `deploy/aws/site.sh status`. If the run had switched the bundle but not published, the next start publishes it, so run `deploy/aws/site.sh restart` (not during a run). The dashboard shows the step it was killed in and the memory of the steps before it. Two kills in a row in the same step: switch the nightly run off (`daily-off`) and look at that step's memory before switching it on again. |
 | **A run did not start for want of room** (email: skipped, the data disk is too full) | Yesterday's pages. After 36 hours without a check, they say the sections are late. | [When a disk is getting full](#when-a-disk-is-getting-full). The next night starts by itself once there is room. |
+| **A disk is getting full** (email: the server's disk is getting full, with the MB left) | Nothing yet. | [When a disk is getting full](#when-a-disk-is-getting-full). The data disk usually still has room for the next night. |
 | **No night ran** (morning email from the 08:30 check) | Pages are unchanged, then late after 36 hours. | `deploy/aws/site.sh status`. A replaced server needs `daily-on` again. Otherwise run `deploy/aws/site.sh daily-run`. |
 | **The API does not start** (after a run, a deploy or a rollback; `SiteDown` emails about 16 minutes later) | Pages work. The Research Assistant, Shared Research and investigations say they cannot be reached. Investigations on the Explorer and Latest changes say "Investigations cannot be reached right now." | Follow **When the site is down** in [Alerts](#alerts-when-the-site-is-down). `sudo journalctl -u rag-assistant -n 50` on the server shows why. `deploy/aws/site.sh restart` recovers a start that was cut off. After a deploy, `deploy/aws/site.sh rollback`; after a new bundle, `deploy/aws/site.sh rollback-bundle`. |
 | **The index or its files look wrong** | A section shows data that does not belong there. | `deploy/aws/site.sh rollback-bundle`. Pages already open keep what they have until they reload, then say "Earlier version". The status file and briefings do not move. Run it again to undo it. |
@@ -425,7 +427,16 @@ What visitors see in each case, and what to do. Each case was rehearsed on a loc
 
 ### When a disk is getting full
 
-A full data disk stops the nightly run, and on a disk that is completely full every question fails too, because its answer cannot be saved; the pages stay up. Look first (`aws ssm start-session --target SERVER_ID`): `df -h / /data` for the room left, then `sudo du -xh --max-depth=2 /data | sort -h | tail -n 20` for what takes it.
+A full data disk stops the nightly run, and on a disk that is completely full every question fails too, because its answer cannot be saved; the pages stay up. A full system disk stops deploys. So the server emails you while there is still room, at most once a day for each disk:
+
+| Disk | Emails below | While a run, a deploy or a restart is going |
+| --- | --- | --- |
+| Data disk (`/data`) | What a run needs, worked out from the size of the index, and 1,000 MB more: about 10 GB in December 2026 | 1,000 MB |
+| System disk (`/`) | 2,000 MB; a deploy takes about 1.2 GB until it removes the older images | 500 MB |
+
+The lower limits keep a normal night quiet, since a run takes about 8.5 GB for a while and gives it back. The dashboard shows the least room each step of the last runs left. A run that would not fit does not start, and emails you that too.
+
+Look first (`aws ssm start-session --target SERVER_ID`): `df -h / /data` for the room left, then `sudo du -xh --max-depth=2 /data | sort -h | tail -n 20` for what takes it.
 
 1. **Data disk, something that should not be there.** The folders below are safe to delete once you no longer need to go back to them; nothing deletes them by itself. Check what a folder is before you delete it.
    - `/data/archive/replaced-TIME/`, `/data/runs/replaced-TIME/`, `/data/archive/briefings-replaced-TIME/` and `/data/index/briefings-replaced-TIME/`: what a restore moved aside.
