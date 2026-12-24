@@ -3,6 +3,7 @@ import { useState } from "react";
 import { dayName, monthName } from "./chart/model";
 import { CitationViewer } from "./CitationViewer";
 import { unitFormat } from "./forecast/display";
+import { Part } from "./Part";
 import type { Answer, Citation } from "./types";
 
 // Headings for the runs that end without claims, so a visitor can tell a refusal from a failed check.
@@ -14,7 +15,6 @@ const NO_ANSWER: Record<Exclude<Answer["kind"], "answer">, string> = {
   clarify: "One more detail is needed",
 };
 
-/** `askId` is the run-store ID the answer is read by, which its citations are opened with. */
 /** A checked figure as the Explorer shows it: dollars and cents for prices, a short unit for quantities. */
 function figure(value: number, unit: string) {
   const { format, priceUnit } = unitFormat(unit);
@@ -27,7 +27,14 @@ function leftOut(count: number) {
     : `${count} statements were left out because a figure or date in each is not in the source it cites.`;
 }
 
-export function AnswerView({ askId, answer }: { askId: string; answer: Answer }) {
+/** `askId` is the run-store ID the answer is read by, which its citations are opened with. */
+type Props = { askId: string; answer: Answer };
+
+export function AnswerView(props: Props) {
+  return <Part name="This answer"><CheckedAnswer {...props} /></Part>;
+}
+
+function CheckedAnswer({ askId, answer }: Props) {
   return (
     <article className="answer" aria-label="Answer">
       {answer.cutoff && <p>Using documents up to {dayName(answer.cutoff)}</p>}

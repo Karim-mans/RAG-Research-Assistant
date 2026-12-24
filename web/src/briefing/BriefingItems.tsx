@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { dayName } from "../chart/model";
 import { handOver, MAY_BE_SHARED } from "../home/AskBox";
+import { Part } from "../Part";
 import { REGIONS, sourcesOf, topicName, type Briefing, type DocumentCopy, type Item } from "./briefing";
 import "./briefing.css";
 
@@ -23,7 +24,9 @@ export function BriefingItems({ briefing, items, open = false, leave, followUp =
   return (
     <ol className="briefing-items">
       {items.map(item => (
-        <li key={item.id}><BriefingItem briefing={briefing} item={item} open={open} leave={leave} followUp={followUp} /></li>
+        <li key={item.id}>
+          <Part name="This item"><BriefingItem briefing={briefing} item={item} open={open} leave={leave} followUp={followUp} /></Part>
+        </li>
       ))}
     </ol>
   );

@@ -1,12 +1,17 @@
 import { useId } from "react";
 import { monthName } from "../chart/model";
+import { Part } from "../Part";
 import type { AccuracyBand, ForecastSeriesFile } from "./types";
 
 type Format = (value: number) => string;
 
-export function AccuracyPanel({ file, title = "Forecast accuracy", format, first, onChange }: {
-  file: ForecastSeriesFile; title?: string; format: Format; first: boolean; onChange: (first: boolean) => void;
-}) {
+type Props = { file: ForecastSeriesFile; title?: string; format: Format; first: boolean; onChange: (first: boolean) => void };
+
+export function AccuracyPanel(props: Props) {
+  return <Part name="The accuracy of past forecasts"><Panel {...props} /></Part>;
+}
+
+function Panel({ file, title = "Forecast accuracy", format, first, onChange }: Props) {
   const bands = first ? file.accuracy.first_reported : file.accuracy.latest;
   const id = useId(); // a topic page shows several panels
   const limited = bands.find(band => band.thin);

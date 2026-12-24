@@ -1,6 +1,7 @@
 // How past forecasts did, as both Economy pages show it next to the forecasts it scores: one table by lead time, with the
 // bias and the average size of error named apart and the counts each rests on. Figures come ready-made from the page's
 // file (scripts/economy/accuracy.py); nothing is worked out here but their wording.
+import { Part } from "../Part";
 import type { Accuracy as Scored, AccuracyBand } from "../inflation/types";
 import { inSentence } from "./FedProjections";
 
@@ -22,7 +23,13 @@ function yearsText(years: string[]) {
   return years.length === 1 ? `1 (${years[0]})` : `${years.length} (${years[0]} to ${years[years.length - 1]})`;
 }
 
-export function Accuracy({ accuracy, name }: { accuracy: Scored; name: string }) {
+type Props = { accuracy: Scored; name: string };
+
+export function Accuracy(props: Props) {
+  return <Part name={`How past ${props.name} did`}><Table {...props} /></Part>;
+}
+
+function Table({ accuracy, name }: Props) {
   if (!accuracy.scored) {
     return (
       <div className="accuracy">
