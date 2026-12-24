@@ -6,6 +6,8 @@ with the API stopped is checked in tests/web_server_container.py."""
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -20,6 +22,19 @@ FAKE_AWS = LOGGER + r'''
 arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
 name=$(arg --name "$@")
 case "$1 $2" in
+  "s3 sync")
+    # From the bucket ($FAKE/bucket) as the real command decides it: a file of the same size counts as the same when
+    # the bucket's is newer, or, with --exact-timestamps, only when the times are equal too.
+    [ -d "$FAKE/bucket" ] || exit 0
+    target=${*: -1}
+    for file in "$FAKE"/bucket/*; do
+      here=$target/${file##*/}
+      if [ -e "$here" ] && [ "$(wc -c < "$file")" = "$(wc -c < "$here")" ] && [ ! "$here" -nt "$file" ]; then
+        [[ "$*" == *--exact-timestamps* ]] && [ "$file" -nt "$here" ] || continue
+      fi
+      cat "$file" > "$FAKE/incoming" && touch -r "$file" "$FAKE/incoming" && mv "$FAKE/incoming" "$here"
+    done
+    for here in "$target"/*; do [ -e "$FAKE/bucket/${here##*/}" ] || rm "$here"; done ;;
   "ssm get-parameter") cat "$FAKE/parameters/${name##*/}" 2>/dev/null || echo value ;;
   "ssm put-parameter") arg --value "$@" > "$FAKE/parameters/${name##*/}" ;;
   "s3api list-objects-v2") [ ! -e "$FAKE/no-listing" ] || exit 254; cat "$FAKE/newest-copy" 2>/dev/null || echo None ;;
@@ -41,6 +56,7 @@ start() {  # start SERVICE IMAGE FORCED
   echo "$2" > "$FAKE/running/$1"
 }
 [ "$1" = login ] && cat > /dev/null
+[ "$1" = images ] && cat "$FAKE/images" 2>/dev/null
 [ "$1" = compose ] || exit 0
 command=$2; shift 2
 case "$command" in
@@ -114,6 +130,7 @@ class ServerTest(unittest.TestCase):
         for name, text in tools.items():
             (self.fake / "bin" / name).write_text(text)
             (self.fake / "bin" / name).chmod(0o755)
+        self.server = SERVER
         self.publish(images="one", bundle="v1")
         result = self.script("start.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -127,11 +144,11 @@ class ServerTest(unittest.TestCase):
 
     def script(self, name):
         env = {**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake),
-               "SERVER": str(SERVER), "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
+               "SERVER": str(self.server), "RAG_BUCKET": "b", "RAG_PARAMETERS": "/rag", "RAG_API_REPOSITORY": "r/api",
                "RAG_PROXY_REPOSITORY": "r/proxy", "RAG_SITE_DATA": str(self.data), "RAG_DAILY_DATA": str(self.data),
                "RAG_PUBLIC": str(self.public), "RAG_SITE_DOMAIN_FILE": str(self.root / "site-domain"),
                "RAG_DAILY_PID_FILE": str(self.root / "daily.pid"), "RAG_DAILY_LOCK": str(self.root / "daily.lock")}
-        return subprocess.run(["bash", str(SERVER / name)], env=env, capture_output=True, text=True, timeout=60,
+        return subprocess.run(["bash", str(self.server / name)], env=env, capture_output=True, text=True, timeout=60,
                               check=False)
 
     def containers(self):
@@ -203,6 +220,17 @@ class StartTests(ServerTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.containers(), ["stop api", "start api"])
 
+    def test_the_images_a_rollback_serves_stay_on_the_server_while_new_ones_are_tried(self):
+        for previous in ("one", "one new-untried zero"):  # as site.sh names them after a deploy, and during it
+            with self.subTest(previous=previous):
+                (self.fake / "images").write_text("two\none\nzero\n")
+                (self.fake / "parameters" / "previous-image-tag").write_text(previous + "\n")
+                self.publish(images="two")
+                (self.fake / "log").unlink()
+                self.assertEqual(self.script("start.sh").returncode, 0)
+                removed = [line for line in (self.fake / "log").read_text().splitlines() if "docker rmi" in line]
+                self.assertEqual(removed, ["docker rmi r/api:zero", "docker rmi r/proxy:zero"])
+
     def test_the_web_server_starts_while_the_api_does_not(self):
         (self.fake / "running" / "api").unlink()
         (self.fake / "running" / "proxy").unlink()
@@ -245,6 +273,58 @@ class StartTests(ServerTest):
         self.assertEqual(self.script("start.sh").returncode, 0)
         self.assertTrue([line for line in (self.fake / "log").read_text().splitlines()
                          if line.startswith("cp ") and "daily-run.service" in line])
+
+
+class ServerFilesTests(ServerTest):
+    """A server whose files came from the bucket, where a deploy or a rollback puts a release's files (site.sh)."""
+
+    def setUp(self):
+        super().setUp()
+        self.server, self.bucket = self.root / "server", self.fake / "bucket"
+        self.bucket.mkdir()
+        self.releases = 0
+        self.release({path.name: path.read_text() for path in SERVER.iterdir()})
+        shutil.copytree(self.bucket, self.server)
+
+    def release(self, files):
+        """Every file goes to the bucket again at each release, changed or not."""
+        self.releases += 1
+        for name, text in files.items():
+            (self.bucket / name).write_text(text)
+            os.utime(self.bucket / name, (1_700_000_000 + 60 * self.releases,) * 2)
+
+    def start(self):
+        """As the server's service starts the site: its own sync, as the template wrote it, and then the script."""
+        (command,) = re.findall(r"ExecStartPre=/usr/bin/(aws .*)", (DEPLOY / "aws" / "template.yaml").read_text())
+        command = command.replace("${Bucket}", "b").replace("/opt/rag/server/", f"{self.server}/")
+        subprocess.run(["bash", "-c", command], check=True,
+                       env={**os.environ, "PATH": f"{self.fake / 'bin'}:{os.environ['PATH']}", "FAKE": str(self.fake)})
+        result = self.script("start.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_a_changed_script_of_the_same_length_is_applied_and_so_is_its_rollback(self):
+        before = {path.name: path.read_text() for path in self.bucket.iterdir()}
+        after = {**before, "start.sh": before["start.sh"].replace("Serving images", "SERVING images"),
+                 "heartbeat.sh": before["heartbeat.sh"].replace("healthy", "HEALTHY")}
+        for files, says in ((after, "SERVING images one"), (before, "Serving images one")):
+            with self.subTest(says=says):
+                self.release(files)
+                self.assertIn(says, self.start())
+                self.assertEqual({path.name: path.read_text() for path in self.server.iterdir()}, files)
+
+    def test_a_release_s_new_script_arrives_and_one_no_longer_in_the_bucket_goes(self):
+        self.release({"rag-new.timer": "[Timer]\n"})
+        self.start()
+        self.assertTrue((self.server / "rag-new.timer").exists())
+        (self.bucket / "rag-new.timer").unlink()
+        self.start()
+        self.assertFalse((self.server / "rag-new.timer").exists())
+
+    def test_files_that_cannot_be_fetched_stop_the_start_with_the_site_as_it_was(self):
+        (self.fake / "bin" / "aws").write_text('#!/bin/bash\n[ "$1 $2" != "s3 sync" ]\n')
+        self.assertNotEqual(self.script("start.sh").returncode, 0)
+        self.assertEqual(self.containers(), [])
 
 
 class NightlyRunTests(ServerTest):

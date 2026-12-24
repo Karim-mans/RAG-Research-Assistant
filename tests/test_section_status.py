@@ -13,21 +13,31 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from scripts.daily import report, run as daily
+from scripts.daily import cli as daily_cli, report, run as daily
 from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
-from scripts.ingestion.collectors import hmt_forecasts
+from scripts.ingestion.collectors import bea, hmt_forecasts
 from scripts.ingestion.storage import store_article
 from scripts.sources.permissions import switch
 from tests import test_daily_run
+from tests.test_bea import KEY, FakeBea
 from tests.forecast_fixtures import uk_inflation
 from tests.test_daily_run import article
+from tests.test_fed_projections import held
 from tests.test_forecast_files import edition
 from tests.test_hmt_forecasts import NAMED, GovUk
 
 ROOT = Path(__file__).resolve().parents[1]
+ECONOMY = ("hmt_forecasts", "fed_projections", "bea")
+collect_treasury, collect_bea = hmt_forecasts.collect, bea.collect  # the real ones, which the nights' fakes replace
+
+
+def projections_page():
+    """The held page of the September 2026 meeting, cut to Table 1 and its title: the fake embedder has 21 vectors."""
+    doc = held("20260916")
+    return {**doc, "paragraphs": [p for p in doc["paragraphs"] if p.startswith("Table 1. ")], "tables": doc["tables"][:1]}
 
 
 class SectionStatusTest(test_daily_run.DailyRunTest):
@@ -71,7 +81,8 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
 
     def test_a_source_of_figures_alone_says_nothing_about_the_lists_of_documents(self):
         for name in ("new_documents", "news"):
-            self.assertEqual(SECTIONS[name].sources({"ons", "bea", "eia_api", "hmt_forecasts"}), {"ons"})
+            self.assertEqual(SECTIONS[name].sources({"ons", "bea", "eia_api", "hmt_forecasts", "fed_projections"}),
+                             {"ons"})
 
     def test_a_good_night_updates_every_section_and_a_quiet_one_keeps_the_dates_of_the_last_change(self):
         self.workbook("2026-11", "2026-11-10", [1.] * 13)
@@ -137,7 +148,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
             uk_inflation(db)
         if treasury:
             with patch.object(cli, "fetch", treasury), patch.object(hmt_forecasts, "REQUEST_INTERVAL", 0), \
-                    redirect_stdout(io.StringIO()):
+                    patch.object(hmt_forecasts, "collect", collect_treasury), redirect_stdout(io.StringIO()):
                 cli.refresh("hmt_forecasts", None, date(2026, 12, 13), self.paths.archive, server=True)
 
     def inflation(self):
@@ -198,11 +209,89 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         uk, kept = self.inflation()["parts"]
         self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
 
-    def test_the_treasurys_forecasts_wait_for_their_first_collection_and_no_night_collects_them(self):
-        self.assertNotIn("hmt_forecasts", daily.DAILY_SOURCES)
+    def test_a_night_leaves_the_paused_sources_out_unless_they_are_named(self):
+        self.assertLessEqual(set(ECONOMY), set(daily.DAILY_SOURCES))
+        for named, expected in ((), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES)), (ECONOMY, set(ECONOMY)):
+            archive = self.paths.archive
+            environment = {"OPENAI_API_KEY": "test", daily_cli.CAP_SETTING: "0.20",
+                           daily_cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
+            with patch.dict("os.environ", environment), patch.object(daily_cli, "load_dotenv"), \
+                    patch.object(daily_cli, "Steps") as steps, redirect_stdout(io.StringIO()), \
+                    patch.object(daily_cli, "run", return_value={"version": "daily-1", "status": "succeeded", "steps": []}):
+                daily_cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive),
+                                *(["--sources", *named] if named else [])])
+            self.assertEqual(set(steps.call_args.kwargs["sources"]), expected)
+
+    def economy(self, *, key=KEY, treasury=None):
+        """The real collectors of the economy sources, with GOV.UK and BEA faked, and one held page of projections."""
+        self.treasury, self.bea = treasury or GovUk(), FakeBea()
+        for module, collect in ((hmt_forecasts, collect_treasury), (bea, collect_bea)):
+            self.enterContext(patch.object(module, "collect", collect))
+        self.enterContext(patch.object(hmt_forecasts, "REQUEST_INTERVAL", 0))
+        self.enterContext(patch.object(
+            cli, "fetch", lambda url: self.bea(url) if url.startswith("https://apps.bea.gov/") else self.treasury(url)))
+        self.enterContext(patch.dict("os.environ", {"BEA_API_KEY": key}))
         self.collect_inflation()
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_article(db, projections_page(), b"<the saved page>")
+
+    def test_a_night_with_the_economy_sources_on_collects_all_three_onto_the_inflation_page(self):
+        self.economy()
         self.first_night()
-        self.assertIsNone(self.inflation()["parts"][0]["forecasts"])
+        uk, us = self.inflation()["parts"]
+        self.assertEqual((uk["forecasts"]["edition"], us["projections"]["meetings"][-1]["edition"]), ("2026-11", "2026-09"))
+        self.assertEqual(us["pce"]["values"][-1]["period"], "2026-10")
+        record = self.night(15)
+        self.assertEqual(record["status"], "succeeded", self.problems)
+        self.assertEqual([record["added"][source] for source in ECONOMY],
+                         [{"documents": 0, "checked": 5, "files": 1}, {"documents": 0},
+                          {"documents": 0, "checked": 92, "files": 0}])  # the same figures again: nothing new
+
+    def test_an_economy_source_that_fails_stops_neither_the_others_nor_what_the_page_shows(self):
+        self.economy()
+        self.first_night()
+        before = self.inflation()["parts"]
+        self.treasury.raw = b"<html>busy</html>"
+        damaged = projections_page()
+        damaged["tables"] = []
+        with closing(sqlite3.connect(self.paths.archive)) as db:
+            store_article(db, damaged, b"<a newer copy>")
+        self.collectors.articles = [article(date(2026, 12, 15), "2", "Storage fell.")]
+        with patch.dict("os.environ", {"BEA_API_KEY": ""}):
+            record = self.night(15)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        for source, said in zip(ECONOMY, ("other columns", "meeting of 16 September 2026 .* were not read",
+                                          "BEA_API_KEY is not set"), strict=True):
+            self.assertRegex(record["added"][source]["error"], said)
+            self.assertRegex(record["steps"][1]["error"], f"Collecting {source} failed: .*{said}")
+        self.assertNotIn(KEY, json.dumps(record))
+        self.assertEqual(record["added"]["eia_news"]["documents"], 1)
+        self.assertEqual(self.inflation()["parts"], before)
+        self.assertEqual(self.section("inflation")[0], "partly_checked")
+        self.assertEqual(self.section("news")[0], "updated")  # they give the lists of documents nothing
+
+    def test_reading_the_held_projections_does_not_make_up_for_every_publisher_failing(self):
+        self.economy()
+        good = self.first_night()
+        self.treasury.raw = b""
+        for page in ("rates", "inflation"):
+            self.assertEqual(self.section(page)[1], good)
+        with patch.dict("os.environ", {"BEA_API_KEY": ""}):
+            some = self.night(15, sources=("eia_news", *ECONOMY))
+            record = self.night(16, sources=ECONOMY)
+        self.assertEqual(some["status"], "partial")  # EIA news was read, but none of these pages' publishers
+        self.assertEqual((record["status"], record["steps"][1]["outcome"]), ("failed", "failed"))
+        self.assertEqual(record["added"]["fed_projections"], {"documents": 0})
+        for page in ("rates", "inflation"):
+            self.assertEqual(self.section(page)[:2], ("failed", good))
+
+    def test_reading_the_held_projections_by_hand_keeps_every_last_check(self):
+        self.economy()
+        good = self.first_night()
+        self.assertEqual(self.section("briefing")[1], good)
+        self.assertEqual(self.night(15, sources=("fed_projections",))["status"], "succeeded", self.problems)
+        for name, section in self.status()["sections"].items():
+            self.assertEqual(section["checked_at"], good, name)
 
     def test_a_killed_night_writes_nothing(self):
         self.first_night()

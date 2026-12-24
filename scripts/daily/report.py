@@ -76,9 +76,9 @@ def stopped(record):
 
 
 def notices(record):
-    """What a step, or the run as it ended, wants seen though nothing failed, such as an unusually large addition
-    (`growth.py`)."""
-    details = [*(step.get("detail") for step in record.get("steps", [])), record]
+    """What a source, a step or the run as it ended wants seen though nothing failed, such as a page that could not be
+    read again or an unusually large addition (`growth.py`)."""
+    details = [*(record.get("added") or {}).values(), *(step.get("detail") for step in record.get("steps", [])), record]
     return [detail["notice"] for detail in details if isinstance(detail, dict) and detail.get("notice")]
 
 

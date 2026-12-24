@@ -49,6 +49,8 @@ async function askedForPlace(fetch: ReturnType<typeof vi.fn<Fetch>>) {
 test("the clarifying question shows with a reply box; the reply continues the same question to its answer", async () => {
   const fetch = vi.fn<Fetch>();
   const box = await askedForPlace(fetch);
+  // The reply is shown with the shared answer, so the box says that before it is sent.
+  expect(box).toHaveAccessibleDescription("Your reply may appear in Shared Research too. Leave out personal details.");
   // No share link or feedback for a question that has not been answered yet.
   expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /answer without it/i })).toBeInTheDocument();

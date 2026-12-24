@@ -16,6 +16,14 @@ if bash "$here/daily-running.sh" --not-restarting; then
   echo "The daily run is going; the site starts again when it ends." >&2
   exit 1
 fi
+# This release's files, every one. The service's own sync, before this script, passes over a file as long as the one
+# already here even when the bucket's is newer, so a change of the same length, or its rollback, would never arrive.
+# --exact-timestamps fetches those too. It is here because the service is written only when the server is made. The
+# script then starts again, as this release has it.
+if [ -z "${RAG_SERVER_FILES_CURRENT:-}" ]; then
+  aws s3 sync --delete --exact-timestamps --only-show-errors "s3://$RAG_BUCKET/server/" "$here/"
+  RAG_SERVER_FILES_CURRENT=yes exec bash "$here/start.sh"
+fi
 # What a nightly run killed outright left behind: the web server would go on calling the site paused (daily.sh).
 bash "$here/daily-running.sh" || rm -f "$data/public/paused"
 
@@ -140,6 +148,7 @@ fi
 # Only the running images and the ones a rollback would start stay: each deploy adds about 1.2 GB to a 16 GB disk.
 # The registry keeps the last 10 versions, so an image removed here is pulled again if it is ever needed.
 previous_tag=$(parameter previous-image-tag 2>/dev/null || true)
+previous_tag=${previous_tag%% *}  # while new images are tried, more follows the tag (site.sh)
 for repository in "$RAG_API_REPOSITORY" "$RAG_PROXY_REPOSITORY"; do
   for tag in $(docker images --format '{{.Tag}}' "$repository"); do
     [ "$tag" = "$image_tag" ] || [ "$tag" = "$previous_tag" ] || docker rmi "$repository:$tag" >/dev/null || true

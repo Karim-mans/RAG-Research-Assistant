@@ -1,6 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import { ForecastChart } from "./ForecastChart";
+import { monthName, monthsBetween } from "./model";
 import { HENRY_HUB } from "./sample";
+import type { Edition } from "./types";
 
 test("draws a latest observation as its own mark, apart from the outcome line", () => {
   // A made-up provisional value for a month no edition has recorded yet; the sample itself has none.
@@ -20,14 +22,14 @@ test("draws a latest observation as its own mark, apart from the outcome line", 
   expect(screen.getByRole("group", { name: "November 2026 edition, dollars per million Btu" })).toBeInTheDocument();
 });
 
-// jsdom has no layout: this stand-in reports a phone's chart width (375 px screen less the page's gutters).
-function onPhone() {
+// jsdom has no layout: this stand-in reports the chart's width, a phone's by default (375 px less the page's gutters).
+function onPhone(width = 343) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private report: (entries: { contentRect: { width: number } }[]) => void) {}
       observe() {
-        this.report([{ contentRect: { width: 343 } }]);
+        this.report([{ contentRect: { width } }]);
       }
       disconnect() {}
     },
@@ -208,4 +210,39 @@ test("daily values are a line of their own, clear of the forecast, and the marke
   const end = draw(true);
   expect(Math.abs(end.daily[2][0] - end.forecast[1][0])).toBeLessThan(twoDays);
   expect(end.daily[0][0]).toBeGreaterThanOrEqual(0);
+});
+
+// The live site serves 23 editions of six years each, seven calendar years in all; the sample above has three.
+const SEVEN_YEARS: Edition[] = monthsBetween("2025-01", "2026-11").map((id) => {
+  const year = Number(id.slice(0, 4));
+  return { ...HENRY_HUB[0], id, name: monthName(id), lastHistory: `${year - 1}-12`,
+    points: monthsBetween(`${year - 4}-01`, `${year + 1}-12`).map((month) => ({ month, value: 3, cell: "A1" })) };
+});
+
+function axisNames(editions: Edition[], width: number) {
+  onPhone(width);
+  const { container, unmount } = render(<ForecastChart editions={editions} focus={editions.length - 1} overlays={editions.map((_, i) => i)}
+    showOutcome={false} unit="dollars per million Btu" selected={null} onSelect={() => {}} />);
+  const names = [...container.querySelectorAll(".axis-label")].map((e) => ({ name: e.textContent!, x: Number(e.getAttribute("x")) }));
+  unmount();
+  vi.unstubAllGlobals();
+  return names;
+}
+
+test.each([288, 328, 358, 398, 519, 520, 560, 568, 728, 736, 780, 984, 1192])(
+  "seven years of months on a chart %i px wide are named without one name running into the next", (width) => {
+    const names = axisNames(SEVEN_YEARS, width);
+    expect(names.length).toBeGreaterThanOrEqual(2);
+    // "Jan 2026" at 13 px is up to 58 px wide, in the fallback font.
+    for (const [i, { name, x }] of names.slice(1).entries()) expect(x - names[i].x, `${names[i].name}, ${name}`).toBeGreaterThan(60);
+  });
+
+test("the axis names as many months as there is room for", () => {
+  const names = (width: number, editions = SEVEN_YEARS) => axisNames(editions, width).map(({ name }) => name);
+  expect(names(343)).toEqual(["Jan 2022", "Jan 2024", "Jan 2026"]);
+  expect(names(728)).toEqual([2021, 2022, 2023, 2024, 2025, 2026, 2027].map((year) => `Jan ${year}`));
+  expect(names(1192)).toHaveLength(14);
+  // The sample's three years keep January and July, and January alone on a phone.
+  expect(names(728, HENRY_HUB)).toEqual(["Jul 2025", "Jan 2026", "Jul 2026", "Jan 2027", "Jul 2027"]);
+  expect(names(343, HENRY_HUB)).toEqual(["Jan 2026", "Jan 2027"]);
 });

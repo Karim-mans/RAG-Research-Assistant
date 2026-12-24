@@ -30,7 +30,7 @@ from filelock import FileLock
 from scripts.indexing import chroma_store
 from scripts.retrieval.corpus import corpus_path, open_corpus
 from scripts.retrieval.index import SearchIndex
-from scripts.retrieval.keyword import keyword_index_path, open_keyword_index
+from scripts.retrieval.keyword import Damaged as keyword_damage, keyword_index_path, open_keyword_index
 from scripts.sources.registry import REGISTRY, public_publishers
 
 # Names inside a bundle. The archive itself is not shipped; the corpus and keyword index are named after it.
@@ -214,9 +214,12 @@ def describe(index, version):
     """The manifest of an index, after checking that its corpus, keyword index and collection hold the same passages."""
     with closing(open_corpus(index.corpus)) as db:
         corpus, publishers = _corpus_contents(db), _corpus_publishers(db)
-    with open_keyword_index(index.keywords) as (model, catalog):
-        keywords = _corpus_contents(catalog)
-        model_count = model.scores["num_docs"] if model is not None else 0
+    try:
+        with open_keyword_index(index.keywords) as (model, catalog):
+            keywords = _corpus_contents(catalog)
+            model_count = model.scores["num_docs"] if model is not None else 0
+    except (keyword_damage, sqlite3.Error) as error:  # an empty or cut-short file, after a full disk or power cut
+        raise BundleError(f"The keyword index {index.keywords.parent} cannot be read: {error}") from error
     vectors = _stored_contents(index)
     # The client is closed afterwards, so the vector index it loaded is not still held when the next one is read.
     with closing(chromadb.PersistentClient(path=str(chroma_store.readable(index.chroma_dir, index.collection)))) as client:
