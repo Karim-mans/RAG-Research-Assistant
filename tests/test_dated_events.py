@@ -23,7 +23,8 @@ from scripts.dated_events.review import REVIEWED, approve, decline, read_reviewe
 from scripts.deploy.permitted import permitted
 from scripts.deploy.publish import is_public
 from scripts.sources.permissions import Permissions, series_terms
-from scripts.sources.registry import publishers_besides_eia
+from scripts.sources.publishers import PUBLISHERS
+from scripts.sources.registry import public_publishers, publishers_besides_eia
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.retrieval.corpus import Passage, open_corpus, save_corpus
 from scripts.retrieval.index import public_corpus_path
@@ -423,9 +424,10 @@ def invented_file():
     return INVENTED.read_bytes()
 
 
-def allowed(off=(), not_eia=None):
+def allowed(off=(), not_eia=None, private=None):
     """The registry's terms; by default the registry's other publishers too, as on the server."""
-    return Permissions(series_terms(), frozenset(off), publishers_besides_eia() if not_eia is None else frozenset(not_eia))
+    return Permissions(series_terms(), frozenset(off), publishers_besides_eia() if not_eia is None else frozenset(not_eia),
+                       public_publishers() - {private})
 
 
 class EventsFilePermissionsTests(unittest.TestCase):
@@ -470,6 +472,13 @@ class EventsFilePermissionsTests(unittest.TestCase):
             self.assertEqual((event["quote"], event["title"], event["reasons"]), (None, None, []))
             self.assertTrue(event["label"])
         self.assertEqual(problems_in_events(shown), [])
+
+    def test_a_publisher_that_is_no_longer_public_takes_its_events_with_it(self):
+        events = json.loads(invented_file())["events"]
+        events[0]["publisher"] = PUBLISHERS["ons"]
+        raw = json.dumps({**json.loads(invented_file()), "events": events}).encode()
+        self.assertEqual(self.published(raw, events)["events"], events)
+        self.assertEqual(self.published(raw, events, private="ons")["events"], events[1:])
 
     def test_a_file_that_fails_its_check_is_not_published(self):
         data = json.loads(invented_file())
