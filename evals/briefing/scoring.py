@@ -85,7 +85,7 @@ RULES = {
                 "lost is left out of recall, and a missing fact it lost out of the facts (the rest of a partial entry "
                 "still counts), listed apart with the nights, questions and checks the provider failed. A pass stops "
                 f"after {PROVIDER_STOP} runs in a row that lost anything to the provider; a judge call the provider "
-                "fails stops the pass at once.",
+                "still fails after two more tries stops the pass.",
     "unreadable": "A night that failed because the briefing model's own answers could not be read (cut off at the "
                   "output limit, or not JSON) counts against the briefing, as any night it failed. A pass stops after "
                   f"{UNREADABLE_STOP} such nights in a row, a run that called no model neither counting nor breaking "

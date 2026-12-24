@@ -27,8 +27,8 @@ from evals.briefing.demo import (
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import money, picking
 from scripts.retrieval.rerank import MissingKeyError
-from evals.briefing.run import (MODEL_STAGES, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
-                                reranking_stop, score_part)
+from evals.briefing.run import (MODEL_STAGES, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
+                                reranking_stop, saved_nights, score_part)
 from evals.briefing.score import RESULTS, main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
@@ -969,7 +969,7 @@ class FakeRepo:
     def head(self):
         return "c0ffee"
 
-    def changes_since(self, commit):
+    def changes_since(self, commit, paths=None):
         return self.changed
 
 
@@ -1637,6 +1637,86 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("calls after picking", found["why"])
 
 
+class SavedNightsTests(unittest.TestCase):
+    """A pass that takes the nights an earlier result paid for, grades them again and makes only the others."""
+
+    def setUp(self):
+        RunnerTests.setUp(self)
+        self.graded = 0
+
+    write_days, models, score = RunnerTests.write_days, RunnerTests.models, RunnerTests.score
+    failing_models = ProviderFailureTests.failing_models
+
+    def stopped_by_its_judge(self, after):
+        """A result whose judge failed for good after grading the items of `after` runs."""
+        class Failing(ScriptedJudge):
+            def items(judge, items):  # noqa: N805
+                self.graded += 1
+                if self.graded > after:
+                    raise PassStopped("the judge's items call failed 3 times: InternalServerError")
+                return super().items(items)
+        return self.score(judge=Failing())
+
+    def saved(self, folder, **changed):
+        days = json.loads((self.days / "development.json").read_text())["days"]
+        return saved_nights(folder, "development", days, **{"model_name": "fake-model", "repo": self.repo,
+                                                            "nightly": NIGHTLY_IN_TESTS, **changed})
+
+    def test_the_night_a_failed_judge_call_left_ungraded_is_taken_and_only_the_others_are_made(self):
+        whole = self.score()
+        stopped = self.stopped_by_its_judge(after=1)  # the second run's night was paid for and never graded
+        self.assertEqual(json.loads((stopped / "result.json").read_text())["runs"]["scored"], 1)
+        self.assertFalse((stopped / "days/2026-06-16/production/day.json").exists())
+        saved = self.saved(stopped)
+        self.assertEqual(saved.runs, {("2026-06-16", "archive"), ("2026-06-16", "production")})
+        from evals.briefing import run as running
+
+        with unittest.mock.patch.object(running, "make_briefing", wraps=running.make_briefing) as made:
+            finished = self.score(saved=saved)
+        self.assertEqual([call.args[0]["day"] for call in made.call_args_list], ["2026-06-17", "2026-06-17"])
+        manifest = json.loads((finished / "result.json").read_text())
+        self.assertEqual((manifest["state"], manifest["runs"]), ("complete", {"scored": 6, "planned": 6}))
+        self.assertEqual(manifest["nights_from"], {"result": stopped.name, "commit": "c0ffee", "runs": [
+            "2026-06-16 archive", "2026-06-16 production"]})
+        self.assertEqual(self.recall_and_errors(finished), self.recall_and_errors(whole))
+        report = (finished / "report.md").read_text()
+        self.assertIn(f"2 of these nights were made and paid for in {stopped.name}, at commit c0ffee", report)
+
+    def recall_and_errors(self, result):
+        runs = json.loads((result / "scores.json").read_text())["runs"]
+        return {kind: {key: run[key] for key in ("recall", "facts", "wrong_answers", "fidelity", "leaks", "causes",
+                                                 "quiet", "nights", "cost")} for kind, run in runs.items()}
+
+    def test_a_night_an_outage_or_a_failed_rerank_spoiled_is_made_again_and_so_is_one_the_pass_left_out(self):
+        outage = self.score(models_for=self.failing_models(openai.APIConnectionError(request=REQUEST)))
+        with self.assertRaisesRegex(Refused, "holds no night that can be taken"):
+            self.saved(outage)
+        whole = self.score()
+        night = whole / "days/2026-06-16/archive/night.json"
+        night.write_text(json.dumps(json.loads(night.read_text()) | {
+            "reranking": {"searches": 3, "failed": 1, "errors": ["503"]}}))
+        manifest = json.loads((whole / "result.json").read_text())
+        (whole / "result.json").write_text(json.dumps(manifest | {"stopped": {
+            "day": "2026-06-18", "run": "production", "when": "after", "why": "another version"}}))
+        (whole / "days/2026-06-17/archive/night.json").unlink()  # killed in its night
+        self.assertEqual(self.saved(whole).runs, {("2026-06-16", "production"), ("2026-06-17", "production"),
+                                                  ("2026-06-18", "archive")})
+
+    def test_nights_of_a_changed_briefing_are_graded_as_they_are_but_never_added_to(self):
+        whole, stopped = self.score(), self.stopped_by_its_judge(after=0)
+        self.repo.changed = ["scripts/briefing/writing.py"]
+        with self.assertRaisesRegex(Refused, "5 nights are still to be made, and since .* the briefing changed: "
+                                             "scripts/briefing/writing.py"):
+            self.saved(stopped)
+        self.assertEqual(len(self.saved(whole).runs), 6)
+        for changed, why in (({"model_name": "another"}, "not development nights of another"),
+                             ({"nightly": {"ofgem"}}, "the nightly sources were .*ofgem now")):
+            with self.subTest(why), self.assertRaisesRegex(Refused, why):
+                self.saved(whole, **changed)
+        with self.assertRaisesRegex(Refused, "no result to take nights from"):
+            self.saved(self.root / "nowhere")
+
+
 class JudgeSpendRecordTests(unittest.TestCase):
     """The judge's spend is saved as it goes (judge-spend.json in the pass's result folder), as the nights' is."""
 
@@ -1660,15 +1740,15 @@ class JudgeSpendRecordTests(unittest.TestCase):
             raise httpx.ReadTimeout("no answer in time", request=request)
 
         made = paid.make_judge("gpt-6-luna", self.guard.judge, transport=httpx.MockTransport(killed))
-        with self.assertRaises(PassStopped):
+        with unittest.mock.patch("evals.briefing.paid.sleep"), self.assertRaises(PassStopped):
             made.items([{"number": 1, "sentences": ["Stocks fell."]}])
-        [record] = on_disk  # sent once: the client never retries
-        [step] = record["steps"]
-        self.assertEqual((step["for"], step["cost"]), ("gpt-6-luna", None))
-        self.assertGreater(step["most"], 0)
+        self.assertEqual([len(record["steps"]) for record in on_disk], [1, 2, 3])  # each try reserved apart
+        for step in on_disk[-1]["steps"]:
+            self.assertEqual((step["for"], step["cost"]), ("gpt-6-luna", None))
+            self.assertGreater(step["most"], 0)
         again = self.read_back()
-        self.assertAlmostEqual(again.spent(), step["most"])
-        self.assertAlmostEqual(self.guard.spent(), step["most"])  # the guard reads it with the nights' records
+        self.assertAlmostEqual(again.spent(), 3 * step["most"])
+        self.assertAlmostEqual(self.guard.spent(), 3 * step["most"])  # the guard reads it with the nights' records
 
     def test_a_settled_call_counts_at_its_cost_on_disk(self):
         made = paid.make_judge("gpt-6-luna", self.guard.judge, transport=FakeProvider('{"items": []}').transport())
@@ -1815,8 +1895,38 @@ class ModelJudgeTests(unittest.TestCase):
             return httpx.Response(500, json={"error": {"message": "down"}})
         self.judge(FakeProvider())
         failing = paid.make_judge("gpt-6-luna", self.spend, transport=httpx.MockTransport(refuse))
-        with self.assertRaisesRegex(PassStopped, "judge call failed"):
+        with unittest.mock.patch("evals.briefing.paid.sleep"), \
+                self.assertRaisesRegex(PassStopped, "the judge's items call failed 3 times: InternalServerError"):
             failing.items([])
+
+    def test_a_judge_call_the_provider_fails_is_tried_again_and_one_it_refuses_is_not(self):
+        real, sent = FakeProvider('{"items": []}'), []
+
+        def answering(*failures):
+            def answer(request):
+                sent.append(request)
+                if len(sent) > len(failures):
+                    return real(request)
+                if failures[len(sent) - 1] is None:
+                    raise httpx.ReadTimeout("no answer in time", request=request)
+                return httpx.Response(failures[len(sent) - 1], json={"error": {"message": "no"}})
+            sent.clear()
+            return SimpleNamespace(transport=lambda: httpx.MockTransport(answer))
+        waits = self.enterContext(unittest.mock.patch("evals.briefing.paid.sleep"))
+        self.assertEqual(self.judge(answering(429, None)).items([]), {"items": []})
+        self.assertEqual([call.args[0] for call in waits.call_args_list], list(paid.JUDGE_WAITS))
+        # The timed-out try may have been billed, so it counts at its most; so does the one turned away.
+        self.assertEqual(sum(step["cost"] is None for step in self.spend.steps), 2)
+        self.assertEqual(len(self.spend.steps), 3)
+        made = self.judge(answering(400))
+        with self.assertRaisesRegex(PassStopped, "the judge's items call failed: BadRequestError"):
+            made.items([])
+        self.assertEqual(len(sent), 1)
+        # A share with no room for another try stops the pass as it always did.
+        made = self.judge(answering(500), share=0.006)  # one small call reserves $0.0041
+        with self.assertRaisesRegex(PassStopped, "share of the pass's cap could be passed"):
+            made.items([])
+        self.assertEqual(len(sent), 1)
 
 
     def test_a_request_over_the_judges_size_limit_is_not_sent_and_one_at_it_reserves_no_more_than_a_calls_most(self):
@@ -1941,6 +2051,27 @@ class PaidPassTests(unittest.TestCase):
         scores = json.loads((result / "scores.json").read_text())["runs"]["archive"]
         self.assertEqual((scores["reranking"]["searches"], scores["reranking"]["failed"]), (1, 0))
         self.assertIn("- Reranking (Cohere): none of 1 searches failed.", (result / "report.md").read_text())
+
+    def test_nights_already_paid_for_cost_only_the_judge_and_need_the_same_model_version(self):
+        self.reported = {False: "gpt-6-luna-2026-05-18", True: "gpt-6-luna-2026-05-18"}
+        first = self.score_paid()
+        most = paid.most_it_could_spend("development", judge_model="gpt-6-luna", folder=self.days, repo=self.repo,
+                                        earlier=first, nightly=NIGHTLY_IN_TESTS)
+        self.assertEqual((most["to_make"], most["nights"], most["lowest"]), (0, 0, most["judge"]))
+        self.asked.clear()
+        client = unittest.mock.patch("evals.briefing.paid.cohere_client", side_effect=MissingKeyError("none"))
+        with client:  # nothing is searched, so no Cohere key is needed
+            again = self.score_paid(earlier=first, most=most["lowest"])
+        self.assertEqual(self.asked, [])
+        manifest = json.loads((again / "result.json").read_text())
+        self.assertEqual((manifest["state"], manifest["pass"]["nights"]), ("complete", {}))
+        self.assertAlmostEqual(manifest["pass"]["spent"], manifest["pass"]["judge"]["spent"])
+        # A night still to make must be answered by the version that answered the saved ones.
+        (first / "days/2026-06-16/production/night.json").unlink()
+        self.reported[True] = "gpt-6-luna-2026-09-01"
+        manifest = json.loads((self.score_paid(earlier=first) / "result.json").read_text())
+        self.assertEqual((manifest["stopped"]["run"], manifest["stopped"]["when"]), ("production", "after"))
+        self.assertIn("changed partway", manifest["stopped"]["why"])
 
     def test_two_runs_in_a_row_with_a_failed_rerank_stop_the_pass_after_the_second(self):
         # Each run here makes one search: a single failed search does not stop the pass, the second run's does.
@@ -2366,6 +2497,23 @@ class PaidCommandTests(unittest.TestCase):
         code, _ = self.run_main("development", "--archive", str(archive), "--out", str(self.root / "mine"),
                                 "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
         self.assertEqual((code, self.paid.call_args.kwargs["out"]), (0, self.root / "mine"))
+
+    def test_with_from_it_says_which_nights_are_already_paid_for_and_hands_them_on(self):
+        self.models = lambda *args: replace(RunnerTests.models(self, *args), name="gpt-6-luna")
+        made = RunnerTests.score(self, model_name="gpt-6-luna", nightly=NIGHTLY)
+        self.paid.return_value = self.root
+        (self.root / "report.md").write_text("report")
+        argv = ("development", "--judge-model", "gpt-6-luna", "--from", str(made))
+        code, printed = self.run_main(*argv)
+        self.assertEqual(code, 2)
+        self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again.", printed)
+        self.assertIn("Nights: at most $0.00 (0 nights at $0.10;", printed)
+        self.assertIn("down to $0.04 (the judge's most)", printed)
+        code, _ = self.run_main(*argv, "--most", "0.04", "--yes")
+        self.assertEqual((code, self.paid.call_args.kwargs["earlier"]), (0, made))
+        code, printed = self.run_main("development", "--from", str(self.root / "nowhere"))
+        self.assertEqual(code, 2)
+        self.assertIn("refused: there is no result to take nights from", printed)
 
     def test_without_archive_the_pass_is_unchanged(self):
         self.paid.return_value = self.root

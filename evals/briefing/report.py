@@ -64,6 +64,9 @@ def report(scores, manifest):
                         f"{', '.join(map(str, versions['judge_seen'])) or 'none'})."]
     if note := manifest.get("version_note"):
         lines[2:2] = [f"**Model version:** {note}", ""]
+    if taken := manifest.get("nights_from"):
+        lines += [f"{len(taken['runs'])} of these nights were made and paid for in {taken['result']}, at commit "
+                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then.", ""]
     runs = manifest["runs"]
     if stopped := manifest.get("stopped"):
         when = STOPPED_WHEN.get(stopped["when"], stopped["when"])
