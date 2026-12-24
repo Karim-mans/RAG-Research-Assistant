@@ -196,7 +196,7 @@ The step's detail in the run record names each story under `given_up` on the fir
 
 ### What each step took
 
-Each step in the record, failed ones included, has four figures (`scripts/daily/measure.py`):
+Each step in the record, failed ones included, has five figures (`scripts/daily/measure.py`):
 
 | Field | What it is |
 | --- | --- |
@@ -204,8 +204,9 @@ Each step in the record, failed ones included, has four figures (`scripts/daily/
 | `peak_memory_bytes` | The most memory (RAM) the run held during the step |
 | `peak_swap_bytes` | The most swap the run held during the step |
 | `least_free_bytes` | The least memory and swap together the whole machine had left, which is how close it came to running out |
+| `least_disk_bytes` | The least room the disk that holds the archive and the index had left. Runs from before it was added lack it |
 
-`machine` in the record holds the machine's total memory and swap. Memory is sampled twice a second, so a shorter spike can be missed, unless it set a new high for the run. A figure that cannot be read is `null`, with the reason in the step's `unread`, never zero: a Mac reports neither `peak_swap_bytes` nor `least_free_bytes`.
+`machine` in the record holds the machine's total memory and swap. Memory and disk are sampled twice a second, so a shorter spike can be missed, unless it set a new high for the run's memory. A figure that cannot be read is `null`, with the reason in the step's `unread`, never zero: a Mac reports neither `peak_swap_bytes` nor `least_free_bytes`.
 
 The record is saved again as each step starts. A run killed for memory therefore leaves the figures of every step before it, and its last step, marked `interrupted`, is the one it was killed in. The dashboard's Ingestion section shows the last five measured runs side by side, one table per figure.
 
