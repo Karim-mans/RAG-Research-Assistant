@@ -28,7 +28,7 @@ DRAFTS = "drafts"
 # Picking, research and writing make paid calls under the briefing's own $0.10 cap (money.py). The real models
 # are made by models.make_models, but calling any needs Karim's go-ahead: until then Steps.briefing_models stays None,
 # no model is called and the list is kept for the trials.
-HELD = "held: no briefing models are switched on (they would be paid under the $0.10 cap); the list is kept for the trials"
+HELD = "held: no briefing models are switched on (site.sh briefing-trials-on); the list is kept for the trials"
 
 
 def saved_lists(store, versions):
@@ -53,10 +53,10 @@ def save(store, record):
 
 
 def brief(index, archive, store, *, records, served, day, version, cutoff, registry, perms, cards, publishing,
-          then=None):
+          then=None, held=HELD):
     """List what is new for the night `version`, save it, and hand it to `then` unless the night is quiet. `index` is
     the new public index, `served` the corpus served until now (or None) and `records` the earlier nights that served
-    their index. Returns what the run's record says of the step."""
+    their index. `held` says why, when there is no `then`. Returns what the run's record says of the step."""
     with open_catalog(index.keywords) as (_, catalog):
         shown = news.snapshots(catalog)
     before = set()
@@ -96,5 +96,5 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
         if isinstance(made, dict):
             detail["briefing"] = made
     else:
-        detail["next"] = HELD
+        detail["next"] = held
     return detail

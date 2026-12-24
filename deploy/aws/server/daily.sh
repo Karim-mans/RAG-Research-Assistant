@@ -108,6 +108,10 @@ explanations=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-explanation
 # "off", set with deploy/aws/site.sh news-on or news-off. Never set reads as off.
 news_attention=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-news-attention" \
   --query "Parameters[0].Value || 'off'" --output text)
+# Whether the run writes the night's briefing with the paid models: the day deploy/aws/site.sh briefing-trials-on was run,
+# or "off" (briefing-trials-off). Never set reads as off. Its caps are in scripts/briefing (money.py, trials.py).
+briefing_trials=$(aws ssm get-parameters --names "$RAG_PARAMETERS/daily-briefing-trials" \
+  --query "Parameters[0].Value || 'off'" --output text)
 export OPENAI_API_KEY COHERE_API_KEY EIA_API_KEY BEA_API_KEY RAG_DATA=$data RAG_PUBLIC=$data/public
 export RAG_API_IMAGE="$RAG_API_REPOSITORY:$image_tag" RAG_PROXY_IMAGE="$RAG_PROXY_REPOSITORY:$image_tag"
 export COMPOSE_FILE="$here/compose.yaml:$here/compose.server.yaml"
@@ -183,6 +187,7 @@ stopped=no
 trap 'stopped=yes; docker stop --time 20 "$container" >/dev/null 2>&1 || true' TERM INT
 docker compose run --rm --name "$container" --no-deps -e INGESTION_DAILY_CAP_USD="$cap" -e RAG_DAILY_EXPLANATIONS="$explanations" \
   -e RAG_DAILY_ALLOW_GROWTH="$allow_growth" -e RAG_DAILY_NEWS_ATTENTION="$news_attention" \
+  -e RAG_DAILY_BRIEFING_TRIALS="$briefing_trials" \
   -e RAG_DAILY_ALERT_FILE=/srv/rag/archive/.daily-alert.txt api \
   python -m scripts.daily --bundle-root /srv/rag/index --db /srv/rag/archive/eia.sqlite3 \
   --chroma-dir /srv/rag/chroma &

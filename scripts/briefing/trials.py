@@ -7,14 +7,20 @@ whether it became the day's briefing; one made while it was off never does, even
 
 Karim marks a trial good or not, with a reason. The mark is kept in the same private store (marks/<night>.json), never
 in the public folder; marking again replaces it. Drafts, research runs and marks are all kept: no rule removes them.
+
+The paid models that write the drafts are off until Karim turns the trial nights on (`site.sh briefing-trials-on`,
+which saves the day). While publishing is off they then stop by themselves (`over`): after TRIAL_NIGHTS nights with a
+draft, or before a night that could take the trial past TRIAL_CAP. That is a cap for the trial as a whole, on top of
+the night's own (money.CAP): nights that fail or draft nothing are paid for too, and would otherwise go on without
+end. Turning the trials on again starts a new trial from that day. Once publishing is on every night writes.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import logging
 from pathlib import Path
 import re
 
-from . import published
+from . import money, published
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +30,42 @@ MARKS = "marks"
 # A night's name, as the daily run gives it (daily-20261214T033000Z, -2 for a second run that second).
 NIGHT = re.compile(r"daily-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?")
 REASON_LENGTH = 2000
+TRIAL_NIGHTS = 10
+TRIAL_CAP = 1.00
+
+
+def since(setting):
+    """The day the trials were turned on, from the setting's text. None, which is off, for anything but a day."""
+    try:
+        return date.fromisoformat((setting or "").strip())
+    except ValueError:
+        return None
+
+
+def drafted_days(store):
+    """The days whose night drafted a briefing and kept it private, oldest first. Quiet and failed nights are no
+    trial, and two runs of one day are one night."""
+    drafts = (published.read(path) for path in (Path(store) / DRAFTS).glob("*.json") if NIGHT.fullmatch(path.stem))
+    return sorted({draft["day"] for draft in drafts if draft and draft.get("publishing") == "off"
+                   and draft.get("state") == "drafted" and draft.get("items") and isinstance(draft.get("day"), str)})
+
+
+def over(store, began, day):
+    """Why the trial that `began` on a day pays for no briefing on `day`, or None when it may. The day itself is not
+    counted: a night run again shares its first run's record and cap (money.py)."""
+    if began > day:
+        return f"the trial nights begin on {began}"
+
+    def in_trial(night):
+        return began.isoformat() <= night != day.isoformat()
+    if (nights := sum(map(in_trial, drafted_days(store)))) >= TRIAL_NIGHTS:
+        return f"the trial is over, since {nights} of its nights drafted a briefing"
+    spent = sum(money.NightSpend(store, path.stem).spent() for path in (Path(store) / money.SPEND).glob("*.json")
+                if in_trial(path.stem))
+    if spent + money.CAP > TRIAL_CAP + money.MARGIN:
+        return (f"the trial is over, since it has spent ${spent:.2f} of its ${TRIAL_CAP:.2f} and a night may "
+                f"take ${money.CAP:.2f}; {nights} of its nights drafted a briefing")
+    return None
 
 
 def considered(listing):

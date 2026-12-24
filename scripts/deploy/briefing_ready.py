@@ -20,20 +20,11 @@ are results to decide on. Turning publishing off asks for nothing.
 import json
 from pathlib import Path
 
-from scripts.briefing import published, trials
+from scripts.briefing import trials
 
 FORMAT = "briefing-test/1"
 TEST = Path(__file__).with_name("briefing_test.json")
 COVERAGE_MINIMUM = 0.50  # Karim, 2026-12-22; the scorer reports against it too (evals/briefing/scoring.py)
-TRIAL_NIGHTS = 10
-
-
-def trial_days(store):
-    """The days whose night drafted a briefing and kept it private, oldest first."""
-    drafts = (published.read(path) for path in (Path(store) / trials.DRAFTS).glob("*.json")
-              if trials.NIGHT.fullmatch(path.stem))
-    return sorted({draft["day"] for draft in drafts if draft and draft.get("publishing") == "off"
-                   and draft.get("state") == "drafted" and draft.get("items") and isinstance(draft.get("day"), str)})
 
 
 def test_problems(path, nightly):
@@ -61,6 +52,6 @@ def problems(store, *, nightly, test=None):
     """Why publishing may not be switched on yet; empty when it may. `store` is the private briefing store and
     `nightly` the sources the nightly run collects now."""
     found = test_problems(test or TEST, nightly)
-    if (count := len(trial_days(store))) < TRIAL_NIGHTS:
-        found.append(f"{count} of {TRIAL_NIGHTS} trial nights have drafted a private briefing")
+    if (count := len(trials.drafted_days(store))) < trials.TRIAL_NIGHTS:
+        found.append(f"{count} of {trials.TRIAL_NIGHTS} trial nights have drafted a private briefing")
     return found

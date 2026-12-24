@@ -32,13 +32,17 @@ off, and nothing here can turn publishing on. The record is saved as each stage 
 fails or is killed leaves what it had, and names the stage it failed in.
 
 The night runs in a short-lived process of its own (`in_own_process`), so the memory the assistant and its index take
-is returned to the server before the switch.
+is returned to the server before the switch. The nightly run must survive it: a server that runs out of memory stops
+this process first, and one that passes NIGHT_SECONDS is stopped (`within_limits`). Either way the night has failed, what it had
+started counts at its most, and the index still switches.
 """
 
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import closing, suppress
 from dataclasses import dataclass
+import faulthandler
 import json
 from multiprocessing import get_context
 from pathlib import Path
@@ -323,6 +327,20 @@ def finish(record, store, state, spend):
 # Its own process
 
 
+# The longest a night's draft may take. The site answers no questions while the nightly run goes on, and the run itself is
+# stopped after four hours (deploy/aws/server/daily-run.service), which would lose the night's index as well. A night
+# is expected to take a few minutes: at most a handful of questions, at about half a minute each.
+NIGHT_SECONDS = 30 * 60
+
+
+def within_limits(seconds):
+    """Run first in the child: end it after `seconds`, with where it was written to the log, and have a kernel short of
+    memory (Linux) stop it before the run that started it."""
+    faulthandler.dump_traceback_later(seconds, exit=True)
+    with suppress(OSError):
+        Path("/proc/self/oom_score_adj").write_text("1000")
+
+
 def night_from_store(make_models, *, store, version, archive, index, day, withheld):
     """The child process's work: the night's list as saved, its spend record, the models made here to meter against
     it, and the draft. Reading the list back from the store means what was given to the picking call is exactly what
@@ -337,9 +355,14 @@ def in_own_process(listing, *, make_models, store, archive, index, day, withheld
     """Make the night's draft in a short-lived process, so the memory it takes is returned when it ends. A failure in
     the child, or the child being killed, is raised here. `make_models(index, withheld, spend)` must be importable by name
     (a function at a module's top level), since the child starts afresh."""
-    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-        return pool.submit(night_from_store, make_models, store=store, version=listing["version"], archive=archive,
-                           index=index, day=day, withheld=withheld).result()
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"), initializer=within_limits,
+                             initargs=(NIGHT_SECONDS,)) as pool:
+        try:
+            return pool.submit(night_from_store, make_models, store=store, version=listing["version"], archive=archive,
+                               index=index, day=day, withheld=withheld).result()
+        except BrokenProcessPool as error:
+            raise BrokenProcessPool("the briefing's process was stopped before it was done: out of memory, or past its "
+                                    f"time of {NIGHT_SECONDS // 60} minutes") from error
 
 
 def withheld_now(root, registry):

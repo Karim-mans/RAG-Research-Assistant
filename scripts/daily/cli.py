@@ -1,7 +1,8 @@
 """Run the day's ingestion: back up, collect the daily sources, rebuild the indexes and serve the new public index.
 
 Paid: embeds new or changed passages, summarizes new EIA news documents and prepares a new STEO edition's explanations
-(OpenAI and Cohere; explanations have their own cap per edition, `run.EXPLANATIONS_CAP_USD`). Karim's standing OK for unattended
+(OpenAI and Cohere; explanations have their own cap per edition, `run.EXPLANATIONS_CAP_USD`), and writes the night's
+briefing once its trial nights are on (under a cap of its own, `scripts/briefing/money.py`). Karim's standing OK for unattended
 paid calls covers this run on the server only; run it locally only on a copy, with his OK. The result is saved in
 data/daily-runs/<version>.json. While the Mac has the archive checked out (scripts.mac_refresh) the run waits and
 records the wait. Exits with status 1 if a step failed (the previous index keeps serving), 2 if another run holds
@@ -25,6 +26,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from api.config import DEFAULT_RUN_STORE
+from scripts.briefing import trials
 from scripts.ingestion.storage import ROOT
 
 from .checkout import Busy, StaleCheckout
@@ -40,6 +42,10 @@ EXPLANATIONS_SETTING = "RAG_DAILY_EXPLANATIONS"
 # "on" lets the run read GDELT's daily files for the weekly news history (free, at most 10 files a night); anything
 # else, or unset, switches only that step off. On the server: deploy/aws/site.sh news-on or news-off.
 NEWS_ATTENTION_SETTING = "RAG_DAILY_NEWS_ATTENTION"
+# The day `deploy/aws/site.sh briefing-trials-on` was run lets each night write a briefing with the paid models, kept as
+# a private trial until briefings are published (at most $0.10 a night and $1.00 a trial: scripts/briefing/trials.py);
+# anything else, or unset, calls none of them. briefing-trials-off sets "off".
+BRIEFING_TRIALS_SETTING = "RAG_DAILY_BRIEFING_TRIALS"
 # "on" lets this one run embed more new passages than growth.py allows, for a backfill started by hand.
 GROWTH_SETTING = "RAG_DAILY_ALLOW_GROWTH"
 # Set on the server (deploy/aws/server/daily.sh): the alert goes to this file, which the server emails.
@@ -100,7 +106,8 @@ def main(argv=None, sender=None):
     steps = Steps(paths, sources=tuple(args.sources), spend_cap=cap,
                   run_store=run_store(), explanations=switched_on(os.getenv(EXPLANATIONS_SETTING)),
                   allow_growth=switched_on(os.getenv(GROWTH_SETTING)),
-                  news_attention=switched_on(os.getenv(NEWS_ATTENTION_SETTING)))
+                  news_attention=switched_on(os.getenv(NEWS_ATTENTION_SETTING)),
+                  briefing_since=trials.since(os.getenv(BRIEFING_TRIALS_SETTING)))
     so_far = {}
 
     def on_step(record):

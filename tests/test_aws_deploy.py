@@ -4,6 +4,7 @@ swaps the running and previous images. Nothing reaches AWS or builds an image.
 """
 
 import base64
+from datetime import UTC, datetime
 import json
 import os
 import re
@@ -435,6 +436,19 @@ class ExplanationsSwitchTests(SiteTest):
                 result = self.site(command)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.parameter("daily-explanations"), value)
+
+
+class BriefingTrialsSwitchTests(SiteTest):
+    """`site.sh briefing-trials-on` and `briefing-trials-off`: the parameter the nightly run reads."""
+
+    def test_the_switch_stores_the_day_it_was_turned_on_or_off_and_touches_nothing_else(self):
+        sent_before = len([line for line in self.log() if "send-command" in line])
+        for command, value in (("briefing-trials-on", datetime.now(UTC).date().isoformat()), ("briefing-trials-off", "off")):
+            with self.subTest(command=command):
+                result = self.site(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.parameter("daily-briefing-trials"), value)
+        self.assertEqual(len([line for line in self.log() if "send-command" in line]), sent_before)
 
 
 class NewsAttentionSwitchTests(SiteTest):
