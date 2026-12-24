@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,7 +57,11 @@ class CohereRerankerTests(unittest.TestCase):
         # A call counted as free never reaches the spend cap.
         silent = SimpleNamespace(billed_units=SimpleNamespace(search_units=None, input_tokens=None))
         nothing = SimpleNamespace(billed_units=SimpleNamespace(search_units=0, input_tokens=0))
-        for meta in (None, silent, nothing):
+        # Nor does a count that cannot be right: it would lower the day's total, or make the question's no number at all.
+        wrong = [SimpleNamespace(billed_units=SimpleNamespace(search_units=units, input_tokens=tokens))
+                 for units, tokens in ((None, -5200), (None, 0.5), (None, math.nan), (None, math.inf), (None, "192"),
+                                       (-1, None), (math.nan, None), (math.inf, None))]
+        for meta in (None, silent, nothing, *wrong):
             with self.subTest(meta):
                 self.assertEqual(self.rerank_charges(meta), [{"kind": "rerank", "model": "rerank-v5.0-pro",
                                                               "cost_usd": 0.0025, "cost_source": "estimate"}])
@@ -64,6 +69,10 @@ class CohereRerankerTests(unittest.TestCase):
         with gateway.metering([]) as calls:
             rerank_passages("q", passages, self.client(range(101)), top_n=101)
         self.assertEqual(calls[0]["cost_usd"], 0.005)
+        one_token = SimpleNamespace(billed_units=SimpleNamespace(search_units=None, input_tokens=1))
+        with gateway.metering([]) as calls:  # two passages cannot come to one token
+            rerank_passages("q", {"A": "a", "B": "b"}, self.client([0, 1], one_token), top_n=2)
+        self.assertEqual(calls[0]["cost_usd"], 0.0025)
         # Past what one search buys, a token for every byte: the query again with each passage, and 2 for each pair.
         with gateway.metering([]) as calls:
             rerank_passages("é" * 50, {"A": "a" * 60_000, "B": "é" * 20_000}, self.client([0, 1]), top_n=2)

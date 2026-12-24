@@ -85,17 +85,22 @@ def rerank_passages(query, passages, client=None, *, top_n):
 def billed_usd(billing, query, documents, search_price):
     """Dollars for one rerank: its billed tokens, else its billed search units, else the most it can have cost, so that
     the spend cap never takes a call for free. The query is billed again with every document, and a token is at least
-    one byte (the 2 are for what Cohere adds to each pair)."""
+    one byte (the 2 are for what Cohere adds to each pair). A count that cannot be right (not a number, or under one
+    token a document) is not believed: it would lower the day's total or leave the question without one."""
     tokens, units = getattr(billing, "input_tokens", None), getattr(billing, "search_units", None)
-    if tokens:
+    if _is_count(tokens, len(documents)):
         usd = tokens * USD_PER_MILLION_TOKENS / 1_000_000
-    elif units:
+    elif tokens is None and _is_count(units, 1):
         usd = units * search_price
     else:
         most_tokens = sum(len(query.encode()) + len(document.encode()) + 2 for document in documents)
         usd = max(math.ceil(len(documents) / DOCUMENTS_PER_UNIT) * search_price,
                   most_tokens * USD_PER_MILLION_TOKENS / 1_000_000)
     return round(usd, 9)
+
+
+def _is_count(value, least):
+    return isinstance(value, (int, float)) and math.isfinite(value) and value >= least
 
 
 def usd_per_search():
