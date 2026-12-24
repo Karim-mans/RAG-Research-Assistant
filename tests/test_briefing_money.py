@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import cohere
 import httpx
+import openai
 
 from scripts.briefing import checking, money, night, nightly, picking, writing
 from scripts.daily.explanations import metered_client
@@ -161,6 +162,33 @@ class MoneyTest(unittest.TestCase):
         [step] = [step for step in self.record()["steps"] if step["stage"] == "research"]
         self.assertEqual(step["cost"], 0.02)  # the refused call was never sent
         self.assertLessEqual(self.total(), money.CAP)
+
+    def test_a_night_whose_research_all_failed_fails_and_one_that_lost_a_question_still_drafts(self):
+        class Outage(Researcher):
+            def __call__(self, question, **options):
+                if len(self.asked) >= self.answers:
+                    raise openai.APIConnectionError(request=httpx.Request("POST", "https://example.org"))
+                return super().__call__(question, **options)
+        two = picks(["snapshot-41"], ["snapshot-42"])
+        down, half = Outage(), Outage()
+        down.answers, half.answers = 0, 1
+        with self.assertRaises(night.BriefingFailed) as raised:
+            self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())
+        self.assertEqual(raised.exception.stage, "research")
+        for pick in ("pick-1", "pick-2"):
+            self.assertIn(f"research for {pick} failed: APIConnectionError", str(raised.exception))
+        self.assertEqual((self.draft()["state"], self.draft()["failed_in"]), ("failed", "research"))
+        self.assertEqual(self.write.calls, [])
+        # Run again, the outage goes on and the money for these questions is gone: capped, as money alone is in the way.
+        self.assertEqual(self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())["state"], "capped")
+        with self.assertRaises(night.BriefingFailed) as raised:  # five picks: two fail, the money leaves out three
+            self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)), down,
+                           listed={**five_documents(), "version": "daily-five", "day": "2026-12-02"})
+        self.assertIn("research for pick-2 failed", str(raised.exception))
+        self.assertIn("could pass the briefing's $0.1 cap", str(raised.exception))
+        detail = self.run_night(Model(two), Model(five_items(1)), half,
+                                listed={**five_documents(), "version": "daily-half", "day": "2026-12-01"})
+        self.assertEqual((detail["state"], len(detail["problems"])), ("drafted", 1))
 
     def test_a_paid_call_outside_a_step_is_refused(self):
         with self.assertRaises(CapReached):

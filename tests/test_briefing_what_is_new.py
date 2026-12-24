@@ -128,6 +128,14 @@ class WhatIsNewTest(Nights):
         # Figures and outlook changes count from the last briefing that did not fail, as the documents do.
         self.assertEqual(self.saved(record)["since"], self.saved(briefed)["cutoff"])
 
+    def test_a_night_the_money_stopped_leaves_its_stories_to_the_next_night(self):
+        self.night(13)
+        self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
+        capped = self.night(14, briefing_next=lambda listing: {"state": "capped", "problems": ["the cap stopped it"]})
+        self.assertEqual(capped["status"], "partial", capped["steps"])
+        self.collectors.articles = []
+        self.assertEqual(self.listed(self.night(15)), [("Article 1", "new")])
+
     def test_a_briefing_drafted_with_a_problem_still_counts_so_its_stories_are_not_listed_again(self):
         # A night that drafted its briefing while one question failed ends the step partial, with an error; it made a
         # briefing all the same, so the next night must not list its stories again.

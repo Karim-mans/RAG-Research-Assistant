@@ -490,6 +490,15 @@ class CauseTests(unittest.TestCase):
         del self.draft["writing"], self.draft["checking"]
         self.assertEqual(self.cause(), ("provider failure", "research"))
 
+    def test_another_questions_outage_does_not_excuse_research_that_did_not_count(self):
+        self.draft.update(state="failed", failed_in="research",
+                          error="ResearchFailed: research for pick-2 failed: APIConnectionError: Connection error.")
+        self.draft["research"][0]["counts"] = False
+        self.draft["research"].append({"pick": "pick-2", "outcome": "failed", "counts": False, "run_id": None,
+                                       "error": "APIConnectionError: Connection error."})
+        del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("generation failure", "quote check"))
+
     def test_the_real_clients_errors_as_saved_are_the_providers_and_their_other_errors_are_not(self):
         import cohere.errors
         from langchain_openai.chat_models.base import (OpenAIAPIError, OpenAIAuthenticationError,
@@ -1070,6 +1079,18 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("2026-06-16: capped; items lost unchecked 1 (money ran out 1)", text)
 
     def test_the_problems_a_night_reports_itself_are_in_the_report(self):
+        def unpaid(question, **options):
+            raise CapReached("the step's plan could be passed")
+
+        def models(day, kind, withheld):
+            return replace(self.models(day, kind, withheld), research=unpaid)
+        result = self.score(models_for=models)
+        [night] = [each for each in self.scores(result)["runs"]["archive"]["nights"] if each["day"] == "2026-06-16"]
+        ran_out = "the money ran out during research for pick-1: CapReached: the step's plan could be passed"
+        self.assertEqual((night["state"], night["problems"][0]), ("capped", ran_out))
+        self.assertIn(f"2026-06-16: capped; problems: {ran_out}", (result / "report.md").read_text())
+
+    def test_a_night_whose_every_question_failed_is_reported_as_failed_in_research(self):
         def down(question, **options):
             raise RuntimeError("provider down")
 
@@ -1077,9 +1098,9 @@ class RunnerTests(unittest.TestCase):
             return replace(self.models(day, kind, withheld), research=down)
         result = self.score(models_for=models)
         [night] = [each for each in self.scores(result)["runs"]["archive"]["nights"] if each["day"] == "2026-06-16"]
-        self.assertEqual(night["problems"], ["research for pick-1 failed: RuntimeError: provider down"])
-        self.assertIn("2026-06-16: nothing_researched; problems: research for pick-1 failed: RuntimeError: provider "
-                      "down.", (result / "report.md").read_text())
+        self.assertEqual(night["state"], "failed")
+        self.assertIn("the research stage failed: ResearchFailed: research for pick-1 failed: RuntimeError: provider down",
+                      (result / "report.md").read_text())
 
     def test_an_entry_with_a_wrong_fact_and_none_covered_is_wrong_and_does_not_appear(self):
         run = self.scores(self.score(judge=ScriptedJudge(wrong={"Fact 1.": "80 billion"})))["runs"]["archive"]
