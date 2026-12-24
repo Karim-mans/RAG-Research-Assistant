@@ -749,7 +749,7 @@ def run(steps, *, sleep=time.sleep, on_step=lambda record: None):
                 entry = {"step": name, "outcome": "interrupted", "error": KILLED}
                 record["steps"].append(entry)
                 save_progress(steps, record, on_step)
-                with measured(entry):
+                with measured(entry, steps.paths.archive.parent):  # the index is on the same disk
                     run_step(getattr(steps, name), entry)
                 failed = entry["outcome"] in ("failed", "capped")
             outcomes = [entry["outcome"] for entry in record["steps"]]
