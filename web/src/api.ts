@@ -150,10 +150,11 @@ export async function fetchCitation(askId: string, ref: string): Promise<CitedPa
   return response.json();
 }
 
-export async function fetchSharedAnswers(): Promise<SharedListEntry[]> {
+/** The shared list, newest first, and which answers are not shown at present, if any. */
+export async function fetchSharedAnswers(): Promise<{ answers: SharedListEntry[]; message?: string | null }> {
   const response = await request("/api/answers");
   if (!response.ok) throw new Error(`Shared answers request failed with ${response.status}`);
-  return (await response.json()).answers;
+  return response.json();
 }
 
 /** What the Research Assistant cannot read at present, or null. */

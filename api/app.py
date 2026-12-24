@@ -82,6 +82,8 @@ NO_PASSAGE = "This passage cannot be shown."
 # While one of EIA's data series is off the site, all text of EIA's reports is withheld (scripts/sources/permissions.py).
 NOT_SHOWN = ("This answer is not shown at present: a data series was taken off this site, and the answer may rest on EIA's "
              "reports, which can state its figures.")
+NOT_LISTED = ("Answers that may rest on EIA's reports are not shown at present: a data series was taken off this site, and "
+              "those reports can state its figures.")
 UNAVAILABLE = ("EIA's reports are not available here at present, because a data series was taken off this site. Questions "
                "are answered from the other publishers.")
 INVESTIGATIONS_PAUSED = ("Investigations are paused while a data series is not shown on this site, because their evidence "
@@ -749,9 +751,11 @@ def create_app(settings: Settings | None = None, *, answer=None, open_collection
     @app.get("/api/answers")
     def shared_list():
         """The newest answers that pass the shared-list check (`listable`) and were not hidden by hand
-        (python -m api.shared remove): open to every visitor, capped or not."""
+        (python -m api.shared remove): open to every visitor, capped or not. `message`
+        says which answers it leaves out at present, or is null."""
         left_out = withheld()
-        return {"answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
+        return {"message": NOT_LISTED if left_out else None,
+                "answers": [{"id": entry.id, "question": entry.run.question, "answered_at": entry.finished_at,
                              **run_titles(entry.run)}
                             for entry in store.listed(lambda e: listable(e) and may_show(e.run, left_out),
                                                       SHARED_LIST_LENGTH)]}

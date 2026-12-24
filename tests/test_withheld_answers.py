@@ -156,6 +156,15 @@ class AnswerTests(SwitchableApi):
         self.switch()
         self.assertEqual(client.get("/api/answers/nothing").json()["status"], "not_found")
 
+    def test_the_shared_list_says_which_answers_it_leaves_out(self):
+        client, ids = self.answered(citing_eia())
+        listed = client.get("/api/answers").json()
+        self.assertEqual(([a["id"] for a in listed["answers"]], listed["message"]), (ids, None))
+        self.switch()
+        listed = client.get("/api/answers").json()
+        self.assertEqual(listed["answers"], [])
+        self.assertIn("may rest on EIA's reports are not shown at present", listed["message"])
+
     def test_the_example_answer_is_hidden_too(self):
         _, (cited,) = self.answered(citing_eia())
         client = self.client(FakeAssistant(), **self.settings, example_answer=cited)

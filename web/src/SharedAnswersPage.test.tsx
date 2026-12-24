@@ -31,6 +31,15 @@ test("says so when nothing has been shared yet", async () => {
   expect(screen.getByRole("link", { name: "Ask the Research Assistant" })).toHaveAttribute("href", "/ask");
 });
 
+test("says when answers are left out, and not that none was shared", async () => {
+  const message = "Answers that may rest on EIA's reports are not shown at present.";
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(200, { answers: [], message })));
+  render(<SharedAnswersPage />);
+  expect(await screen.findByRole("status")).toHaveTextContent(message);
+  expect(screen.queryByText(/no answers have been shared yet/i)).toBeNull();
+  expect(screen.getByRole("link", { name: "Ask the Research Assistant" })).toHaveAttribute("href", "/ask");
+});
+
 test("an unreachable API shows an error", async () => {
   vi.stubGlobal("fetch", vi.fn().mockReturnValue(reply(500, {})));
   render(<SharedAnswersPage />);
