@@ -16,6 +16,15 @@ test("says what is logged, what is not kept, why there is a visitor ID, and for 
   expect(page).toHaveTextContent(/shared answers stay up after that/i);
 });
 
+test("says that a question with a cited answer is listed publicly by itself, and what keeps it off the list", () => {
+  render(<PrivacyPage />);
+  const page = screen.getByRole("main");
+  expect(page).toHaveTextContent(/added to Shared Research with that answer, for anyone to read/i);
+  expect(page).toHaveTextContent(/this happens by itself/i);
+  expect(page).toHaveTextContent(/left off the list if it is outside what the site covers, or if the site removed an email address/i);
+  expect(page).toHaveTextContent(/does not recognise every personal detail/i);
+});
+
 test("links back to the rest of the site through the footer", () => {
   render(<Site path="/privacy" />);
   expect(screen.getByRole("link", { name: "Ask a question" })).toHaveAttribute("href", "/ask");

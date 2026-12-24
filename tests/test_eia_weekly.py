@@ -6,7 +6,7 @@ either report existed, so `MadeUpEia` writes pages in the form the collector exp
 that form and with departures from it. They do not show that EIA's pages have that form: only the dry run in
 docs/ingestion.md can, and its saved replies should then replace the pages below."""
 
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from ctypes import c_ushort
 from datetime import date, timedelta
 import io
@@ -555,6 +555,24 @@ class DryRunTest(unittest.TestCase):
         code, printed = self.command()
         self.assertEqual(code, 1)
         self.assertIn(f"HTTP Error 403: Forbidden  {STORAGE}", printed)
+
+    def test_it_refuses_a_source_whose_requests_carry_a_key_before_any_request(self):
+        requested, key = [], "0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9"
+
+        def fetch(url):
+            requested.append(url)
+            raise OSError("no answer")
+
+        self.enterContext(patch.object(dry_run, "fetch", fetch))
+        self.enterContext(patch.dict("os.environ", {"BEA_API_KEY": key, "EIA_API_KEY": key}))
+        for source, instead in (("bea", "scripts.ingestion.collectors.bea"), ("eia_api", "key")):
+            with self.subTest(source), redirect_stdout(io.StringIO()) as printed, redirect_stderr(io.StringIO()) as refused:
+                with self.assertRaises(SystemExit):
+                    dry_run.main([source, "--folder", str(self.root / source)])
+                self.assertIn(instead, refused.getvalue())
+                self.assertNotIn(key, printed.getvalue() + refused.getvalue())
+                self.assertFalse((self.root / source).exists())
+        self.assertEqual(requested, [])
 
     def test_it_refuses_a_folder_that_holds_anything(self):
         (self.root / "dry").mkdir()

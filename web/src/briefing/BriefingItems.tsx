@@ -1,7 +1,7 @@
 // A briefing's items: what is new and why it matters, its labels and day, and the quotes and links each rests on.
 import { useState, type FormEvent } from "react";
 import { dayName } from "../chart/model";
-import { handOver } from "../home/AskBox";
+import { handOver, MAY_BE_SHARED } from "../home/AskBox";
 import { REGIONS, sourcesOf, topicName, type Briefing, type DocumentCopy, type Item } from "./briefing";
 import "./briefing.css";
 
@@ -98,7 +98,9 @@ function FollowUp({ item, leave }: { item: Item; leave?: (path: string) => void 
   return (
     <form className="follow-up" onSubmit={submit}>
       <label htmlFor={field}>Your follow-up question</label>
-      <textarea id={field} rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} />
+      <textarea id={field} aria-describedby={`${field}-shared`} rows={3} value={question}
+        onChange={(e) => setQuestion(e.target.value)} />
+      <p id={`${field}-shared`} className="may-be-shared">{MAY_BE_SHARED}</p>
       <button type="submit" disabled={!question.trim()}>Ask in the Research Assistant</button>
     </form>
   );

@@ -55,6 +55,9 @@ test("the Research Assistant page shows the question box, a worked example and h
   expect(screen.getByLabelText(/your question/i)).toBeInTheDocument();
   // What is stored lives on the Privacy page, not under the question box.
   expect(screen.queryByText(/stored for 90 days/i)).not.toBeInTheDocument();
+  // That a question may be listed publicly is said under the box, before it is asked.
+  expect(screen.getByLabelText(/your question/i)).toHaveAccessibleDescription(
+    "Your question and answer may appear in Shared Research. Leave out personal details.");
   expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
   expect(screen.getByRole("heading", { name: /how it works/i })).toBeInTheDocument();
   expect(await screen.findByText(example.question)).toBeInTheDocument();

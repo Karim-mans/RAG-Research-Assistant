@@ -14,6 +14,7 @@ from scripts.forecasts import SERIES
 from scripts.forecasts.cards import one_per_place
 from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
 from scripts.sources.permissions import permissions
+from scripts.sources.publishers import PUBLISHERS
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
@@ -22,7 +23,7 @@ ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
 # The US part's PCE blocks: all items (DPCERG) and excluding food and energy (DPCCRG).
 PCE_BLOCKS = ("pce", "pce_core")
 # The files that list what publishers put out: the field that names an item's source, and the lists.
-EIA_ITEMS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
+LISTS = {"documents.json": ("id", ("publishers",)), "news.json": ("source_id", ("new", "recent"))}
 # What a published event must hold exactly as Karim approved it (scripts/dated_events/reviewed.json).
 EVENT_FIELDS = ("day", "year_stated", "commodities", "label", "importance", "quote", "title", "publisher", "url",
                 "published_on", "availability")
@@ -77,8 +78,8 @@ def _kept(name, content, allowed):
         return _rates(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
-    if name in EIA_ITEMS and not may_quote(allowed):
-        return _without_eia(content, *EIA_ITEMS[name], allowed)
+    if name in LISTS:
+        return _lists(content, *LISTS[name], allowed)
     if name in OBSERVATION_FILES:
         return content if allowed.shows_observations(OBSERVATION_FILES[name].series_id) else None
     code = name.removesuffix(".json")
@@ -93,12 +94,13 @@ def _kept(name, content, allowed):
 
 def _events(content, allowed, approved):
     """The dated events that may be shown: only those Karim approved, exactly as he approved them, so an event made up
-    for a test or changed by hand never reaches a page; only the series shown; and without EIA's words while they may
-    not be quoted, since a title can state a figure too. Raises ValueError on a file that fails its check."""
+    for a test or changed by hand never reaches a page; only the series shown and the publishers that are public; and
+    without EIA's words while they may not be quoted, since a title can state a figure too. Raises ValueError on a file that fails its check."""
     if problems := events_file.problems_in_events(content):
         raise ValueError(problems[0])
     approved = {event["id"]: event for event in approved}
     quoting = may_quote(allowed)
+    public = {name for source, name in PUBLISHERS.items() if source in allowed.public}  # an event names no source ID
     kept = []
     for event in content["events"]:
         as_approved = approved.get(event["id"])
@@ -107,7 +109,7 @@ def _events(content, allowed, approved):
                 event["reasons"] != as_approved.get("reasons", []):
             continue
         commodities = [code for code in event["commodities"] if allowed.may("show", code)]
-        if not commodities:
+        if not commodities or event["publisher"] not in public:
             continue
         reasons = [reason for reason in event["reasons"] if quoting and reason["series"] in commodities]
         kept.append({**event, "commodities": commodities, "reasons": reasons,
@@ -255,9 +257,13 @@ def _only(held, *fields):
     return held and {field: held[field] for field in fields}
 
 
-def _without_eia(content, source, lists, allowed):
-    """The lists without EIA's items, and that they were left out: else the page would say that nothing is new. The whole
-    item goes, as its title can state a figure."""
+def _lists(content, source, lists, allowed):
+    """The lists without the items of a publisher that is no longer public, as the next night builds them. While EIA may
+    not be quoted its items go too, and the file says so: else the page would say that nothing is new. The whole item
+    goes, as its title can state a figure."""
+    content = {**content, **{name: [item for item in content[name] if item[source] in allowed.public] for name in lists}}
+    if may_quote(allowed):
+        return content
     kept = {name: [item for item in content[name] if item[source] in allowed.not_eia] for name in lists}
     left_out = any(len(kept[name]) < len(content[name]) for name in lists)
     return {**content, **kept, **({"withheld": ["EIA"]} if left_out else {})}
