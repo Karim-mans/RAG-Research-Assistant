@@ -204,7 +204,7 @@ For a publisher whose documents are searched, such as Ofgem. Follow the steps in
 
 **Going back can undo this:**
 
-- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it, and the command does not go back by itself: run `rollback-bundle` again. After step 6 the previous index is the Mac's, without the publisher.
+- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it: the command says so, goes back to the index from step 4 by itself and ends with an error. The API is down until then. After step 6 the previous index is the Mac's, without the publisher.
 - **Rolling back the images** (`rollback`, or the workflow's) to a release from before step 5 brings back the old `sources.json`: saved answers that used the publisher are shown again, so are its titles wherever a kept bundle still lists them, and the next nightly run collects it and puts it back in the index. If you must, switch the nightly run off first, and return to the newer release as soon as you can.
 
 If the publisher also has [headlines](#headlines-from-other-outlets) on the topic pages, take them down with `deploy/aws/site.sh headlines off ID`: they follow their own switch.
