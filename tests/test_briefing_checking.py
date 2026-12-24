@@ -142,6 +142,19 @@ class CheckingTest(unittest.TestCase):
                 self.assertIn("pick-2", detail["problems"][0])
                 self.assertIn("unreadable answer", detail["problems"][0])
 
+    def test_a_night_run_again_asks_again_after_a_check_that_left_out_a_sentence(self):
+        written = ["Storage fell by 80 Bcf.", "Storage fell by 80 Bcf in all."]
+        half = json.dumps({"sentences": [{"number": 1, "verdict": "supported"}]})
+        with self.assertRaises(night.BriefingFailed):
+            self.night_of("Storage fell by 80 Bcf in all.", written, check=Model(half))
+        self.assertEqual(len(self.check.calls), 1)
+        detail = self.night_of("Storage fell by 80 Bcf in all.", written)
+        self.assertEqual(len(self.check.calls), 1)  # the half answer is not reused
+        self.assertEqual((detail["state"], detail["items"]), ("drafted", 1))
+        self.assertLessEqual(self.spend.spent("checking"), money.SHARES["checking"])
+        self.assertEqual(self.night_of("Storage fell by 80 Bcf in all.", written)["state"], "drafted")
+        self.assertEqual(self.check.calls, [])  # a whole answer is
+
     def test_a_night_whose_every_item_is_lost_to_unreadable_answers_fails_and_names_each(self):
         # The check reads "not supported" for both, and neither repair answer can be read.
         with self.assertRaises(night.BriefingFailed) as failed:

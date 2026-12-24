@@ -6,6 +6,7 @@ API's briefing addresses, as a page with no web server in front reads them. The 
 web/src/briefing/Briefing.test.tsx, and a publisher's own revision in tests/test_briefing_pages.py."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -223,6 +224,10 @@ class OffSwitchTest(BriefingCase):
         allowed = permissions(self.root)
         self.assertEqual(published.series_of(record["items"][1], allowed), {"RNGWHHD", "NGHHUUS"})
         self.assertEqual(published.series_of(record["items"][2], allowed), set())
+        # Ofgem no longer public takes only its own item.
+        shown = published.public_copy(record, replace(allowed, public=allowed.public - {"ofgem"}))
+        self.assertEqual([bool(item.get("withheld")) for item in shown["items"]], [False, False, True])
+        self.assertNotIn("snapshot-2", shown["documents"])
         odd = {**record["items"][1], "figures": {"observed-NOSUCH-2026-04-02-v1": "1 unit"}}
         self.assertFalse(published.public_copy({**record, "items": [odd]}, allowed)["items"][0]["sentences"])
 
