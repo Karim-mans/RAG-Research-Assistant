@@ -14,7 +14,7 @@ read more than three days ago (web/src/topic/Headlines.tsx).
 """
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,7 @@ from . import feeds
 DECISIONS = "headlines-on.json"
 HEADLINES = "headlines.json"
 FORMAT = "headlines/1"
+SHOWN_FOR = timedelta(days=3)  # since an outlet was last read; STALE_MS in web/src/topic/Headlines.tsx
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,25 @@ def publish(root, public, *, registry=REGISTRY):
     shown = [{"id": each.id, "outlet": each.outlet, "time": each.time, "credit": each.credit, **saved[each.id]}
              for each in outlets(registry).values() if each.id in on and each.id in saved]
     _write(Path(public) / HEADLINES, {"format": FORMAT, "outlets": shown})
+
+
+def held(root, *, registry=REGISTRY):
+    """The outlets switched on that have headlines, whether or not they may be shown now."""
+    saved, on = _saved(Path(root) / HEADLINES), switched_on(root)
+    return frozenset(id_ for id_ in outlets(registry) if id_ in on and saved.get(id_, {}).get("headlines"))
+
+
+def shown(public, now):
+    """The outlets whose headlines the pages show, by the public file: the page hides one last read too long ago."""
+    found = _read(Path(public) / HEADLINES).get("outlets") or []
+    return frozenset(each["id"] for each in found if _is_recent(each.get("refreshed_at"), now))
+
+
+def _is_recent(read_at, now):
+    try:
+        return now - datetime.fromisoformat(read_at) <= SHOWN_FOR
+    except (TypeError, ValueError):
+        return False
 
 
 def withdraw(public):

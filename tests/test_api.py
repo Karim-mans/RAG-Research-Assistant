@@ -250,10 +250,12 @@ class ApiTests(ApiCase):
                        "licence": "Open Government Licence v3.0",
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
                                  "the Open Government Licence v3.0.",
-                       "terms_url": "https://www.ons.gov.uk/help/terms-conditions"}, public)
+                       "terms_url": "https://www.ons.gov.uk/help/terms-conditions",
+                       "search": "yes", "shown": [], "not_shown": []}, public)
         # The Bank of England is marked "public_index": false, so only the full index lists it.
         full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
-        self.assertEqual({entry["id"] for entry in full} - {entry["id"] for entry in public}, {"boe"})
+        self.assertIn("boe", {entry["id"] for entry in full})
+        self.assertNotIn("boe", {entry["id"] for entry in public})
         self.assertTrue(all(entry["licence"] and entry["credit"] and entry["terms_url"] for entry in full))
 
     def test_each_source_carries_the_latest_release_date_of_the_index_being_served(self):
@@ -531,6 +533,10 @@ class SharedAnswerTests(ApiCase):
         shared = response.json()
         self.assertEqual((shared["id"], shared["question"], shared["kind"], shared["gap"]),
                          ("ask-1", "How did US gas stocks change?", "answer", "No figure for March."))
+        # The question had no cutoff, so when it was answered is the only date the page has.
+        self.assertIsNone(shared["cutoff"])
+        self.assertEqual(shared["answered_at"], store.get("ask-1").finished_at)
+        self.assertTrue(shared["answered_at"])
         self.assertEqual(shared["claims"][0]["citations"][0]["publisher"],
                          "U.S. Energy Information Administration (EIA), Today in Energy")
         self.assertEqual(assistant.calls, [])

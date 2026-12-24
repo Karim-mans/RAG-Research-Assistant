@@ -164,6 +164,49 @@ This takes a series off every published file at once, with no deploy, index chan
 
 The decision is the file `/data/index/series-off.json` on the data disk. It is not in the daily backup, so after moving to a new data disk switch the series off again before the site opens. Rolling back to images built before this command existed would publish without it; images built before it covered the Assistant would answer from EIA's reports again, and images built before the news list would show EIA's titles in the new documents again.
 
+## Taking a publisher off the site
+
+For a publisher whose documents are searched, such as Ofgem. Follow the steps in order: merging the change first does not work. The API refuses to start on an index that still holds the publisher, so the deploy goes back to the release before and the publisher's titles come back. The code's part is rehearsed offline (`tests/test_publisher_removed.py`); the steps have not been run on the server. This is not the way to take EIA's outlook (`eia_steo`) off: every forecast page rests on it.
+
+**What visitors notice.** The publisher stays on the site until step 5. From step 4 to the end of step 6, the pages made from forecast files (Explorer, topic pages, news list, Latest changes) say their data is not available, because a bundle packed on the Mac holds none of those files. Search answers from the Mac's index, which is older than the server's, until step 6. The Assistant is away for about 10 minutes in step 4, some minutes in step 5 and the whole run in step 6.
+
+1. **Prepare the change on a branch, and do not merge it.** In `sources.json`, set the publisher's `"public_index"` to `false`. If the nightly run collects it, add it to `PAUSED_SOURCES` in `scripts/daily/run.py`: the server refuses to collect a publisher that is not public, and every night would end as partial with an email. Get the tests to pass.
+2. **Switch the nightly run off.** This does not stop a run that is going: step 4 then says so and changes nothing, and `deploy/aws/site.sh bundle VERSION` serves the packed index once the run has ended. A run between steps 4 and 5 still uses the old `sources.json` and puts the publisher back in the index.
+   ```bash
+   deploy/aws/site.sh daily-off
+   ```
+   The nightly run cannot leave the publisher out by itself: its check refuses an index that lacks passages of the one being served.
+3. **Build the public index without the publisher**, on the Mac, in the main checkout (the one with `data/`), with the branch from step 1 checked out and nothing else using `data/chroma`. The first command deletes the Mac's public collection, which is made again from the full one by the second, with no paid call. Without it the packing in step 4 is refused, because deleted passages stay in the collection's files.
+   ```bash
+   uv run python -c "from scripts.indexing.public import drop_collection; from scripts.retrieval.index import PUBLIC; drop_collection(PUBLIC.chroma, PUBLIC.collection)"
+   uv run python -m scripts.indexing --build-public
+   ```
+4. **Serve that index**, from the same checkout and branch (about 35 minutes to pack, then about 10 to load). If the site does not come up on it, the command goes back to the old index; stop there.
+   ```bash
+   deploy/aws/site.sh bundle
+   ```
+5. **Merge the branch** and wait for the `Deploy` workflow to succeed. This takes the publisher's titles, dated events, briefing items and saved answers off the site. If the deploy fails, the old release is back and so are they: find out why before going on, and leave the nightly run off.
+6. **Rebuild the pages' files with one run by hand.** First leave the note that a restored archive leaves (in a session on the server: `aws ssm start-session --target SERVER_ID`):
+   ```bash
+   echo by-hand | sudo tee /data/index/archive-restored
+   ```
+   With it the run builds the server's public collection afresh, which still holds the publisher's passages in its files, and compares texts instead of document numbers, which can differ between the Mac and the server. Without it the run cannot switch, and nor can any later night. Then, on the Mac:
+   ```bash
+   deploy/aws/site.sh daily-run 1.00 allow-growth
+   ```
+   `allow-growth` is there because everything newer than the Mac's index counts as growth; what the server has embedded before is not paid for again. The run spends what a night does, at most the $1.00 named. If the run fails, the index from step 4 keeps serving and the forecast pages stay empty: read its email and run it again.
+7. **Check, then switch the nightly run on again.** The Explorer and the news list are back, the Sources page does not list the publisher, and a search for one of its titles finds nothing of it.
+   ```bash
+   deploy/aws/site.sh daily-on
+   ```
+
+**Going back can undo this:**
+
+- **`rollback-bundle` between steps 4 and 6** serves the index that still holds the publisher. Once step 5 is done, the API does not start on it, and the command does not go back by itself: run `rollback-bundle` again. After step 6 the previous index is the Mac's, without the publisher.
+- **Rolling back the images** (`rollback`, or the workflow's) to a release from before step 5 brings back the old `sources.json`: saved answers that used the publisher are shown again, so are its titles wherever a kept bundle still lists them, and the next nightly run collects it and puts it back in the index. If you must, switch the nightly run off first, and return to the newer release as soon as you can.
+
+If the publisher also has [headlines](#headlines-from-other-outlets) on the topic pages, take them down with `deploy/aws/site.sh headlines off ID`: they follow their own switch.
+
 ## Headlines from other outlets
 
 The topic pages can end with headlines from Carbon Brief, EIA and GOV.UK ([what is shown](forecast-files.md#headlines-from-other-outlets)). Each outlet is off until you switch it on:
@@ -239,10 +282,10 @@ Each night at 03:30 UTC the server collects the daily sources into its own copy 
 - **Stopping a run.** `sudo systemctl stop daily-run` on the server, or the run's own limit of 4 hours, ends its container first (within about 20 seconds), then emails you and starts the site again.
 - **No down email for the nightly stop.** While the run is going, and until the API is back, the heartbeat checks that the home page and one data file are served. The `SiteDown` alarm stays quiet if they are, and goes off if the web server dies in the night. A run that fails sends its own email. If the API does not come back after the run, the pause ends, the parts that need it show an error, and the alarm goes off.
 - **Deploys wait for the run.** A deploy, `bundle`, `restart` or rollback during the run is refused and changes nothing (the server answers with status 75); run it again once the run has ended and the site is back. A run that would start while a deploy is starting the site is skipped and emails you.
-- **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page already lists them, with no release yet.
+- **EIA's weekly petroleum and gas storage reports are left out of the nightly run** until a dry run has checked their collector against the real pages and their first collection is approved ([what to run](ingestion.md#collect-eias-weekly-reports)). The Sources page lists them once they are collected.
 - **BLS is left out of the nightly run** (paused by Karim, 2026-12-15) until its first real collection is approved. Its collector reads the monthly price indexes again, from BLS's data API, but no release text ([why](ingestion.md#collect-us-consumer-prices)). `PAUSED_SOURCES` in `scripts/daily/run.py` lists it. The archive keeps the CPI releases it has.
 - **BEA's PCE prices are not collected by the nightly run** until their first collection is approved ([how](ingestion.md#collect-us-pce-prices)). Their key is stored now: register at https://apps.bea.gov/api/signup/ (BEA emails an activation link), add it to the main checkout's `.env` as `BEA_API_KEY=...`, then run `deploy/aws/site.sh secrets`; `status` lists `bea-api-key`. The run passes it on when stored, and goes ahead without it.
-- **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page already lists the department, with no release yet. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
+- **The UK energy department's announcements are left out too**, until their first collection is approved ([what it would take](ingestion.md#collect-uk-energy-department-announcements)). The Sources page lists the department once they are collected, or once its [headlines](#headlines-from-other-outlets) are shown. Until then a search of it, by the Research Assistant or over MCP, says that the index holds nothing from it and names the publishers that can be searched.
 - **The archive is copied off the server every night.** From the first run on, the server's archive is the only full one. Each run first copies it to `/data/archive/backups/` (the last 7 kept), and that copy then goes to the bucket as `backups/DAY/eia.sqlite3`, kept 7 days like the other backups (about 3 GB in all, roughly $0.07 a month; Karim, 2026-12-15). A failed upload emails you. [How to bring one back](#restoring-the-archive).
 - **Disk.** At its peak a run needs about 24 GB on the data disk (vector store about 6 GB, corpus and keyword index about 2.4 GB, 7 archive copies about 3 GB, 2 GB of swap, two installed index bundles and the run's new one), so the disk is 40 GB (Karim, 2026-12-15: about $1.60 a month more than 20 GB).
 - **The served bundle.** After a run switches the index, the server records the new bundle as `bundle-version` (and the old one as `previous-bundle-version`), so `deploy/aws/site.sh rollback-bundle` and the next start keep working as before. If the run is killed before it can do that, the next start does it (`deploy/aws/server/record-bundle.sh`).
@@ -304,6 +347,30 @@ The bucket holds the archive's nightly copies and visitors' runs for 7 days, but
 
 These steps for a lost disk have not been rehearsed on the server.
 
+### Taking the archive back from version 8 on the server
+
+Version 8 adds the `yearly_forecasts` table ([ingestion](ingestion.md#take-back-the-yearly-forecasts-table)). Code from before it refuses a version 8 archive, so the nightly run would fail every night (the site stays up). Before going back to images from before version 8 (`deploy/aws/site.sh rollback`, or the `Deploy` workflow's rollback), take the archive back first, with the newer images still in place. Not during a run.
+
+1. From the Mac, switch the nightly run off:
+   ```bash
+   deploy/aws/site.sh daily-off
+   ```
+2. On the server (`aws ssm start-session --target SERVER_ID`), stop the API, keep a copy of the archive, and take it back. It prints the number of collected forecasts it drops; the Treasury's file can be collected again for free.
+   ```bash
+   sudo docker stop rag-assistant-api-1
+   sudo cp -p /data/archive/eia.sqlite3 /data/archive/eia-at-version-8.sqlite3
+   sudo docker run --rm --user 1000 -v /data/archive:/srv/rag/archive "$(sudo docker inspect -f '{{.Config.Image}}' rag-assistant-api-1)" python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as r; r(sqlite3.connect('/srv/rag/archive/eia.sqlite3'))"
+   ```
+   The same `docker run` wrapper made the backup on the server on 23 December 2026; the taking back itself was rehearsed on a copy of the live archive on a Mac, not on the server. It refuses an archive at any version but 8 and changes nothing then. It runs in one transaction, so a failure leaves the archive at version 8.
+3. From the Mac, start the site again, then roll the images back if that was the aim:
+   ```bash
+   deploy/aws/site.sh restart
+   deploy/aws/site.sh rollback
+   ```
+4. Switch the nightly run on again with `deploy/aws/site.sh daily-on` once the served images and the archive's version agree.
+
+To undo it, put the copy from step 2 back with the API stopped (`sudo mv /data/archive/eia-at-version-8.sqlite3 /data/archive/eia.sqlite3`), then `deploy/aws/site.sh restart`. Going further back, to version 6, works the same way with `revert_observation_versions`, after this step.
+
 ## News-attention trial
 
 Switched off on 2026-12-21 after one night, all refused; the meter uses GDELT's daily files instead ([why](news-attention.md)). The commands below stay for the record.
@@ -325,6 +392,32 @@ deploy/aws/site.sh news-on
 ```
 
 `news-on` also shows the Oil and Gas pages' news meter at once, and `news-off` stops the reading and takes the meter down at once (an empty `/data/public/news-attention.json`); the history stays in `/data/index/news-attention.json`, beside the bundles. The meter's copy of the setting is `/data/index/news-meter-on.json`, which every publish reads (a switch, a rollback, a start of the site) and every nightly run writes again from the parameter; without it the meter is off, so a history copied onto the server shows nothing until `news-on`. When on, each run reads at most 10 files of about 15 to 44 MB, one at a time, deleting each once it is counted (about 180 MB a week), with five seconds between requests. It reads the last complete week, Monday to Sunday, and retries days of the three weeks before that could not be read. It reads Brent and Henry Hub prices from the archive without writing to it. Whatever goes wrong is a notice in the step's detail, never a failed or partial run. The API is stopped during the run, so the step's memory (under 50 MB for the largest file on the Mac) does not compete with the site. A replaced server keeps the setting (it is a parameter), but not the history file.
+
+## When something fails
+
+What visitors see in each case, and what to do. Each case was rehearsed on a local copy on 2026-12-23. The details are in [the rehearsal](rehearsal.md), not on the server. Open the site first in every case. Home, the Energy pages, the Explorer and Latest changes come from the web server's own files, so if they load, the web server is fine.
+
+| What happened | What visitors see | What to do |
+| --- | --- | --- |
+| **A quiet night** (no email) | The sections say "Nothing new" with the night's check. | Nothing. |
+| **A source failed alone** (email: partial, naming the source) | The index switched. The sections that rest on that source say "Partly updated" or "Partly checked"; the rest are current. | Nothing if it is one night: the next night collects from the source's checkpoint. If the same source fails three nights running, read the error in the email. A key that is missing, such as `EIA_API_KEY is not set`, needs `deploy/aws/site.sh secrets`. |
+| **A failed night** (email: failed, with the step and the reason) | Yesterday's pages, which say "Update failed. This is the last good version." | Fix what the email names: disk space, a growth limit (see [Daily ingestion](#daily-ingestion)), the spend cap or a check. Then either wait for the next night or run `deploy/aws/site.sh daily-run` (the spend cap applies). |
+| **A run that was killed** (email with its exit status; 137 is out of memory) | Pages keep the last complete publication. After 36 hours without a check, they say the sections are late. | `deploy/aws/site.sh status`. If the run had switched the bundle but not published, the next start publishes it, so run `deploy/aws/site.sh restart` (not during a run). The dashboard shows the step it was killed in and the memory of the steps before it. Two kills in a row in the same step: switch the nightly run off (`daily-off`) and look at that step's memory before switching it on again. |
+| **No night ran** (morning email from the 08:30 check) | Pages are unchanged, then late after 36 hours. | `deploy/aws/site.sh status`. A replaced server needs `daily-on` again. Otherwise run `deploy/aws/site.sh daily-run`. |
+| **The API does not start** (after a run, a deploy or a rollback; `SiteDown` emails about 16 minutes later) | Pages work. The Research Assistant, Shared Research and investigations say they cannot be reached. Investigations on the Explorer and Latest changes say "Investigations cannot be reached right now." | Follow **When the site is down** in [Alerts](#alerts-when-the-site-is-down). `sudo journalctl -u rag-assistant -n 50` on the server shows why. `deploy/aws/site.sh restart` recovers a start that was cut off. After a deploy, `deploy/aws/site.sh rollback`; after a new bundle, `deploy/aws/site.sh rollback-bundle`. |
+| **The index or its files look wrong** | A section shows data that does not belong there. | `deploy/aws/site.sh rollback-bundle`. Pages already open keep what they have until they reload, then say "Earlier version". The status file and briefings do not move. Run it again to undo it. |
+| **Damaged archive** | Nothing at first; the next nights fail their checks. | [Restoring the archive](#restoring-the-archive). The pages do not change. The next night serves an index built from the restored copy. |
+| **Lost runs, feedback or briefings** | Shared answers or briefings are missing. | [Daily backup](#daily-backup): `restore.sh DAY`, then repeat at once every briefing correction or withdrawal made after that day. |
+| **A publisher objects to a series** | The series as usual, until it is switched off. | `deploy/aws/site.sh series off ID` (see [Taking a data series off the site](#taking-a-data-series-off-the-site)). It takes effect in under a minute, in every kept publication, briefing and meter week. A rollback, a night or a start does not bring it back. |
+| **Something is public that should not be** | Whatever it is, until it is taken down. | Take it down first: `series off`, `headlines off`, `news-off` or `briefings withdraw`, whichever covers it. Then check the folder (below). |
+
+**Checking the public folder.** `python -m scripts.deploy audit --root DIR --public DIR --private DIR` lists every file a visitor can fetch that does not belong to a listed feature, every series held without a registry entry, permission or credit, and the trial briefings, unapproved events, named forecasters' rows, Bank of England minutes and keys it can find ([what it checks, and what it cannot](rehearsal.md#what-may-be-public)). It changes nothing. It exits 1 and prints one line per problem; a key in a line is replaced and unexpected long names are cut, so no key's value is printed. It also lists headlines, the news meter or a withdrawn briefing's text still public after a decision took them down. A wrong folder, a public folder with no publication pointer and a private draft that cannot be read fail; without `--private` trial briefings are not looked for. After the forecast files are taken down on purpose, it fails with `forecasts/current.json: is missing, so no publication is served`; that is expected until they are published again. The passing line says how many files were checked. The command is not wired into `site.sh` yet. On the server it would run as `series.sh` runs its commands, in a container of its own beside the site:
+
+```bash
+docker compose run --rm --no-deps -T api python -m scripts.deploy audit --root /srv/rag/index --public /srv/public --private /srv/rag/archive/briefings
+```
+
+Check the container's mount of the private briefing store before relying on `--private`. That container, like `series.sh`'s, starts without the provider keys, so the rule that finds a key by its value finds nothing there: pass the keys into it, or rely on the rules by form and by field name. That run, and every failure above on the real server, belong to the final readiness check (ticket I3), which needs your yes.
 
 ## Going public
 
