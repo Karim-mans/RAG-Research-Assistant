@@ -51,8 +51,8 @@ SCHEMA += FEEDBACK_TABLE + """;
 -- One feedback per answer that is running or has finished, so a question is retried at most once; a failed
 -- investigation leaves the answer open to a new one.
 CREATE UNIQUE INDEX IF NOT EXISTS one_feedback_per_answer ON feedback (ask_id) WHERE status != 'failed';
--- Answers taken off the list of shared answers by hand (python -m api.shared remove). Kept apart so hiding never
--- edits a run. (Stores made before the shared-list check also hold an unused `shared` table of hand-marked answers.)
+-- Answers taken down by hand (python -m api.shared remove): off the list of shared answers, their links closed. Kept
+-- apart so hiding never edits a run. (Stores made before the shared-list check also hold an unused `shared` table of hand-marked answers.)
 -- Investigations of forecast changes that may be reused (api/investigations.py), by the inputs that decide them.
 CREATE TABLE IF NOT EXISTS explanations (
     ask_id TEXT PRIMARY KEY REFERENCES runs (id),
@@ -77,7 +77,7 @@ ADDED_COLUMNS = {
     "reply": "TEXT",              # the visitor's reply to it, screened like the question; NULL if they skipped it
 }
 # An entry's columns, in the order _entry reads them.
-COLUMNS = "id, status, saved_run, error, finished_at, clarify_run, reply"
+COLUMNS = "id, status, saved_run, error, finished_at, clarify_run, reply, id IN (SELECT id FROM hidden)"
 
 
 @dataclass
@@ -90,6 +90,7 @@ class Entry:
     # An ask continued after a clarifying question: the run that asked it, and the visitor's reply (None if skipped).
     clarifying: SavedRun | None = None
     reply: str | None = None
+    hidden: bool = False  # taken down by hand: neither listed nor opened by its link
 
 
 def _drop_once_per_answer(db):
@@ -188,15 +189,24 @@ class RunStore:
         return _entry(row) if row else None
 
     def hide(self, ask_id: str) -> bool:
-        """Keep an answer off the shared list; False if it was already hidden."""
+        """Take an answer down, off the shared list and closed to its link; False if it was already hidden."""
         with self._connect() as db:
             return db.execute("INSERT OR IGNORE INTO hidden (id, hidden_at) VALUES (?, ?)",
                               (ask_id, _now())).rowcount > 0
 
     def unhide(self, ask_id: str) -> bool:
-        """Let a hidden answer back on the shared list; False if it was not hidden."""
+        """Put a hidden answer back; False if it was not hidden."""
         with self._connect() as db:
             return db.execute("DELETE FROM hidden WHERE id = ?", (ask_id,)).rowcount > 0
+
+    def also_answers(self, ask_id: str) -> list[str]:
+        """The other entries still up that answer the same question: the retry made after feedback on this one, or the
+        answer this one is the retry of."""
+        with self._connect() as db:
+            rows = db.execute("SELECT retry_id FROM feedback WHERE ask_id = :id UNION SELECT ask_id FROM feedback "
+                              "WHERE retry_id = :id", {"id": ask_id}).fetchall()
+            return [other for (other,) in rows if other and db.execute(
+                "SELECT 1 FROM runs WHERE id = ? AND id NOT IN (SELECT id FROM hidden)", (other,)).fetchone()]
 
     def listed(self, keep, limit: int) -> list[Entry]:
         """The newest `limit` finished entries that `keep(entry)` accepts and were not hidden by hand, most recently
@@ -276,6 +286,9 @@ class RunStore:
             db.execute("UPDATE feedback SET status = 'finished', finished_at = ?, outcome = ?, investigation = ?, "
                        "retry_id = ? WHERE id = ?", (_now(), outcome, json.dumps(investigation, ensure_ascii=False),
                                                      retry_id, feedback_id))
+            # The answer was taken down while its retry was being written: the retry answers the same question.
+            db.execute("INSERT OR IGNORE INTO hidden (id, hidden_at) SELECT retry_id, ? FROM feedback "
+                       "WHERE id = ? AND retry_id IS NOT NULL AND ask_id IN (SELECT id FROM hidden)", (_now(), feedback_id))
 
     def fail_feedback(self, feedback_id: str, error: str) -> None:
         with self._connect() as db:
@@ -294,8 +307,8 @@ class RunStore:
 
 
 def _entry(row):
-    ask_id, status, saved, error, finished_at, clarifying, reply = row
-    return Entry(ask_id, status, _run(saved), error, finished_at, _run(clarifying), reply)
+    ask_id, status, saved, error, finished_at, clarifying, reply, hidden = row
+    return Entry(ask_id, status, _run(saved), error, finished_at, _run(clarifying), reply, bool(hidden))
 
 
 def _run(saved):

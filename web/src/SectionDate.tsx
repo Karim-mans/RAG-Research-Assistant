@@ -1,6 +1,7 @@
 // When a section last changed, when its sources were last checked, and how the last nightly run went for it. Each section
 // has its own: a monthly outlook and tonight's documents have no date in common.
 import { dayName } from "./chart/model";
+import { cannotShow, Part } from "./Part";
 import { useFile, usePublication } from "./publication";
 
 /** A section's name in both files (SECTIONS in scripts/daily/sections.py). */
@@ -47,9 +48,17 @@ export function useSectionRun(section: SectionName): { state: string; checked_at
   return run ? { state: shownState(run, null), checked_at: run.checked_at } : null;
 }
 
+type Props = { section: SectionName; built?: string | null; hidden?: boolean };
+
 /** `built` is the date of the section's own file, for a publication from before there were change dates. `hidden` says
  * that the last change may be one the page leaves out (permitted.py): then it names only the checks. */
-export function SectionDate({ section, built = null, hidden = false }: { section: SectionName; built?: string | null; hidden?: boolean }) {
+export function SectionDate(props: Props) {
+  return (
+    <Part fallback={<p className="section-date">{cannotShow("The date of the last update")}</p>}><Dates {...props} /></Part>
+  );
+}
+
+function Dates({ section, built = null, hidden = false }: Props) {
   const publication = usePublication();
   const dates = useFile<ChangeDates>(publication.load, "sections.json");
   const status = useFile<Status>(publication.status, "status.json");

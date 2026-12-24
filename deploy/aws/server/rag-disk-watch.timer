@@ -1,0 +1,9 @@
+[Unit]
+Description=Check every ten minutes how full the server's disks are
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

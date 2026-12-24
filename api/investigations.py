@@ -62,10 +62,10 @@ def answer_model():
 
 
 def prompt_version():
-    """A digest of every prompt text an investigation's answer depends on: the agent's instructions, the checked
-    figures' note and the prepared question's wording. Editing any of them changes it."""
+    """A digest of every text an investigation's answer depends on: the agent's instructions, the checked figures' note,
+    the prepared question's wording and the labels its claims carry. Editing any of them changes it."""
     texts = [prompts.INSTRUCTIONS, prompts.AS_OF_NOTE, prompts.LATEST_NOTE, figures.NOTE, investigation.CUTOFF,
-             *investigation.QUESTIONS.values()]
+             *investigation.QUESTIONS.values(), figures.FIGURES_ONLY, figures.THIS_OUTLOOK, figures.OTHER_SOURCES]
     return sha256(json.dumps(texts).encode()).hexdigest()[:16]
 
 

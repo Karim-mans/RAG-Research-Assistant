@@ -10,16 +10,18 @@ from scripts import gateway
 
 RERANK_MODEL = "rerank-v5.0-pro"
 # Fused passages sent to Cohere, by the live agent and the retrieval eval alike. A wider pool lets the
-# reranker recover passages that keyword and vector ranks both placed low; Cohere bills by search units,
-# which cover up to 100 documents each.
+# reranker recover passages that keyword and vector ranks both placed low; every passage sent is billed.
 RERANK_CANDIDATES = 40
-DOCUMENTS_PER_UNIT = 100
 # Seconds per request. The client already retries 408, 409, 429 and 5xx responses twice with backoff,
 # but its default timeout of 300 seconds lets one stalled request hold up a search for five minutes.
 RERANK_TIMEOUT = 30
-# Without the gateway Cohere bills search units, not dollars, so each unit is priced here. The newest rerankers report
-# no units, so a call that reports none is priced as the units its documents fill. The default is unconfirmed and set
-# high so the spend cap errs on the safe side (docs/gateway.md); set the real rate in this setting.
+# Without the gateway a reply says what was billed, not what it cost, so it is priced here (docs/gateway.md). Rerank 5 is
+# billed by the token, at $0.05 per million for Pro (https://cohere.com/blog/rerank-5, read 2026-12-24); a new
+# RERANK_MODEL needs its own price.
+USD_PER_MILLION_TOKENS = 0.05
+# Older rerankers are billed by the search, of up to 100 documents. This price is also what a caller sets aside before a
+# search: it buys 50,000 tokens, and forty of the longest passages with the longest query seen come to about 22,000.
+DOCUMENTS_PER_UNIT = 100
 PRICE_SETTING = "RAG_RERANK_USD_PER_SEARCH"
 DEFAULT_USD_PER_SEARCH = 0.0025
 
@@ -50,8 +52,7 @@ def rerank_passages(query, passages, client=None, *, top_n):
     """Rank a mapping of passage IDs to text for the query.
 
     Return the top_n IDs, best first, and the search units Cohere billed (None if it did not report them). The
-    call's cost goes to the run's meter: the gateway's figure through it, else its search units priced (an estimate),
-    reported or not, so that no call is taken for free by the spend cap.
+    call's cost goes to the run's meter: the gateway's figure through it, else `billed_usd`'s estimate.
     """
     if top_n < 1 or not query.strip():
         raise ValueError("Enter a question and a positive number of results.")
@@ -74,12 +75,32 @@ def rerank_passages(query, passages, client=None, *, top_n):
     if cost is not None:
         gateway.charge("rerank", RERANK_MODEL, cost, "gateway")
     else:
-        billed = math.ceil(len(refs) / DOCUMENTS_PER_UNIT) if units is None else units
-        gateway.charge("rerank", RERANK_MODEL, round(billed * price, 6), "estimate")
+        gateway.charge("rerank", RERANK_MODEL, billed_usd(billing, query, request["documents"], price), "estimate")
     positions = [row.index for row in response.results]
     if len(positions) != limit or len(set(positions)) != limit or any(not 0 <= i < len(refs) for i in positions):
         raise RerankError("Cohere returned an incomplete or invalid ranking.")
     return [refs[i] for i in positions], units
+
+
+def billed_usd(billing, query, documents, search_price):
+    """Dollars for one rerank: its billed tokens, else its billed search units, else the most it can have cost, so that
+    the spend cap never takes a call for free. The query is billed again with every document, and a token is at least
+    one byte (the 2 are for what Cohere adds to each pair). A count that cannot be right (not a number, or under one
+    token a document) is not believed: it would lower the day's total or leave the question without one."""
+    tokens, units = getattr(billing, "input_tokens", None), getattr(billing, "search_units", None)
+    if _is_count(tokens, len(documents)):
+        usd = tokens * USD_PER_MILLION_TOKENS / 1_000_000
+    elif tokens is None and _is_count(units, 1):
+        usd = units * search_price
+    else:
+        most_tokens = sum(len(query.encode()) + len(document.encode()) + 2 for document in documents)
+        usd = max(math.ceil(len(documents) / DOCUMENTS_PER_UNIT) * search_price,
+                  most_tokens * USD_PER_MILLION_TOKENS / 1_000_000)
+    return round(usd, 9)
+
+
+def _is_count(value, least):
+    return isinstance(value, (int, float)) and math.isfinite(value) and value >= least
 
 
 def usd_per_search():

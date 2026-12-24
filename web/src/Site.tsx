@@ -11,9 +11,11 @@ import { InflationPage } from "./inflation/InflationPage";
 import { LatestPage } from "./latest/LatestPage";
 import { McpServerPage } from "./McpServerPage";
 import { NotFoundPage } from "./NotFoundPage";
+import { cannotShow, Part } from "./Part";
 import { PrivacyPage } from "./PrivacyPage";
 import { RatesPage } from "./rates/RatesPage";
 import { useHas } from "./publication";
+import { RecordPage } from "./RecordPage";
 import { ReplayPage } from "./replay/ReplayPage";
 import { sharedAnswerId } from "./ShareLink";
 import { SharedAnswerPage } from "./SharedAnswerPage";
@@ -76,6 +78,15 @@ function pageFor(path: string): ReactNode {
   return <NotFoundPage />;
 }
 
+// In place of a page that cannot be drawn at all; one of its parts alone says so in its own place (Part.tsx).
+function BrokenPage() {
+  return (
+    <RecordPage title="Something went wrong" intro={cannotShow("This page")}>
+      <p><a href="/ask">Ask the Research Assistant</a></p>
+    </RecordPage>
+  );
+}
+
 // Every page inside one layout: the navigation bar above it and the footer below.
 export function Site({ path: asked }: { path: string }) {
   // An address typed or shared with a slash at its end is the same page.
@@ -90,7 +101,7 @@ export function Site({ path: asked }: { path: string }) {
   return (
     <>
       <SiteNav tabs={tabs} current={currentTab(path)} />
-      {pageFor(path)}
+      <Part key={path} fallback={<BrokenPage />}>{pageFor(path)}</Part>
       <SiteFooter />
     </>
   );

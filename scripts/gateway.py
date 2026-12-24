@@ -7,7 +7,8 @@ RAG_GATEWAY_KEY. The privacy screening happens before a call is built, so the ga
 the provider would.
 
 The gateway reports each call's cost in a response header. Chat calls read it from the response; reranks and
-embeddings, which run inside the search, add theirs to the run's meter (`metering`) through `charge`. A call the
+embeddings, which run inside the search, add theirs to the run's meter (`metering`) through `charge`, as does a chat call
+that is never answered, at the most it can have cost (research_agent/utils/models.py). A call the
 gateway did not cost is recorded with no cost, and the run's figures estimate it from its tokens where they can
 (research_agent/utils/run_figures.py).
 """
@@ -55,7 +56,7 @@ def reported_cost(headers):
 
 @contextmanager
 def metering(calls: list):
-    """Collect the reranks and embeddings charged in this context (a run and the graph steps it starts) in calls."""
+    """Collect the calls charged in this context (a run and the graph steps it starts) in calls."""
     token = _meter.set(calls)
     try:
         yield calls
@@ -64,7 +65,8 @@ def metering(calls: list):
 
 
 def charge(kind, model, cost_usd, cost_source):
-    """Record one rerank or embedding call on the current run's meter; outside a run (ingestion, evals) it is dropped.
+    """Record one rerank, embedding or unanswered model call on the current run's meter; outside a run (ingestion,
+    evals) it is dropped.
 
     cost_source is "gateway" (reported by it), "estimate" (priced in the app) or None (not priced).
     """

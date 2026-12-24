@@ -3,6 +3,7 @@
 // beside the publications; a topic whose daily prices may not be shown is not in it, and then nothing is shown here.
 import { useRef } from "react";
 import { dayName, dollars } from "../chart/model";
+import { Part } from "../Part";
 import { useFile, usePublication } from "../publication";
 import { LATE_MS, STATES } from "../SectionDate";
 
@@ -58,6 +59,10 @@ function missing(count: number) {
 
 /** The meter of the topic whose price is one of `series`; none on other pages. */
 export function NewsMeter({ series }: { series: string[] }) {
+  return <Part name="The news meter"><TopicMeter series={series} /></Part>;
+}
+
+function TopicMeter({ series }: { series: string[] }) {
   // Only a page with one of the meter's prices asks for its file (history.TOPICS in scripts/news_attention).
   const asks = series.some((id) => PRICE_SERIES.includes(id));
   const { data, error } = useFile<MeterFile>(usePublication().meter, asks ? "news-attention.json" : undefined);
