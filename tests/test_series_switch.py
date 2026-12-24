@@ -416,6 +416,19 @@ class SwitchOffTests(SeriesCase):
         self.run_command("series", "off", "RNGWHHD")
         self.assertEqual([self.everywhere(value) for value in DAILY], [[], []])
 
+    def test_a_release_that_takes_a_right_away_removes_the_publications_that_offered_it(self):
+        before = self.pointer()
+        for right in ("download", "show"):
+            sources = json.loads(REGISTRY.read_text())
+            next(series for source in sources["sources"] for series in source.get("series", ()) if series["id"] == "NGHHUUS")[right] = False
+            registry = self.root / "sources.json"
+            registry.write_text(json.dumps(sources))
+            self.run_command("publish", registry=registry)
+            with self.subTest(right):
+                self.assertTrue(set(before.values()).isdisjoint(path.name for path in self.forecasts.iterdir()))
+            self.run_command("publish")
+            self.assertEqual(self.pointer(), before)
+
     def test_an_unknown_name_changes_nothing_and_lists_the_names_there_are(self):
         before = self.pointer()
         with self.assertRaises(SystemExit) as stopped, redirect_stderr(io.StringIO()) as said:
@@ -455,7 +468,7 @@ class ItHoldsTests(SeriesCase):
     def test_each_daily_oil_price_leaves_every_publication_alone_and_a_rollback_does_not_bring_it_back(self):
         for daily, outlook, other in (("RBRTE", "BREPUUS", "RWTC"), ("RWTC", "WTIPUUS", "RBRTE")):
             with self.subTest(daily=daily):
-                self.assertEqual(len(list(self.public.rglob(f"{daily}.json"))), 2)
+                self.assertTrue(all(f"{daily}.json" in self.published(version) for version in self.pointer().values()))
                 self.assertRegex(self.notice(daily)["credit"], "daily values through 1 April 2026$")
                 self.run_command("series", "off", daily)
                 for command in ("publish", "rollback"):
@@ -592,6 +605,33 @@ class ListsOfPublicationsTests(SeriesCase):
                     self.assertIn(other, self.published())
             (folder / name).write_text(good)
 
+    def registry_without(self, *publishers):
+        """The registry of a release in which these publishers are no longer public."""
+        data = json.loads(REGISTRY.read_text())
+        for source in data["sources"]:
+            if source["id"] in publishers:
+                source["public_index"] = False
+        registry = self.root / "sources.json"
+        registry.write_text(json.dumps(data))
+        return registry
+
+    def test_a_publisher_that_is_no_longer_public_leaves_every_publication_at_once(self):
+        before = self.pointer()
+        files = [self.published(version) for version in before.values()]
+        self.run_command("publish", registry=self.registry_without("ofgem"))
+        self.assertTrue(all(self.pointer().values()))
+        for version in self.pointer().values():  # nothing says EIA's were left out: they are there
+            self.assertEqual(self.lists(version), ({"new": NEWS_LIST["new"][:1], "recent": NEWS_LIST["recent"]},
+                                                   {"publishers": DOCUMENTS["publishers"][:1]}))
+        self.assertEqual(self.everywhere("Price cap rises"), [])
+        self.assertTrue(set(before.values()).isdisjoint(path.name for path in self.forecasts.iterdir()))
+        self.run_command("publish")
+        self.assertEqual([self.published(version) for version in before.values()], files)
+
+    def test_a_publisher_that_is_no_longer_public_stays_out_while_eias_items_are_left_out_too(self):
+        self.run_command("series", "off", "RNGWHHD", registry=self.registry_without("ofgem"))
+        self.assertEqual(self.lists(), ({**OTHER_NEWS, "new": []}, {**OTHER_DOCUMENTS, "publishers": []}))
+
     def test_an_eia_source_added_later_is_recognised_and_one_nobody_can_place_counts_as_eias(self):
         data = json.loads(REGISTRY.read_text())
         news = next(source for source in data["sources"] if source["id"] == "eia_news")
@@ -604,10 +644,11 @@ class ListsOfPublicationsTests(SeriesCase):
         registry.write_text(json.dumps(data))
         sources = ("weekly", "no_address", "no_host", "unregistered")
         items, groups = [listed(each, "Stocks fell") for each in sources], [{"id": each, "documents": [NEWS]} for each in sources]
+        known = [{"id": each, "documents": [NEWS]} for each in sources[:-1]]  # no entry says the last may be shown
         self.rebuild("news.json", new=items)
         self.rebuild("documents.json", publishers=[*groups, OFGEM])
         self.run_command("publish", registry=registry)
-        self.assertEqual([self.lists()[0]["new"], self.lists()[1]["publishers"]], [items, [*groups, OFGEM]])
+        self.assertEqual([self.lists()[0]["new"], self.lists()[1]["publishers"]], [items[:-1], [*known, OFGEM]])
         self.run_command("series", "off", "RNGWHHD", registry=registry)
         self.assertEqual(self.lists(), ({**OTHER_NEWS, "new": []}, OTHER_DOCUMENTS))
 

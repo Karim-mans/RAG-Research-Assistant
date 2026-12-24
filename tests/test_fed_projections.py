@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.economy import fed_projections
 from scripts.ingestion.collectors import fed
@@ -110,6 +111,7 @@ class FedProjectionsTest(unittest.TestCase):
             if meeting == "20250618":
                 doc["tables"][0]["rows"] = [row for row in doc["tables"][0]["rows"]
                                             if row[0]["text"] != "Federal funds rate"]
+                doc["tables"][0]["rows"].append([])  # an empty row is no reason to lose the other meetings
             if meeting == "20251210":
                 doc["tables"] = doc["tables"][1:]  # Table 1 gone: the charts' tables are not read in its place
             return doc
@@ -154,6 +156,24 @@ class FedProjectionsTest(unittest.TestCase):
         self.assertEqual(fed_projections.save(self.db), (1, []))
         self.assertEqual(saved(self.db, fed_projections.RATE)["2026-09"]["2026"], (4.0, 3.9, 4.4))
 
+    def test_a_meeting_whose_newer_copy_cannot_be_read_keeps_its_saved_figures(self):
+        hold(self.db)
+        fed_projections.save(self.db)
+        rows = "SELECT * FROM yearly_forecasts ORDER BY 1, 2, 3, 4, 5"
+        before = self.db.execute(rows).fetchall()
+        store_article(self.db, {**held("20260617"), "tables": []}, b"<a newer copy>")
+        changed, problems = fed_projections.save(self.db)
+        self.assertEqual((changed, len(problems)), (0, 1))
+        self.assertEqual(self.db.execute(rows).fetchall(), before)
+
+    def test_more_figures_than_the_held_meetings_can_give_are_refused_and_the_saved_ones_stay(self):
+        hold(self.db, meetings=MEETINGS[:6])
+        fed_projections.save(self.db)
+        hold(self.db)
+        with patch.object(fed_projections, "MAX_FIGURES", 143), self.assertRaisesRegex(ValueError, "144 figures, over 143"):
+            fed_projections.save(self.db)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM yearly_forecasts").fetchone(), (120,))
+
     def test_other_sources_rows_are_left_alone(self):
         self.db.execute("INSERT INTO yearly_forecasts VALUES ('hmt_forecasts', 'HMT_BANK_RATE_Q4', '2026-11', '2026-Q4', "
                         "'average', 3.9, 'https://example.gov.uk/a.csv', 'f1', 'row 2', '2026-12-20')")
@@ -173,7 +193,7 @@ class FedProjectionsTest(unittest.TestCase):
         run = Collection(self.db, Path(self.enterContext(tempfile.TemporaryDirectory())), date(2026, 12, 9),
                          date(2026, 12, 9), saved_pages("fed", pages))
         fed.collect(run)
-        # The collector itself writes no projections: the live archive changes only when they are read by hand.
+        # The collector itself writes no projections: the nightly run reads them after it.
         self.assertEqual(sorted(saved(self.db, fed_projections.RATE)), ["2026-09"])
         self.assertEqual(fed_projections.save(self.db), (3 * (4 + 4), []))
         rate = saved(self.db, fed_projections.RATE)

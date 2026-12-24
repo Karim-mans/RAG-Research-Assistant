@@ -111,7 +111,7 @@ class InflationFileTest(unittest.TestCase):
         rows = treasury.raw.splitlines(keepends=True)
         later = (b",46296,", b",46327,")
         treasury.raw = rows[0] + b"".join(r for r in rows[1:] if not any(day in r for day in later))
-        with patch.object(hmt_forecasts, "MAX_SINGLE", 0.5):
+        with patch.multiple(hmt_forecasts, MAX_SINGLE=0.5, MAX_SINGLE_NEWEST=2):
             collected(self.archive, treasury)
         forecasts = self.written()["parts"][0]["forecasts"]
         self.assertEqual(forecasts["edition"], "2019-01")

@@ -16,29 +16,32 @@ import json
 from pathlib import Path
 
 from scripts.daily import news
+from scripts.indexing.summaries import current_summaries
 from scripts.retrieval.corpus import open_corpus
 from scripts.retrieval.keyword import open_catalog
 
+from . import carried
 from .what_is_new import briefing_failed, what_is_new
 
 NIGHTS = "nights"
-# Picking, research and writing make paid calls under the briefing's own $0.10 cap (money.py). No real models are
-# made for them yet, and calling any needs Karim's go-ahead: until then Steps.briefing_models stays None, no model is
-# called and the list is kept for the trials.
+DRAFTS = "drafts"
+# Picking, research and writing make paid calls under the briefing's own $0.10 cap (money.py). The real models
+# are made by models.make_models, but calling any needs Karim's go-ahead: until then Steps.briefing_models stays None,
+# no model is called and the list is kept for the trials.
 HELD = "held: no briefing models are switched on (they would be paid under the $0.10 cap); the list is kept for the trials"
 
 
-def last_briefing(store, served_versions):
-    """The record of the newest briefing whose night served its index, or None."""
+def saved_lists(store, versions):
+    """The lists the nights of these versions saved, oldest first."""
     found = []
     for path in (Path(store) / NIGHTS).glob("*.json"):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if record.get("version") in served_versions and record.get("cutoff"):
+        if record.get("version") in versions and record.get("cutoff"):
             found.append(record)
-    return max(found, key=lambda record: datetime.fromisoformat(record["cutoff"]), default=None)
+    return sorted(found, key=lambda record: datetime.fromisoformat(record["cutoff"]))
 
 
 def save(store, record):
@@ -61,15 +64,28 @@ def brief(index, archive, store, *, records, served, day, version, cutoff, regis
         with closing(open_corpus(served)) as db:
             before = news.snapshots(db)
     # A night whose briefing failed saved its list but briefed nothing, so the one before it counts (briefing_failed).
-    previous = last_briefing(store, {record["version"] for record in records
-                                     if record.get("version") and not briefing_failed(record)})
+    # What such nights listed since is listed again, but not without end (carried.py).
+    served_nights = {record["version"]: briefing_failed(record) for record in records if record.get("version")}
+    earlier = saved_lists(store, {name for name, failed in served_nights.items() if not failed})
+    failed = [night for night in saved_lists(store, {name for name, failed in served_nights.items() if failed})
+              if not earlier or datetime.fromisoformat(night["cutoff"]) > datetime.fromisoformat(earlier[-1]["cutoff"])]
+    spent = carried.spent(failed, Path(store) / DRAFTS, day)
+    listed_before = {entry["snapshot_id"] for briefing in earlier for entry in briefing.get("documents", ())}
     with closing(open_corpus(archive)) as db:
-        listing = what_is_new(db, shown=shown, served=before, records=records, previous=previous, day=day,
-                              cutoff=cutoff, registry=registry, perms=perms, cards=cards)
+        listing = what_is_new(db, shown=shown, served=before, records=records, previous=earlier[-1] if earlier else None,
+                              listed_before=listed_before, day=day, cutoff=cutoff, registry=registry, perms=perms, cards=cards)
+        listing = carried.shortened(carried.without_spent(listing, spent), current_summaries(db))
     listing = {"version": version, "publishing": publishing, **listing}
     save(store, listing)
     detail = {"state": listing["state"], "publishing": publishing,
               **{part: len(listing[part]) for part in ("documents", "figures", "outlook_changes", "left_out")}}
+    # Named once, on the first night without them; the saved list names them every night.
+    before = carried.new_ids(failed[-1]) if failed else set()
+    if given_up := [{key: entry.get(key) for key in ("id", "title", "rule")} for entry in listing["left_out"]
+                    if entry["id"] in before and entry["rule"] in (carried.GIVEN_UP, carried.ANSWERED)]:
+        detail["given_up"] = given_up
+    if too_long := sum(entry["rule"] == carried.TOO_LONG for entry in listing["left_out"]):
+        detail["list_too_long"] = too_long
     if listing["state"] == "quiet":
         return detail
     if then is not None:

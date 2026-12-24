@@ -50,6 +50,7 @@ class Permissions:
     terms: dict[str, Terms]
     off: frozenset[str]
     not_eia: frozenset[str] = frozenset()  # the sources known to be another publisher's (registry.is_eia)
+    public: frozenset[str] = frozenset()  # the sources that may be shown at all (registry.public_publishers)
 
     def may(self, permission, series_id):
         """Whether a series is on the site and the registry allows this use of it."""
@@ -70,6 +71,11 @@ class Permissions:
         """Whether the latest observations in an outlook series' Explorer file may be shown."""
         carried = [terms.id for terms in self.terms.values() if terms.explorer_series == series_id]
         return self.may("show", series_id) and bool(carried) and all(self.may("show", each) for each in carried)
+
+    def on_pages(self, series_id):
+        """Whether the pages may show a series now. One drawn beside an outlook series goes when that one does."""
+        carrier = self.may("show", series_id) and self.terms[series_id].explorer_series
+        return self.may("show", series_id) and (not carrier or self.shows_observations(carrier))
 
 
 class TakenOff(Exception):
@@ -113,7 +119,8 @@ def withheld_note(publishers):
 def permissions(root=None, registry=REGISTRY):
     """The registry's terms and, where the bundles are served from `root`, the series switched off there."""
     terms = series_terms(registry)
-    return Permissions(terms, frozenset(_decisions(root, terms) if root else ()), publishers_besides_eia(registry))
+    return Permissions(terms, frozenset(_decisions(root, terms) if root else ()), publishers_besides_eia(registry),
+                       public_publishers(registry))
 
 
 def series_terms(registry=REGISTRY):
