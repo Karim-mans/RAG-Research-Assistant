@@ -30,6 +30,11 @@ US_RATE = "FED_TARGET_RANGE"
 DECISION = re.compile(r"Committee decided to (maintain|lower|raise) the target range for the federal funds rate "
                       r"(?:by [\d/-]+ percentage point )?(?:at|to) ([\d/-]+) to ([\d/-]+) percent")
 
+# The headline of a release about the Committee's goals and strategy, updated in August 2020 and 2025 and reaffirmed most
+# Januaries. It is published and saved like a policy statement but sets no rate.
+GOALS_HEADLINE = re.compile(r'Federal Open Market Committee (?:announces approval of updates to|reaffirms) its '
+                            r'"?Statement on Longer-Run Goals and Monetary Policy Strategy"?')
+
 
 def write_rates(db, folder, served=None):
     """Write the file into a folder, or none when the archive has neither Bank Rate nor its forecasts. Returns what went
@@ -56,15 +61,23 @@ def us_part(db):
 def target_range(db):
     """The range each held statement set, oldest first, with its middle, and the middle at each year end that is known;
     None before any statement was collected. A statement whose decision cannot be read stops the part: a decision
-    left out would make the one before seem to stand."""
+    left out would make the one before seem to stand. Only a release on the longer-run goals is left out."""
     statements = [json.loads(raw) for raw, in db.execute(
         "SELECT document_json FROM snapshots WHERE id IN (SELECT max(id) FROM snapshots "
         "WHERE document_json ->> '$.source' = 'fed' AND document_json ->> '$.metadata.document_type' = 'policy_statement' "
         "GROUP BY document_json ->> '$.metadata.document_id') ORDER BY document_json ->> '$.published_on'")]
+    statements = [doc for doc in statements if not about_goals(doc)]
     if not statements:
         return None
     values = [{"day": doc["published_on"], **decision(doc), "url": doc["url"]} for doc in statements]
     return {"series_id": US_RATE, "unit": "%", "url": values[-1]["url"], "values": values, "year_ends": year_ends(values)}
+
+
+def about_goals(doc):
+    """Whether this is a release on the longer-run goals: by its whole headline, and only if it never speaks of the
+    target range, so that no decision is passed over."""
+    return (any(GOALS_HEADLINE.fullmatch(paragraph.strip()) for paragraph in doc["paragraphs"])
+            and not any("target range" in paragraph.lower() for paragraph in doc["paragraphs"]))
 
 
 def decision(doc):
