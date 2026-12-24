@@ -35,14 +35,16 @@ percentage points, 9 cents for $0.09). After "to" or "from" it is a level: never
 other of the two, or gives as a change ("fell 80 Bcf", "$6 lower"). After "by" it is a change: never an amount the
 support gives after "to" or "from" (but for a rate in percent, which is itself a change). Its value is the support's,
 or the support's rounded half up to the decimals the sentence shows (never one at an exact half, where rounding rules
-disagree, and never to zero). A dated day must be a dated day of the support, a month with its year one of
-its months, and a bare number is never read from a date. A season ("winter 2025-26") is its two years however either
-side writes it. Words with digits ("Q3", "CO2") must appear as written, and numbers, multiples and parts in words
-("doubled", "nine", "tenfold", "sextupled", "by half", "a third", "first quarter") as written or in an equal form ("a
-third", "one third" and "one-third"; "doubled", "twice" and "two-fold"). A sentence may name the publisher of a figure it rests
-on (EIA for an outlook cell or a value of EIA's data API), a country where the support has a name that belongs to it alone
-("US" for "Lower 48"), and no other name the support lacks. Where unsure, code
-rejects: a true sentence it cannot match is repaired or dropped.
+disagree, and never to zero). A dated day must be a dated day of the support, a month with its year one of its months,
+and a bare number is never read from a date. "Today", "this week" or "last month" is read from the night's own day and
+must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support gives
+(wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
+"CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled",
+"by half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third";
+"doubled", "twice" and "two-fold"). A sentence may name the publisher of a figure it rests on (EIA for an outlook cell
+or a value of EIA's data API), a country where the support has a name that belongs to it alone ("US" for "Lower 48"),
+and no other name the support lacks. Where unsure, code rejects: a true sentence it cannot match is repaired or
+dropped.
 
 Code checks presence, not meaning, so some wrong numbers pass it and are left to the model: two figures with no unit,
 or the same unit and range word, swapped; a value given to another edition or period than the support's; a level
@@ -54,6 +56,7 @@ The checker is the same model as the writer, so it may share the writer's blind 
 verdicts are measured in the paid test on past days, not by these offline checks.
 """
 
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
@@ -64,10 +67,12 @@ from scripts.rag_assistant.research_agent.utils.citations import comparable, con
 from scripts.sources.publishers import FIGURE_PUBLISHERS
 
 from . import outlets
+from .dates import (ISO_DATE, MONTH, MONTHS, WEEKDAYS, Tonight, date_problem, dated_days, dated_months, has_month, month_of,
+                    month_year_problem, relative_problems, undated)
 from .money import cap_reached_inside
 from .rounding import rounds_to
 from .screening import AS_DATA, UnreadableAnswer, answered_list, for_model, model_input
-from .wording import OPENERS, implied, one_way
+from .wording import OPENERS, implied, one_way, rank_problems
 from .writing import sentence_problem, tells_news
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
@@ -76,8 +81,9 @@ MONEY, UNREADABLE, FAILED_CALL = "money", "unreadable answer", "failed call"
 
 CHECK_INSTRUCTIONS = f"""You check one item of tonight's energy briefing. The input JSON gives its sentences, each with
 the ids of the claims and figures it rests on, and those claims (statements already checked against quoted sources)
-and figures (values read from the publishers' data, or worked out by code). Code has checked only that each number,
-unit, date and name appears in them, not that it is put on the same thing.
+and figures (values read from the publishers' data, or worked out by code). "tonight" is the day the briefing is for;
+a claim or figure with "new": false is background. Code has checked only that each number, unit, date and name appears
+in them, not that it is put on the same thing.
 
 For each sentence, say whether the claims and figures it names support what it says. It is not supported if it:
 - gives another direction (a rise as a fall, slower growth or a smaller rise as a fall);
@@ -87,7 +93,10 @@ For each sentence, say whether the claims and figures it names support what it s
 - leaves out a doubt or condition they state (may, expected, about, preliminary, estimated);
 - puts a number, unit or date on another quantity, place or period than they do (two figures swapped, a day read as
   an amount, percentage points for percent, one edition's figure given to another);
-- gives an amount in words (doubled, halved, nine) that they do not give.
+- gives an amount in words (doubled, halved, nine) that they do not give;
+- dates a thing wrongly from tonight (an old event or figure as today's, this week's or the latest), or tells
+  background as tonight's news;
+- gives a rank or record (the largest, the lowest since 2022, the first) wider than theirs.
 
 Answer with JSON only: {{"sentences": [{{"number": 1, "verdict": "{SUPPORTED}" or "{NOT_SUPPORTED}", "reason": "..."}}]}},
 one entry per sentence. {AS_DATA}"""
@@ -99,7 +108,8 @@ state, the same scope, and every doubt they state. Leave out what they cannot su
 claims with "reported_by" names that outlet, says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or
 "relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on,
 from the input only. A claim or figure with "new": false is background; at least one sentence rests on one with
-"new": true, or the item is dropped.
+"new": true, or the item is dropped. "tonight" is the day the briefing is for: say when a thing happened by the date its
+claim or figure gives, not by "today" or "this week".
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
@@ -139,13 +149,6 @@ UNITS = {"%": r"%", "percentage points": r"\bpercentage points?\b", "cents": r"\
          "billion": r"\bbillion\b", "trillion": r"\btrillion\b"}
 # A sentence may give in cents or pence what its support gives in dollars or pounds (9 cents for 0.09 $/MMBTU).
 SMALLER = {"cents": "$", "pence": "£"}
-MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-          "November", "December")
-ABBREVIATIONS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept?", "Oct", "Nov", "Dec")
-# A month as a sentence writes it: its whole name or its abbreviation, in capitals, so "market", "declined" and the
-# verb "may" are no month.
-_MONTH = re.compile(rf"\b(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\b")
-WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 # A capitalised word, accented letters included: a place, a publisher, a series, a person or a firm ("E.ON").
 _UPPER = "A-ZÀ-ÖØ-ÞĀ-Ž"
 _NAME = re.compile(rf"(?<![\w-])[{_UPPER}][\w&]*(?:\.[{_UPPER}][\w&]*)*(?:-[^\W\d][\w&]*)*(?:'s)?")
@@ -228,79 +231,6 @@ def support_text(rests_on, given, sources=None):
     parts += dict.fromkeys(given[each]["reported_by"] for each in rests_on if given[each].get("reported_by"))
     parts += dict.fromkeys(name for each in rests_on for name in given[each].get("credits", ()))
     return plain(" \n ".join(parts))
-
-
-def month_of(written):
-    """The month a matched name or abbreviation stands for ("Sept" is September)."""
-    return next(month for month in MONTHS if month.startswith(written[:3]))
-
-
-def has_month(month, support):
-    """True when the support names the month, in words or in an ISO date (2026-12-12 is December)."""
-    number = MONTHS.index(month) + 1
-    return (any(month_of(found.group()) == month for found in _MONTH.finditer(support))
-            or re.search(rf"\b\d{{4}}-{number:02d}\b", support) is not None)
-
-
-# Dates with a day: "December 5", "5 December", "December 5, 2026" and ISO "2026-12-05". A sentence's dated day must be
-# a dated day of its support, so a day is never read as an amount, nor an amount as a day.
-_MONTH_WORD = rf"(?:{'|'.join(MONTHS)}|{'|'.join(ABBREVIATIONS)})\.?"
-_DAY_DATES = (re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (?P<year>\d{{4}})\b)?"),
-              re.compile(rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?P<month>{_MONTH_WORD})(?: (?P<year>\d{{4}})\b)?"))
-# Only months 01 to 12 are months: a season such as "2025-26" is two years, not month 26.
-_MONTH_NUMBER = r"(?P<month>0[1-9]|1[0-2])"
-_ISO_DATE = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}-(?P<day>\d{{2}})\b")
-
-
-def dated_days(text):
-    """[(span, (month, day, year or None))] for each date with a day in the text."""
-    found = []
-    for pattern in _DAY_DATES:
-        for match in pattern.finditer(text):
-            month = MONTHS.index(month_of(match["month"])) + 1
-            found.append((match.span(), (month, int(match["day"]), match["year"] and int(match["year"]))))
-    for match in _ISO_DATE.finditer(text):
-        found.append((match.span(), (int(match["month"]), int(match["day"]), int(match["year"]))))
-    return found
-
-
-_MONTH_YEAR = re.compile(rf"\b(?P<month>{_MONTH_WORD}) (?P<year>\d{{4}})\b")
-_ISO_MONTH = re.compile(rf"\b(?P<year>\d{{4}})-{_MONTH_NUMBER}\b")
-
-
-def dated_months(text):
-    """[(span, (month, None, year))] for each month named with its year ("March 2026"), and for every dated day."""
-    found = [(match.span(), (MONTHS.index(month_of(match["month"])) + 1, None, int(match["year"])))
-             for match in _MONTH_YEAR.finditer(text)]
-    found += [(match.span(), (int(match["month"]), None, int(match["year"]))) for match in _ISO_MONTH.finditer(text)]
-    return found
-
-
-def undated(text):
-    """The text with each date's month and day left out and its year kept, so a sentence's bare number is never read
-    from a date (12 rigs from 2026-12-05) while "in 2026" still finds its year."""
-    taken = []
-    for (start, end), (_, _, year) in sorted(dated_days(text) + dated_months(text), key=lambda found: found[0]):
-        if not taken or start >= taken[-1][1]:  # one date may be read twice ("December 5, 2026" and its parts)
-            taken.append((start, end, year))
-    for start, end, year in reversed(taken):
-        text = text[:start] + (str(year) if year else "") + text[end:]
-    return text
-
-
-def month_year_problem(date, support):
-    month, _, year = date
-    held = [(m, y) for _, (m, _, y) in dated_months(support) + dated_days(support)]
-    if (month, year) in held:
-        return None
-    return f"the date {MONTHS[month - 1]} {year} is not in the claims or figures it names"
-
-
-def date_problem(date, support_dates):
-    month, day, year = date
-    if any(m == month and d == day and (year is None or y in (None, year)) for m, d, y in support_dates):
-        return None
-    return f"the date {MONTHS[month - 1]} {day}{f' {year}' if year else ''} is not in the claims or figures it names"
 
 
 # Amounts: a number with its unit beside it, and the range word before it ("from 7% to 2%"). A sentence's
@@ -455,19 +385,23 @@ def opens(sentence, at):
     return at == 0 or re.search(r"[.!?][\"')]? $", sentence[:at]) is not None
 
 
-def code_problems(text, support):
-    """Why a sentence fails the code check against its support text: each number, amount, unit, date and name it
-    states that the support does not hold. An empty list passes."""
+UNDATED = Tonight()
+
+
+def code_problems(text, support, tonight=UNDATED):
+    """Why a sentence fails the code check against its support text: each number, amount, unit, date, name and rank it
+    states that the support does not hold, and each word that dates it by `tonight` wrongly. An empty list passes."""
     sentence = plain(text)
     problems = []
-    support_dates = [date for _, date in dated_days(support)]
     dates = dated_days(sentence)
-    problems += [problem for _, date in dates if (problem := date_problem(date, support_dates))]
-    months_years = [(span, date) for span, date in dated_months(sentence)
+    problems += [problem for _, stated in dates if (problem := date_problem(stated, support, tonight))]
+    months_years = [(span, stated) for span, stated in dated_months(sentence)
                     if not any(start <= span[0] < end for (start, end), _ in dates)]
-    problems += [problem for _, date in months_years if (problem := month_year_problem(date, support))]
+    problems += [problem for _, stated in months_years if (problem := month_year_problem(stated, support))]
+    problems += relative_problems(sentence, support, tonight)
+    problems += rank_problems(sentence, support)
     dates += months_years
-    codes = [match for match in _CODE.finditer(sentence) if not _ISO_DATE.fullmatch(match.group())]
+    codes = [match for match in _CODE.finditer(sentence) if not ISO_DATE.fullmatch(match.group())]
     lowered = support.lower()
     problems += [f"the term {match.group()} is not in the claims or figures it names" for match in codes
                  if not contains(lowered, match.group().lower())]
@@ -494,13 +428,13 @@ def code_problems(text, support):
         if re.search(pattern, measured) and not re.search(pattern, held) and not (
                 unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
             problems.append(f"the unit {unit} is not in the claims or figures it names")
-    months = {month_of(found.group()) for found in _MONTH.finditer(sentence)}
+    months = {month_of(found.group()) for found in MONTH.finditer(sentence)}
     for month in sorted(months, key=MONTHS.index):
         if not has_month(month, support):
             problems.append(f"the date {month} is not in the claims or figures it names")
     for found in _NAME.finditer(sentence):
         word = found.group().removesuffix("'s")
-        if _MONTH.fullmatch(word) or word.lower() in OPENERS and opens(sentence, found.start()):
+        if MONTH.fullmatch(word) or word.lower() in OPENERS and opens(sentence, found.start()):
             continue
         if any(start <= found.start() < end for start, end in [*(match.span() for match in codes), *matched]):
             continue
@@ -514,10 +448,19 @@ def code_problems(text, support):
 # The model check
 
 
-def checker_input(sentences, given):
+def tonight_for(rests_on, given, day):
+    """What a sentence's dates are read against: the night's day, and when what it rests on was published."""
+    stated = [source.get("date") for each in rests_on for source in given[each].get("sources", ())]
+    # A source with no publication date states when it was saved ("retrieved 2026-12-13"), which dates nothing in it.
+    published = {date.fromisoformat(each) for each in stated if each and re.fullmatch(r"\d{4}-\d{2}-\d{2}", each)}
+    return Tonight(date.fromisoformat(day), tuple(sorted(published)), any(given[each]["new"] for each in rests_on))
+
+
+def checker_input(sentences, given, day):
     """What the check call is sent: the item's numbered sentences and the claims and figures they name."""
     named = list(dict.fromkeys(each for sentence in sentences for each in sentence["rests_on"]))
-    return {"sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]} for n, s in enumerate(sentences, 1)],
+    return {"tonight": day,
+            "sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]} for n, s in enumerate(sentences, 1)],
             "claims": [given[each] for each in named if is_claim(given[each])],
             "figures": [given[each] for each in named if not is_claim(given[each])]}
 
@@ -553,14 +496,15 @@ def verdicts_of(raw, count):
 # One version of an item
 
 
-def checked_version(label, sentences, given, sources, check_call, versions):
+def checked_version(label, sentences, given, day, sources, check_call, versions):
     """One version of an item, checked and added to `versions`: each sentence with the claims and figures it names,
     its code problems and its verdict, and whether the version passed. The model is asked only when every sentence
     passed code. The version is on record before the call, so one the money stops still shows its sentences."""
     shown = [{"text": s["text"], "rests_on": s["rests_on"],
               "claims": {each: given[each]["statement"] for each in s["rests_on"] if is_claim(given[each])},
               "figures": {each: given[each]["text"] for each in s["rests_on"] if not is_claim(given[each])},
-              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources))
+              "code": code_problems(s["text"], support_text(s["rests_on"], given, sources),
+                                    tonight_for(s["rests_on"], given, day))
               + outlets.problems(s["text"], s["rests_on"], given)} for s in sentences]
     version = {"version": label, "sentences": shown, "passed": False}
     versions.append(version)
@@ -568,7 +512,7 @@ def checked_version(label, sentences, given, sources, check_call, versions):
         version.update(model_check={"skipped": "a sentence failed the code check"}, passed=False,
                        reasons=[f"sentence {n}: {problem}" for n, s in enumerate(shown, 1) for problem in s["code"]])
         return version
-    payload = for_model(checker_input(sentences, given))
+    payload = for_model(checker_input(sentences, given, day))
     if payload is None:
         version.update(model_check={"skipped": "screened out"}, passed=False,
                        reasons=["the item's text was held back by the screening, so it cannot be checked"])
@@ -594,10 +538,11 @@ def answered_repair(raw):
     return answered_list(raw, "sentences", "repair")
 
 
-def repaired(sentences, given, reasons, repair_call):
+def repaired(sentences, given, day, reasons, repair_call):
     """(the repaired sentences, the repair's record). The repair sees the item, the claims and figures it was written
     from and the reasons it failed; its sentences are held to the same rules as the writer's (writing.py)."""
-    payload = for_model({"sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]}
+    payload = for_model({"tonight": day,
+                         "sentences": [{"number": n, "text": s["text"], "rests_on": s["rests_on"]}
                                        for n, s in enumerate(sentences, 1)],
                          "claims": [entry for entry in given.values() if is_claim(entry)],
                          "figures": [entry for entry in given.values() if not is_claim(entry)],
@@ -625,19 +570,19 @@ def unchecked(record, cause, detail):
             "reason": f"unchecked: {detail}"}
 
 
-def check_item(item, given, sources, check_call, repair_call):
+def check_item(item, given, day, sources, check_call, repair_call):
     """One item's checking record: every version of it, the repair, and whether it is kept (with its final
     sentences) or dropped (with the reason, and with `unchecked` when it was lost without a check)."""
     record = {"pick": item["pick"], "versions": [], "repair": None}
     if check_call is None or repair_call is None:
         return {**record, "outcome": "dropped", "reason": "unchecked: no checking model is switched on"}
     try:
-        first = checked_version("written", item["sentences"], given, sources, check_call, record["versions"])
+        first = checked_version("written", item["sentences"], given, day, sources, check_call, record["versions"])
         if "unreadable" in first:
             return unchecked(record, UNREADABLE, first["unreadable"])
         if first["passed"]:
             return {**record, "outcome": "kept", "sentences": item["sentences"]}
-        sentences, record["repair"] = repaired(item["sentences"], given, first["reasons"], repair_call)
+        sentences, record["repair"] = repaired(item["sentences"], given, day, first["reasons"], repair_call)
         if "unreadable" in record["repair"]:
             return unchecked(record, UNREADABLE, record["repair"]["unreadable"])
         if not sentences:
@@ -646,7 +591,7 @@ def check_item(item, given, sources, check_call, repair_call):
         if not tells_news(sentences, given):  # the repair took the news out and left its background (writing.py)
             return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left nothing new "
                     "tonight: " + "; ".join(first["reasons"])}
-        second = checked_version("repaired", sentences, given, sources, check_call, record["versions"])
+        second = checked_version("repaired", sentences, given, day, sources, check_call, record["versions"])
         if "unreadable" in second:
             return unchecked(record, UNREADABLE, second["unreadable"])
         if second["passed"]:
@@ -668,7 +613,7 @@ def check(items, received, check_call, repair_call, model, *, sources):
     writer was given (writing.writer_input), so code and the model check against exactly what it saw; `sources` is
     each figure's source id by its list id, so a sentence may name the figure's publisher."""
     given = {d["pick"]: {entry["id"]: entry for entry in d["claims"] + d["figures"]} for d in received["developments"]}
-    checked = [check_item(item, given[item["pick"]], sources, check_call, repair_call) for item in items]
+    checked = [check_item(item, given[item["pick"]], received["tonight"], sources, check_call, repair_call) for item in items]
     return {"checker": {"model": model, "same_model_as_writer": True, "note": same_model_note(model)},
             "prompts": PROMPT_VERSIONS, "items": checked,
             "kept": [{"pick": each["pick"], "sentences": each["sentences"]} for each in checked if "sentences" in each],

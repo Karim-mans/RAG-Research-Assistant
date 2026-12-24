@@ -243,7 +243,7 @@ class Origins(unittest.TestCase):
         claims = [{"id": f"claim-1-{n}", "statement": "s", "citations": [{"title": "t", "date": "d", "entry": f"snapshot-{n}"}]}
                   for n in (1, 2)]
         payload, _ = writer_input([{"id": "pick-1", "development": "d"}], {"pick-1": {"claims": claims, "figures": {}}}, {},
-                                  outlets.origins(self.archive, {1, 2}))
+                                  outlets.origins(self.archive, {1, 2}), day=date(2026, 12, 14))
         official, outlet = payload["developments"][0]["claims"]
         self.assertNotIn("reported_by", official)
         self.assertEqual((outlet["reported_by"], outlet["reporting"]), (WIRE, "original"))

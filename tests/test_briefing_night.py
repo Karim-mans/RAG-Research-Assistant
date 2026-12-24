@@ -341,6 +341,20 @@ class NightTest(unittest.TestCase):
         self.assertEqual(self.check.calls, [])  # nothing is paid for a version that cannot stand
         self.assertIn('"new"', self.repair.calls[0]["instructions"])
 
+    def test_the_writer_the_repair_and_the_checker_are_told_the_night(self):
+        _, saved = self.night(
+            picks(["snapshot-41"]), items(("pick-1", [("Storage fell by 80 Bcf this week.", ["claim-1-1"])])),
+            finish({"statement": "Storage fell by 80 Bcf in the week ending December 12.", "ref": "P41.1",
+                    "quote": "fell by 80 Bcf in the week ending December 12"}),
+            fix=Model(repair("Storage fell by 80 Bcf in the week ending December 12.")))
+        for asked in (self.write, self.check, self.repair):
+            [call] = asked.calls
+            self.assertEqual(json.loads(call["input"])["tonight"], "2026-12-14")
+            self.assertIn('"tonight"', call["instructions"])
+        [item] = saved["checking"]["items"]
+        self.assertEqual(item["outcome"], "repaired")  # the night is a Monday, so its week began that day
+        self.assertIn('"this week" on 2026-12-14', self.repair.calls[0]["input"].replace('\\"', '"'))
+
     def test_an_item_may_rest_on_a_new_figure_and_not_on_the_value_it_replaced(self):
         research_answer = finish({"statement": "Henry Hub fell to $3.98.", "ref": "figure-2", "quote": "3.98",
                                   "table_value": True})

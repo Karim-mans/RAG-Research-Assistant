@@ -142,3 +142,55 @@ def digits_of(match):
 def implied(name, support):
     """Whether the support gives a name another way that can only mean it."""
     return any(contains(support, other) for other in IMPLIED.get(name, ()))
+
+
+# Ranks: "the fourth-largest", "the lowest since 2022", "a record high", "for the first time". A sentence may rank a
+# thing only as its support does, in this or a like word ("largest" for "biggest"), so a fourth-largest fall never
+# becomes the largest and a rise never becomes a record.
+_KINDS_OF_MOST = {"high": "largest biggest greatest highest strongest steepest sharpest fastest longest widest deepest "
+                          "heaviest hottest warmest", "low": "lowest smallest weakest slowest shortest coldest narrowest "
+                                                             "lightest mildest cheapest"}
+_MOST = {word: kind for kind, words in _KINDS_OF_MOST.items() for word in words.split()}
+_PLACES = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+_RANKED = re.compile(rf"\b(?:(?P<place>{'|'.join(_PLACES)}|\d+(?:st|nd|rd|th))[- ])?(?:(?P<most>{'|'.join(_MOST)})|"
+                     r"(?<=the )(?P<amount>most|least)(?= (?:since|ever|on record)))\b", re.I)
+_RECORD = re.compile(r"\b(?:(?<!on )(?<!since )records?|all-time|unprecedented|historic(?:al)?)\b"
+                     r"(?: (?:\w+ ){0,2}?(?P<end>highs?|lows?)\b)?", re.I)
+# What ranks a thing among all there has been: "on record", "ever", and EIA's "fourth-largest reported withdrawal".
+_OF_ALL = re.compile(r"\b(?:on record|ever|in history|since records began|never before)\b", re.I)
+_REPORTED = re.compile(r"est (?:\w+ )?(?:reported|recorded)\b", re.I)
+_FIRST = re.compile(r"\b(?:first time|first(?: \w+)? since)\b", re.I)
+
+
+def ranks(text):
+    """[(words, place, high or low)] for each rank in the text; the largest is place 1."""
+    found = []
+    for match in _RANKED.finditer(text):
+        place = (match["place"] or "first").lower()
+        place = _PLACES.index(place) + 1 if place in _PLACES else int(place[:-2])
+        kind = _MOST.get((match["most"] or "").lower()) or {"most": "high", "least": "low"}[match["amount"].lower()]
+        found.append((match.group(), place, kind))
+    return found
+
+
+def records(text):
+    """[(words, high, low or None)] for each claim of a record in the text."""
+    return [(match.group(), (match["end"] or "").lower().removesuffix("s") or None) for match in _RECORD.finditer(text)]
+
+
+def rank_problems(sentence, support):
+    """Why each rank or record a sentence states is not one its support gives."""
+    held, held_records = ranks(support), [kind for _, kind in records(support)]
+    of_all = _OF_ALL.search(support) or _REPORTED.search(support)
+    if of_all:  # "the highest on record" is a record high
+        held_records += [kind for _, place, kind in held if place == 1]
+    missing = [words for words, place, kind in ranks(sentence)
+               if (place, kind) not in {each[1:] for each in held}
+               and not (place == 1 and any(each in (kind, None) for each in held_records))]
+    missing += [words for words, kind in records(sentence)
+                if not any(kind is None or each in (kind, None) for each in held_records)]
+    if (words := _OF_ALL.search(sentence)) and not of_all and not held_records:
+        missing.append(words.group())
+    if (words := _FIRST.search(sentence)) and not re.search(r"\bfirst\b", support, re.I):
+        missing.append(words.group())
+    return [f"\"{words}\" is not in the claims or figures it names" for words in dict.fromkeys(missing)]

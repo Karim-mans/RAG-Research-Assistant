@@ -42,6 +42,10 @@ rests on, and says nothing they do not say: no other facts, no cause they do not
 forecast called a forecast and a past figure a past figure, and the day a price or storage figure is for. Leave out a
 development its claims do not support.
 
+"tonight" is the day the briefing is for. Say when a thing happened by the date its claim or figure gives, not by
+"today", "yesterday" or "this week", and add no year they do not give. Call a thing a record, the largest, the latest or
+the first only where they do.
+
 Answer with JSON only: {{"items": [{{"pick": "pick-1", "sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}]}}.
 {AS_DATA}"""
 
@@ -54,9 +58,9 @@ NO_NEWS = "rests on nothing new tonight, only on background"
 PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 
 
-def writer_input(picks, research, figure_texts, origins=None):
+def writer_input(picks, research, figure_texts, origins=None, *, day):
     """(what the writer receives, ids screened out): for each counted pick, its claims and its figures, each with
-    whether it is new tonight. `origins` are the outlets behind quoted documents (outlets.origins); a claim only they
+    whether it is new tonight. `day` is the night's, told to the writer. `origins` are the outlets behind quoted documents (outlets.origins); a claim only they
     support says so."""
     developments, screened_out = [], []
     for pick in picks:
@@ -77,7 +81,7 @@ def writer_input(picks, research, figure_texts, origins=None):
         developments.append({"pick": pick["id"], "development": pick["development"],
                              "claims": [entry for entry in kept if entry["id"].startswith("claim-")],
                              "figures": [entry for entry in kept if not entry["id"].startswith("claim-")]})
-    return {"developments": developments}, screened_out
+    return {"tonight": day.isoformat(), "developments": developments}, screened_out
 
 
 def sentence_problem(sentence, given):
@@ -129,10 +133,10 @@ def answered_items(raw):
     return answered_list(raw, "items", "writing")
 
 
-def write(picks, research, figure_texts, model, origins=None):
+def write(picks, research, figure_texts, model, origins=None, *, day):
     """Ask the model once and return the writing record: what it received, its raw answer, each sentence kept with
     the ids it names, and what was rejected and why."""
-    payload, screened_out = writer_input(picks, research, figure_texts, origins)
+    payload, screened_out = writer_input(picks, research, figure_texts, origins, day=day)
     raw = model(INSTRUCTIONS, model_input(payload))
     answer = answered_items(raw)
     items, rejected = checked_items(answer, payload)
