@@ -5,12 +5,14 @@ passages, tokens and embedding cost, beside what an existing archive holds.
 
 It asks the publisher for the same pages as a real run and goes through the same licence gate, but saves into a new
 folder: an archive of its own and every reply as it came, so that a page in an unexpected form can be read and kept
-as a test sample. Nothing is embedded or paid for, and the existing archive's corpus is only read.
+as a test sample. Nothing is embedded or paid for, and the existing archive's corpus is only read. A source whose
+requests carry a key is refused.
 """
 
 import argparse
 from contextlib import closing
 from datetime import date
+from importlib import import_module
 from pathlib import Path
 import sqlite3
 import sys
@@ -77,8 +79,7 @@ def show_existing(archive):
 def main(args=None):
     parser = argparse.ArgumentParser(prog="uv run python -m scripts.daily.dry_run", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    # EIA's data API gives values, not documents, and its addresses carry the key.
-    parser.add_argument("source", choices=[source for source in SOURCES if source != "eia_api"])
+    parser.add_argument("source", choices=SOURCES)
     parser.add_argument("--since", type=date.fromisoformat,
                         help="First publication date (default: the coverage start, or two months ago "
                              "for Clean Energy Wire)")
@@ -87,6 +88,12 @@ def main(args=None):
     parser.add_argument("--beside", type=Path, default=ROOT / "data/eia.sqlite3",
                         help="The archive to compare with; only its corpus is read")
     args = parser.parse_args(args)
+    collector = import_module(f"scripts.ingestion.collectors.{args.source}")
+    if hasattr(collector, "KEY_SETTING"):
+        # Its addresses carry the key, and a reply can repeat it. This command prints the one and keeps the other.
+        parser.error(f"{args.source}'s requests carry a key, which this would show and save." + (
+            f" Run python -m {collector.__name__} instead, which hides it and saves nothing."
+            if hasattr(collector, "dry_run") else ""))
     if args.folder.exists() and (not args.folder.is_dir() or any(args.folder.iterdir())):
         parser.error(f"{args.folder} is not empty. A dry run starts from nothing.")
     args.folder.mkdir(parents=True, exist_ok=True)

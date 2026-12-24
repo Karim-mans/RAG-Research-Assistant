@@ -112,6 +112,13 @@ def write_json(target, value):
         temp.unlink(missing_ok=True)
 
 
+def check_opens(raw):
+    """Raise an error unless the PDF opens and has a page."""
+    with pdfium.PdfDocument(raw) as document:
+        if not len(document):
+            raise ValueError("the PDF has no pages")
+
+
 def read_pages(raw, page_range=None, force_ocr=False, *, allow_ocr=True):
     """Yield physical page numbers and text, including empty pages."""
     with pdfium.PdfDocument(raw) as document:
