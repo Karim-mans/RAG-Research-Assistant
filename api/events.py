@@ -408,12 +408,15 @@ def read_only_mcp_calls(path: Path) -> list[dict]:
         db.close()
 
 
+RUN_LIMIT = timedelta(hours=4)  # the server stops a daily run then (deploy/aws/server/daily-run.service)
+
+
 def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
     """The last daily run (its day, finish time and status, nothing of its error) and, per publisher, the date
     collection has reached as the last successful run recorded it, the run whose index is served. A run that gave up
-    because another held the archive (busy) was never a run of its own and is skipped, as is one with no end (still
-    going, or killed). A successful run whose coverage
-    could not be read (run.py records the error instead) is passed over for the one before: collection dates only
+    because another held the archive (busy) was never a run of its own and is skipped, as is one still going. One with no
+    end that started longer ago than a run may take was killed: it is the last run, interrupted, with no finish time.
+    A successful run whose coverage could not be read (run.py records the error instead) is passed over for the one before: collection dates only
     move forward, so its dates are a safe lower bound. The store is opened read-only; before the first run there is
     neither."""
     if not Path(path).is_file():
@@ -422,9 +425,10 @@ def read_only_freshness(path: Path) -> tuple[dict | None, dict[str, str]]:
     try:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingestion_runs'").fetchone():
             return None, {}
-        last = db.execute("SELECT day, ended_at, status FROM ingestion_runs WHERE status != 'busy' "
-                          "AND ended_at IS NOT NULL "
-                          "ORDER BY id DESC LIMIT 1").fetchone()
+        killed = datetime.now(timezone.utc) - RUN_LIMIT
+        last = next(((day, ended, status if ended else "interrupted") for day, started, ended, status in db.execute(
+            "SELECT day, started_at, ended_at, status FROM ingestion_runs WHERE status != 'busy' ORDER BY id DESC")
+            if ended or (started and datetime.fromisoformat(started) < killed)), None)
         coverages = [json.loads(text) for (text,) in db.execute(
             "SELECT coverage FROM ingestion_runs WHERE status IN ('succeeded', 'partial') AND coverage IS NOT NULL "
             "ORDER BY id DESC")]

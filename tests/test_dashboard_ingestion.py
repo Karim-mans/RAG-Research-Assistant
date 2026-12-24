@@ -1,6 +1,7 @@
 """The dashboard's ingestion section, offline: the daily run's own rows, written by its report step, read back as the
 last run, what it added per source, and recent failures."""
 
+from datetime import UTC, datetime, timedelta
 import sqlite3
 
 from api.events import read_only_freshness
@@ -67,7 +68,7 @@ class IngestionTests(DashboardCase):
         ingestion = self.ingestion()
         self.assertEqual((ingestion["last"]["version"], ingestion["measured_runs"]), ("daily-old", []))
 
-    def test_a_killed_run_shows_where_it_stopped_and_leaves_the_public_freshness_alone(self):
+    def test_a_killed_run_shows_where_it_stopped_and_the_public_page_calls_it_interrupted(self):
         IngestionRuns(self.store).add(SUCCEEDED)
         IngestionRuns(self.store).add({**record("interrupted", [{"step": "embed", "outcome": "interrupted"}],
                                                 version="daily-20261215T030000Z"), "ended_at": None})
@@ -75,7 +76,15 @@ class IngestionTests(DashboardCase):
         self.assertEqual((ingestion["last"]["status"], ingestion["last"]["step"]), ("interrupted", "embed"))
         self.assertEqual(ingestion["measured_runs"][0]["status"], "interrupted")
         last_run, _ = read_only_freshness(self.store)
-        self.assertEqual(last_run["status"], "succeeded")
+        self.assertEqual(last_run, {"day": "2026-12-14", "finished_at": None, "status": "interrupted"})
+
+    def test_a_run_still_going_leaves_the_public_freshness_alone(self):
+        IngestionRuns(self.store).add(SUCCEEDED)
+        IngestionRuns(self.store).add({**record("interrupted", [{"step": "embed", "outcome": "interrupted"}],
+                                                version="daily-20261215T030000Z"), "ended_at": None,
+                                       "started_at": (datetime.now(UTC) - timedelta(hours=3)).isoformat()})
+        last_run, _ = read_only_freshness(self.store)
+        self.assertEqual((last_run["status"], last_run["finished_at"]), ("succeeded", "2026-12-14T03:04:10+00:00"))
 
     def test_with_no_runs_recorded_there_is_no_last_run(self):
         self.assertEqual(self.ingestion(), {"last": None, "failures": [], "measured_runs": []})
