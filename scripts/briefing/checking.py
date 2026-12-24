@@ -17,7 +17,7 @@ Each item is checked in two steps, code first:
 
 A failing item is repaired once: one call that sees only the item's sentences, the claims and figures it was written
 from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
-dropped if it still fails. An item is never kept unchecked: one whose text the screening holds back is dropped, and
+dropped if it still fails, or if nothing it still says is new tonight. An item is never kept unchecked: one whose text the screening holds back is dropped, and
 one that could not be checked is dropped and recorded as unchecked with its cause: "money" when its check or repair no
 longer fits in checking's share of the night's cap (money.py), "unreadable answer" when the check's or the repair's
 answer cannot be read (cut short, say), "failed call" when the call fails. The items checked before it stay. Each
@@ -68,7 +68,7 @@ from .money import cap_reached_inside
 from .rounding import rounds_to
 from .screening import AS_DATA, UnreadableAnswer, answered_list, for_model, model_input
 from .wording import OPENERS, implied, one_way
-from .writing import sentence_problem
+from .writing import sentence_problem, tells_news
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
 # Why an item was lost without a check, as the record names it (a test's scorer reads these).
@@ -97,7 +97,9 @@ claims and figures they may rest on, and why the item failed its check. Rewrite 
 only what the claims and figures it names say: the same direction, a forecast called a forecast, no cause they do not
 state, the same scope, and every doubt they state. Leave out what they cannot support. A sentence resting only on
 claims with "reported_by" names that outlet, says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or
-"relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on, from the input only.
+"relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on,
+from the input only. A claim or figure with "new": false is background; at least one sentence rests on one with
+"new": true, or the item is dropped.
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
@@ -641,6 +643,9 @@ def check_item(item, given, sources, check_call, repair_call):
         if not sentences:
             return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left no sentence: "
                     + "; ".join(first["reasons"])}
+        if not tells_news(sentences, given):  # the repair took the news out and left its background (writing.py)
+            return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left nothing new "
+                    "tonight: " + "; ".join(first["reasons"])}
         second = checked_version("repaired", sentences, given, sources, check_call, record["versions"])
         if "unreadable" in second:
             return unchecked(record, UNREADABLE, second["unreadable"])

@@ -12,7 +12,8 @@ check rests on what the pick named as new: a passage of one of its documents (by
 
 The saved run is kept whole in the briefing store (runs/<run id>.json): its searches, candidates with their ranks,
 the passages shown and its tool calls. The record here points to it and adds what the briefing needs: each surviving
-claim with its quotes and the list ids they rest on, the draft claims, and those the quote check took out.
+claim with its quotes, the list ids they rest on and whether any is new, the figures that are new, the draft claims,
+and those the quote check took out.
 """
 
 from hashlib import sha256
@@ -169,6 +170,7 @@ def research(pick, by_id, ask, *, day, cutoff, store):
     claims = claims_of(saved, number, refs)
     snapshots, figures = new_material(pick, by_id)
     new = {f"snapshot-{each}" for each in snapshots} | figures
+    record["new_figures"] = [each for each in figure_ids if each in figures]
     for claim in claims:
         claim["on_new"] = any(c["entry"] in new for c in claim["citations"])
     drafted = drafts(saved)
