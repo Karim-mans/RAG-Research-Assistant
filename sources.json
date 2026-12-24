@@ -336,17 +336,42 @@
       ]
     },
     {
-      "id": "eia_weekly",
+      "id": "eia_gas_storage",
       "public_index": true,
       "official": true,
       "licence": "Public domain (US government work)",
       "credit": "Source: U.S. Energy Information Administration (EIA)",
-      "publisher": "EIA · Weekly petroleum and gas storage reports",
+      "publisher": "EIA · Weekly Natural Gas Storage Report",
       "source_type": "Official reports",
-      "coverage": "Written highlights of the Weekly Petroleum Status Report and the summary of the Weekly Natural Gas Storage Report.",
+      "coverage": "The summary of the Weekly Natural Gas Storage Report.",
       "pilot_use": "Left out of the nightly run until its first collection is approved.",
-      "archive_coverage": "Supposed: the petroleum report's archive lists past editions by release date. No archive of the storage report's text is known.",
-      "publication_and_updates": "Supposed: each page states its week ending and its release date. Keep corrections as new snapshots.",
+      "archive_coverage": "No archive of the report's text is known: the page shows one week at a time.",
+      "publication_and_updates": "The page states its week ending and its release date. Keep corrections as new snapshots.",
+      "public_use": "Credit EIA and release date. Only EIA's own text is collected: no table, spreadsheet or chart.",
+      "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
+      "access": [
+        {
+          "role": "Storage report",
+          "format": "HTML",
+          "url": "https://ir.eia.gov/ngs/ngs.html",
+          "authentication": "No key",
+          "verification": "Read 2026-12-24: the page has the expected form",
+          "usage": "Read the dates and the summary paragraph of the current week."
+        }
+      ]
+    },
+    {
+      "id": "eia_petroleum",
+      "public_index": true,
+      "official": true,
+      "licence": "Public domain (US government work)",
+      "credit": "Source: U.S. Energy Information Administration (EIA)",
+      "publisher": "EIA · Weekly Petroleum Status Report",
+      "source_type": "Official reports",
+      "coverage": "Written highlights of the Weekly Petroleum Status Report.",
+      "pilot_use": "Left out of the nightly run until its collector is repaired: the current page has no dates without its script, and highlights.pdf has not been renewed since September 2026.",
+      "archive_coverage": "The report's archive lists past editions by release date.",
+      "publication_and_updates": "Each past edition states its week ending and its release date. Keep corrections as new snapshots.",
       "public_use": "Credit EIA and release date. Only EIA's own text is collected: no table, spreadsheet or chart.",
       "terms_url": "https://www.eia.gov/about/copyrights_reuse.php",
       "access": [
@@ -355,7 +380,7 @@
           "format": "HTML → PDF",
           "url": "https://www.eia.gov/petroleum/supply/weekly/",
           "authentication": "No key",
-          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
+          "verification": "Read 2026-12-24: a script fills in the dates, and highlights.pdf is of the week ending 2026-09-11",
           "usage": "Read the dates on the page, then its link to highlights.pdf. Take no other file."
         },
         {
@@ -363,16 +388,8 @@
           "format": "HTML",
           "url": "https://www.eia.gov/petroleum/supply/weekly/archive/",
           "authentication": "No key",
-          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
+          "verification": "Read 2026-12-24: it lists the editions as expected, but an edition no longer links to highlights.pdf",
           "usage": "Follow the links to past editions, whose addresses hold the release date."
-        },
-        {
-          "role": "Storage report",
-          "format": "HTML",
-          "url": "https://ir.eia.gov/ngs/ngs.html",
-          "authentication": "No key",
-          "verification": "Not read yet: EIA refused this project's requests on 2026-12-20",
-          "usage": "Read the dates and the summary paragraph of the current week."
         }
       ]
     },
