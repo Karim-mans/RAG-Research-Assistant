@@ -8,6 +8,8 @@ test("says what is logged, what is not kept, and for how long", () => {
   const page = screen.getByRole("main");
   expect(page).toHaveTextContent(/questions, answers, feedback, timings and cost/i);
   expect(page).toHaveTextContent(/the time taken, the cost and an anonymous caller ID, but not the search text/i);
+  expect(page).toHaveTextContent(/also logged when the site turns it away, because a daily limit was reached/i);
+  expect(page).toHaveTextContent(/runs on Amazon Web Services \(AWS\) in Sweden/i);
   expect(page).toHaveTextContent(/no account and no IP address/i);
   expect(page).toHaveTextContent(/90 days, then reduced to counts only, without the IDs/i);
   expect(page).toHaveTextContent(/backups are deleted after a further 7 days/i);
@@ -18,10 +20,19 @@ test("names the companies a question goes to, and what they are not sent", () =>
   render(<PrivacyPage />);
   const page = screen.getByRole("main");
   expect(page).toHaveTextContent(/sends your question, and your reply .* to two companies: OpenAI, .* and Cohere/i);
-  expect(page).toHaveTextContent(/if you say why an answer is wrong, that goes to OpenAI/i);
+  expect(page).toHaveTextContent(/if you say why an answer is wrong, that goes to OpenAI, and a suggestion drawn from it may go to Cohere/i);
   expect(page).toHaveTextContent(/the text of a search through MCP goes to both/i);
   expect(page).toHaveTextContent(/first removes any email address, phone number or similar identifier that it recognises/i);
   expect(page).toHaveTextContent(/sends neither company your visitor ID or your IP address/i);
+});
+
+test("says how long the companies keep what they receive, or where they say it", () => {
+  render(<PrivacyPage />);
+  expect(screen.getByRole("main")).toHaveTextContent(/OpenAI keeps what it receives for up to 30 days, or longer/i);
+  expect(screen.getByRole("link", { name: "OpenAI’s data controls" }))
+    .toHaveAttribute("href", "https://developers.openai.com/api/docs/guides/your-data");
+  expect(screen.getByRole("link", { name: "Cohere’s data commitments" }))
+    .toHaveAttribute("href", "https://cohere.com/enterprise-data-commitments");
 });
 
 test("says all that the visitor ID is used for", () => {
@@ -39,7 +50,8 @@ test("says where to ask for an answer to be taken down, that the request is publ
     .toHaveAttribute("href", "https://github.com/Karim-mans/RAG-Research-Assistant/issues/new");
   const page = screen.getByRole("main");
   expect(page).toHaveTextContent(/give the address of the answer’s page, .* You need a GitHub account/i);
-  expect(page).toHaveTextContent(/anyone can read what you write there, so do not repeat the personal detail/i);
+  expect(page).toHaveTextContent(/anyone can read what you write there and see your GitHub name beside it/i);
+  expect(page).toHaveTextContent(/leave any personal detail out of it/i);
   expect(page).toHaveTextContent(/leaves the list and its link stops working/i);
   expect(page).toHaveTextContent(/deleted from the site’s records once they are 90 days old/i);
 });

@@ -11,16 +11,28 @@ export function PrivacyPage() {
         it logs which tool was called, the outcome, the time taken, the cost and an anonymous caller ID, but not the
         search text.
       </p>
+      <p>
+        A question is also logged when the site turns it away, because a daily limit was reached or because it does not
+        answer questions of that kind.
+      </p>
+      <p>The site runs on Amazon Web Services (AWS) in Sweden, where these records and their daily backups are kept.</p>
       <h2>OpenAI and Cohere</h2>
       <p>
         The site sends your question, and your reply if the assistant asks you for a detail, to two companies: OpenAI,
         whose model writes the answer, and Cohere, which ranks the passages found for it. If you say why an answer is
-        wrong, that goes to OpenAI. The text of a search through MCP goes to both.
+        wrong, that goes to OpenAI, and a suggestion drawn from it may go to Cohere. The text of a search through MCP goes
+        to both.
       </p>
       <p>
         The site first removes any email address, phone number or similar identifier that it recognises. It sends neither
         company your visitor ID or your IP address.
       </p>
+      <p>
+        By default, OpenAI keeps what it receives for up to 30 days, or longer where the law or safety requires it. Cohere
+        says on its own page how long it keeps what it receives, and when it may train its models on it.
+      </p>
+      <p><a href="https://developers.openai.com/api/docs/guides/your-data">OpenAI’s data controls</a></p>
+      <p><a href="https://cohere.com/enterprise-data-commitments">Cohere’s data commitments</a></p>
       <h2>Visitor IDs</h2>
       <p>
         The site keeps no account and no IP address. It keeps an anonymous visitor ID derived from a keyed hash of the
@@ -47,7 +59,8 @@ export function PrivacyPage() {
       <p>
         To ask for an answer to be taken down, open an issue on the project’s GitHub page and give the address of the
         answer’s page, which has /answers/ in it. You need a GitHub account for this. Anyone can read what you write
-        there, so do not repeat the personal detail.
+        there and see your GitHub name beside it, so the request publicly ties you to the answer. Leave any
+        personal detail out of it.
       </p>
       <p><a href={REPOSITORY + "/issues/new"}>Open an issue on GitHub</a></p>
       <p>
