@@ -53,6 +53,7 @@ start() {  # start SERVICE IMAGE FORCED
   echo "$2" > "$FAKE/running/$1"
 }
 [ "$1" = login ] && cat > /dev/null
+[ "$1" = images ] && cat "$FAKE/images" 2>/dev/null
 [ "$1" = compose ] || exit 0
 command=$2; shift 2
 case "$command" in
@@ -203,6 +204,17 @@ class StartTests(ServerTest):
         result = self.script("start.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.containers(), ["stop api", "start api"])
+
+    def test_the_images_a_rollback_serves_stay_on_the_server_while_new_ones_are_tried(self):
+        for previous in ("one", "one new-untried zero"):  # as site.sh names them after a deploy, and during it
+            with self.subTest(previous=previous):
+                (self.fake / "images").write_text("two\none\nzero\n")
+                (self.fake / "parameters" / "previous-image-tag").write_text(previous + "\n")
+                self.publish(images="two")
+                (self.fake / "log").unlink()
+                self.assertEqual(self.script("start.sh").returncode, 0)
+                removed = [line for line in (self.fake / "log").read_text().splitlines() if "docker rmi" in line]
+                self.assertEqual(removed, ["docker rmi r/api:zero", "docker rmi r/proxy:zero"])
 
     def test_the_web_server_starts_while_the_api_does_not(self):
         (self.fake / "running" / "api").unlink()
