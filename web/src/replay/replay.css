@@ -87,3 +87,21 @@
 @media (prefers-reduced-motion: no-preference) {
   .replay-chart .grid, .replay-chart .current { animation: reveal 0.4s ease-out; }
 }
+/* An event's card on the chart: a picture in its marker's colour, its name and day, and the start of EIA's sentence. */
+.replay-chart { position: relative; }
+.event-card {
+  position: absolute; display: grid; grid-template-columns: 36px 1fr; gap: 8px 10px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / 0.14);
+  color: var(--ink); font-size: 13px; line-height: 1.35; pointer-events: none;
+}
+.event-card p { margin: 0; }
+.event-card-name { font-size: 15px; font-weight: 600; }
+.event-card-day { color: var(--soft); }
+.event-card-late, .event-card-quote { grid-column: 1 / -1; }
+.event-card-late { font-weight: 600; }
+.event-card-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.event-picture { border-radius: 2px; fill: none; stroke: var(--panel); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.event-picture.major { background: var(--ink); }
+.event-picture.significant { background: var(--observed); }
+.event-picture.context { background: var(--soft); }
+@media (prefers-reduced-motion: no-preference) { .event-card { animation: reveal 0.15s ease-out; } }

@@ -8,9 +8,10 @@ import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
-import { overlaps, placeTooltip, TIP_CHAR, TIP_LINE, useWidth, type Box } from "../chart/ForecastChart";
+import { overlaps, TIP_CHAR, TIP_LINE, useWidth, type Box } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { LEVEL_NAMES, LEVELS, type Importance, type ShownEvent } from "../datedEvents";
+import { EventCard } from "./EventCard";
 import { useGlide } from "./glide";
 import type { ReplayStep } from "./replay";
 
@@ -19,6 +20,7 @@ const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
 // rows are always there: one that came with an event would move the chart as the replay plays.
 const ROW = 20;
 const PLOT = { wide: 282, narrow: 190 };
+const CARD_TOP = 14 - MARGIN.top;  // an event's card starts here, just under the markers' rows
 const DAY = 24 * 60 * 60 * 1000;
 
 const time = (day: string) => Date.parse(`${day}T00:00:00Z`);
@@ -52,14 +54,6 @@ function rowsOf(lefts: number[], rows: number) {
 
 /** What a small pop-up on the chart tells of: a step's point or an event's marker. */
 type Subject = { kind: "point" | "event"; id: string };
-
-/** A name over as many short lines as it needs. */
-function wrap(words: string, most = 30) {
-  return words.split(" ").reduce<string[]>((lines, word) => {
-    const longer = `${lines.at(-1)} ${word}`;
-    return lines.length && longer.length <= most ? [...lines.slice(0, -1), longer] : [...lines, word];
-  }, []);
-}
 
 export function ReplayChart({ reached, toward, events, picked, onPick, month, outcome, playing, label, format, axis, children }: {
   reached: ReplayStep[];
@@ -139,12 +133,6 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
   const subject = over ?? held;
   const event = subject?.kind === "event" ? marked.find(each => each.event.id === subject.id) : undefined;
   const point = subject?.kind === "point" ? points.find(p => p.id === subject.id) : undefined;
-  const name = event ? wrap(event.event.label) : point ? [format(point.value)] : [];
-  const tipLines = event ? [...name, dayName(event.event.day), ...(event.knownThen ? [] : ["Not known at this step"])]
-    : point ? [...name, point.name] : null;
-  const around = (left: number, up: number) => ({ left: left - 6, right: left + 6, top: up - 6, bottom: up + 6 });
-  const tipBox = !tipLines ? null : event ? under(event.left, tipLines)
-    : placeTooltip(x(point!.at), y(point!.value), innerWidth, innerHeight, tipLines, null, points.map(p => around(x(p.at), y(p.value))));
   // The figure stands where the line, and the way it is on, runs through it least: left of its point if it can. It is
   // placed by the axes at rest, so that it does not hop about while they slide.
   const figure = format(current.value);
@@ -156,23 +144,34 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     const start = left ? at - 10 - figureWidth : at + 10;
     return { left: start, right: start + figureWidth, top: up + down - 13, bottom: up + down + 3 };
   };
+  // How much of the line a pop-up would lie over.
+  const hides = (box: Box) => along.filter(on => on.left > box.left - 4 && on.left < box.right + 4 && on.up > box.top - 4 && on.up < box.bottom + 4).length;
+  const clearest = (boxes: Box[]) => boxes.reduce((best, box) => hides(box) < hides(best) ? box : best);
   const spot = [[true, -10], [true, 22], [false, -10], [false, 22]].map(([left, down]) => {
     const box = figureBox(left as boolean, down as number, rest(current.at), settled(current.value));
     const crossed = along.filter(on => on.left > box.left && on.left < box.right && on.up > box.top - 2 && on.up < box.bottom + 2).length;
     return { left: left as boolean, down: down as number, crossed: box.left < 0 || box.right > innerWidth + MARGIN.right ? Infinity : crossed };
   }).reduce((best, each) => each.crossed < best.crossed ? each : best);
+  const tipLines = point && [format(point.value), point.name];
+  const tipBox = point && tipLines && beside(x(point.at), y(point.value), tipLines);
   const covered = tipBox && overlaps(tipBox, figureBox(spot.left, spot.down, x(current.at), y(current.value)));
 
-  // An event's pop-up hangs just under the markers, to the side of its dotted line that covers fewer of the points.
-  function under(left: number, lines: string[]): Box {
+  // A point's pop-up always touches its point: above it, below, right or left, wherever it fits and hides least of the line.
+  function beside(left: number, up: number, lines: string[]): Box {
     const wide = Math.max(...lines.map(line => line.length)) * TIP_CHAR + 16;
-    const up = 10 - MARGIN.top;
-    return [left - wide / 2, left - wide + 16, left - 16].map((start) => {
-      const from = Math.max(0, Math.min(start, innerWidth - wide));
-      return { left: from, right: from + wide, top: up, bottom: up + 10 + lines.length * TIP_LINE };
-    }).map(box => ({ box, over: points.filter(p => overlaps(box, around(x(p.at), y(p.value)))).length }))
-      .reduce((best, each) => each.over < best.over ? each : best).box;
+    const high = 10 + lines.length * TIP_LINE;
+    const from = Math.max(0, Math.min(left - wide / 2, innerWidth - wide));
+    const boxes = [[from, up - high - 12], [from, up + 12], [left + 14, up - high / 2], [left - 14 - wide, up - high / 2]]
+      .map(([start, startUp]) => ({ left: start, right: start + wide, top: startUp, bottom: startUp + high }))
+      .filter(box => box.left >= 0 && box.right <= innerWidth + MARGIN.right && box.top >= -top && box.bottom <= innerHeight);
+    return clearest(boxes);
   }
+  // An event's card hangs under the markers, on the side of its dotted line where it hides less of the forecast.
+  const cardWidth = Math.min(290, innerWidth);
+  const cardLeft = event && clearest([event.left + 12, event.left - 12 - cardWidth].map((start) => {
+    const from = Math.max(0, Math.min(start, innerWidth - cardWidth));
+    return { left: from, right: from + cardWidth, top: CARD_TOP, bottom: CARD_TOP + 150 };
+  })).left;
 
   // What the mouse is over: in the events' rows the marker beside it; in the plot a point close by, else an event's
   // dotted line, else the point nearest in time, as on the site's other charts. A press in the rows takes the nearest
@@ -277,11 +276,12 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
             {tipBox && (
               <g className="tooltip" aria-hidden="true" transform={`translate(${tipBox.left},${tipBox.top})`}>
                 <rect width={tipBox.right - tipBox.left} height={tipBox.bottom - tipBox.top} rx={2} />
-                {tipLines!.map((line, i) => <text key={i} className={i < name.length ? "tip-name" : undefined} x={8} y={19 + i * TIP_LINE}>{line}</text>)}
+                {tipLines!.map((line, i) => <text key={i} className={i === 0 ? "tip-name" : undefined} x={8} y={19 + i * TIP_LINE}>{line}</text>)}
               </g>
             )}
           </Group>
         </svg>
+        {event && <EventCard event={event.event} knownThen={event.knownThen} left={MARGIN.left + cardLeft!} top={top + CARD_TOP} width={cardWidth} />}
       </div>
       {children}
       <ChartKey
@@ -302,7 +302,7 @@ function EventKey({ levels }: { levels: Importance[] }) {
           <svg width={20} height={20} aria-hidden="true"><EventMark importance={level} x={10} y={10} /></svg>{LEVEL_NAMES[level]} event
         </li>
       ))}
-      <li>Point at a marker for its name; press it to read more.</li>
+      <li>Point at a marker to see what happened; press it for the source.</li>
     </ul>
   );
 }

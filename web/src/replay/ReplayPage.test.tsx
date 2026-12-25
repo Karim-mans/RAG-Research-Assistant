@@ -353,6 +353,7 @@ test("a paused line goes on to the step it was near and rests there", async () =
 });
 
 const popup = (container: HTMLElement) => [...container.querySelectorAll(".tooltip text")].map(t => t.textContent);
+const card = (container: HTMLElement) => [...container.querySelectorAll(".event-card p")].map(p => p.textContent);
 const chart = (container: HTMLElement) => container.querySelector(".replay-player svg[role=group]")!;
 // jsdom has no layout: the chart is 720 px wide with its corner at 0, 0, its plot 44 px in and 64 px down.
 const place = (left: number, up: number) => ({ clientX: 44 + left, clientY: 64 + up });
@@ -379,19 +380,32 @@ test("pointing at an event's marker or its dotted line names it on the chart, an
   const [left, up] = ["cx", "cy"].map(name => Number(marker.querySelector(".event-ring")!.getAttribute(name)));
   for (const over of [place(left + 4, up), place(left + 2, 200)]) {
     fireEvent.pointerMove(chart(container), over);
-    expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026"]);
+    expect(card(container)).toEqual(["Invented strait closure", "Major event, 2 March 2026", `“${event("inv-strait").quote}”`]);
     expect(screen.queryByRole("region", { name: "Chosen event" })).toBeNull();
     fireEvent.pointerLeave(chart(container));
   }
   fireEvent.click(marker);
-  expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026"]);
+  expect(card(container)[0]).toBe("Invented strait closure");
   expect(screen.getByRole("region", { name: "Chosen event" })).toBeInTheDocument();
 });
 
 test("looking back, an event's pop-up says that it was not known at the step", async () => {
   const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back");
   fireEvent.click(screen.getByRole("button", { name: /Invented strait closure/ }));
-  expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026", "Not known at this step"]);
+  expect(card(container)[2]).toBe("Not known at this step");
+});
+
+test("a price's pop-up stands beside its point at every step, wherever the line runs", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-02");
+  for (const point of container.querySelectorAll("circle.point")) {
+    const [left, up] = ["cx", "cy"].map(name => Number(point.getAttribute(name)));
+    fireEvent.pointerMove(chart(container), place(left, up));
+    const [x, y] = container.querySelector(".tooltip")!.getAttribute("transform")!.match(/-?[\d.]+/g)!.map(Number);
+    const [width, height] = ["width", "height"].map(name => Number(container.querySelector(".tooltip rect")!.getAttribute(name)));
+    const away = Math.hypot(Math.max(x - left, 0, left - x - width), Math.max(y - up, 0, up - y - height));
+    expect(away, point.getAttribute("aria-label")!).toBeGreaterThan(6);
+    expect(away, point.getAttribute("aria-label")!).toBeLessThan(16);
+  }
 });
 
 test("the points are one keyboard stop, and the arrow keys move between them", async () => {

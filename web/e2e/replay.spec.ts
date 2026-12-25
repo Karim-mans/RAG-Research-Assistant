@@ -55,7 +55,7 @@ test("events appear only once reported, looking back adds the later ones marked,
   await page.mouse.click(marker.x + marker.width / 2 - 20, marker.y + marker.height / 2);
   const chosen = page.getByRole("region", { name: "Chosen event" });
   await expect(chosen).toContainText("Invented strait closure, 2 March 2026. Major.");
-  await expect(page.locator(".replay-chart .tooltip")).toContainText("Invented strait closure");
+  await expect(page.locator(".event-card")).toContainText("Invented strait closure");
   await expect(chosen.getByRole("link", { name: "Read it at the EIA" })).toBeVisible();
   await page.getByRole("combobox", { name: /^View/ }).selectOption("Looking back");
   await expect(events).toContainText("Published later, on 2 May 2026.");

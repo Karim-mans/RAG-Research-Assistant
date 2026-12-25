@@ -402,7 +402,7 @@ function calloutBox(x: number, y: number, width: number, text: string): Box {
 // Above the point, so a finger on a phone does not cover it. Where that covers the callout or one of the month's points,
 // it goes below, else to the top or bottom of the plot, else beside the point; the place that covers least wins. If
 // every place covers the callout, the chart drops the callout while the tooltip shows.
-export function placeTooltip(x: number, y: number, width: number, height: number, lines: string[], callout: Box | null,
+function placeTooltip(x: number, y: number, width: number, height: number, lines: string[], callout: Box | null,
   points: Box[]): Box {
   const w = Math.max(...lines.map((line) => line.length)) * TIP_CHAR + 16;
   const h = TIP_HEIGHT + (lines.length - 1) * TIP_LINE;
