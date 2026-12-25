@@ -45,7 +45,7 @@ from pathlib import Path
 from threading import Lock
 from types import MappingProxyType
 
-from scripts.daily.spend import CapReached, price
+from scripts.daily.spend import CapReached, price, settle_rerank
 from scripts.retrieval.rerank import RERANK_MODEL, MissingKeyError, cohere_client, rerank_passages, usd_per_search
 
 CAP = 0.10
@@ -268,7 +268,7 @@ class OneAttempt:
 
 def briefing_reranker(spend, client=None):
     """The reranker the briefing's research uses, metered against the night's record: one request per search, reserved
-    at one search unit and settled when Cohere reports its units. A search whose rerank fails keeps its candidates in
+    at one search unit and settled when Cohere reports a real count of units (settle_rerank). A search whose rerank fails keeps its candidates in
     the order the hybrid search fused them (reported as unknown units), so a Cohere error costs that search its
     ranking, not the question or the night. The site's own search keeps its retries (daily/explanations.py)."""
 
@@ -281,8 +281,7 @@ def briefing_reranker(spend, client=None):
             raise
         except Exception:  # a failed request may still have been billed, so its reservation stands
             return list(passages)[:top_n], None
-        if units is not None:
-            spend.settle(RERANK_MODEL, unit, units * unit)
+        settle_rerank(spend, RERANK_MODEL, unit, units, unit)
         return ranked, units
     return rerank
 

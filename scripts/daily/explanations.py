@@ -33,7 +33,7 @@ from api.answer import answer_view, listable
 from api.investigations import current_inputs, keep_explanation, run_options, saved_explanation
 from api.served_forecasts import Outdated, ServedForecasts
 from api.store import RunStore
-from scripts.daily.spend import CapReached, price
+from scripts.daily.spend import CapReached, price, settle_rerank
 from scripts.forecasts.cards import investigation_key, link_explanations, one_per_place
 from scripts.forecasts.investigation import Change, NotInvestigable, prepare
 from scripts.gateway import openai_endpoint, reported_cost
@@ -177,8 +177,7 @@ def metered_reranker(spend):
         most = ATTEMPTS * unit  # one search unit for each request Cohere's client may send
         spend.reserve(RERANK_MODEL, most)
         ranked, units = rerank_passages(*args, **kwargs)
-        if units is not None:
-            spend.settle(RERANK_MODEL, most, units * unit)
+        settle_rerank(spend, RERANK_MODEL, most, units, unit)
         return ranked, units
     return rerank
 

@@ -46,6 +46,14 @@ def price(model, input_tokens, output_tokens=0):
     return (input_tokens * per_input + output_tokens * per_output) / 1e6
 
 
+def settle_rerank(spend, model, reserved, units, unit_price):
+    """Replace a rerank's reservation with what Cohere says it billed: only a finite count of at least one search unit.
+    A search that was sent was billed, so anything less, or no count (a reranker billed by the token reports none), is
+    not its cost, and the reservation stands."""
+    if isinstance(units, (int, float)) and math.isfinite(units) and units >= 1:
+        spend.settle(model, reserved, units * unit_price)
+
+
 def parse_cap(value):
     """The cap in dollars from the setting's text: a finite amount above zero, else ValueError."""
     try:

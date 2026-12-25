@@ -467,17 +467,19 @@ class BriefingRerankerTest(unittest.TestCase):
         self.spend = money.NightSpend(self.store, "2026-12-14")
         self.requests = []
 
-    def client(self, status):
+    def client(self, status, **billed):
+        meta = {"meta": {"billed_units": billed}} if billed else {}
+
         def reply(request):
             self.requests.append(request)
             if status != 200:
                 return httpx.Response(status, json={"message": "unavailable"})
             return httpx.Response(200, json={"id": "r", "results": [{"index": 1, "relevance_score": 0.9},
-                                                                     {"index": 0, "relevance_score": 0.1}]})
+                                                                     {"index": 0, "relevance_score": 0.1}], **meta})
         return cohere.ClientV2(api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply)))
 
-    def search(self, status):
-        rerank = money.briefing_reranker(self.spend, client=self.client(status))
+    def search(self, status, **billed):
+        rerank = money.briefing_reranker(self.spend, client=self.client(status, **billed))
         with self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
             ranked = rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
         return ranked, step
@@ -487,6 +489,16 @@ class BriefingRerankerTest(unittest.TestCase):
         self.assertEqual(ranked, (["b", "a"], None))
         self.assertEqual(len(self.requests), 1)
         self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())  # no units reported: it stands
+
+    def test_only_a_real_count_of_billed_units_replaces_the_reservation(self):
+        """A search that was sent was billed, so a count under one is not what it cost. A reranker billed by the token
+        reports its tokens and no units."""
+        for billed, units in (({"search_units": 0}, 1), ({"search_units": 0.4}, 1), ({"search_units": -2}, 1),
+                              ({"input_tokens": 9000}, 1), ({"search_units": 1}, 1), ({"search_units": 2}, 2)):
+            with self.subTest(billed):
+                (ranked, _), step = self.search(200, **billed)
+                self.assertEqual(ranked, ["b", "a"])
+                self.assertAlmostEqual(step["metered"][RERANK_MODEL], units * usd_per_search())
 
     def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
         ranked, step = self.search(503)
