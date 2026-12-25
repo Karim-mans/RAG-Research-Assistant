@@ -29,6 +29,12 @@
 #   deploy/aws/site.sh headlines on|off|status [ID...]
 #                                      have the next nightly run read another outlet's headlines for the topic pages, take
 #                                      them down at once, or list the outlets with their IDs. None is on to begin with
+#   deploy/aws/site.sh briefing-trials-on
+#                                      let the nightly run write a briefing (paid, at most $0.10 a night), private on the
+#                                      dashboard. While publishing is off the trial ends by itself after ten nights with
+#                                      a draft or $1.00; run it again for a new trial. Off until this is run
+#   deploy/aws/site.sh briefing-trials-off
+#                                      write no more briefings, trial or published; those made stay
 #   deploy/aws/site.sh briefings on|off|status
 #                                      publish the briefing of each night from now on, or keep them as private trials
 #                                      on the dashboard; published ones stay either way. Off to begin with
@@ -465,6 +471,16 @@ daily_off() {
   on_server "Switch off the nightly run" "systemctl disable --now daily-run.timer && rm -f /data/daily-run-ended"
 }
 
+briefing_trials() {  # briefing_trials DAY|off: read by the next nightly run (deploy/aws/server/daily.sh)
+  printf %s "$1" | put_parameter daily-briefing-trials String
+  if [ "$1" = off ]; then
+    echo "No briefing is written from the next nightly run on."
+  else
+    echo "The nightly run writes a private briefing from its next night on, for at most \$0.10 a night. The trial ends by" \
+      "itself after ten nights with a draft or \$1.00. Read them on the dashboard."
+  fi
+}
+
 explanations() {  # explanations on|off: read by the next nightly run (deploy/aws/server/daily.sh)
   printf %s "$1" | put_parameter daily-explanations String
   echo "Prepared explanations are $1 from the next nightly run."
@@ -582,6 +598,8 @@ case "${1:-}" in
   news-trial-off) load_outputs; news_trial_off ;;
   explanations-on) load_outputs; explanations on ;;
   explanations-off) load_outputs; explanations off ;;
+  briefing-trials-on) load_outputs; briefing_trials "$(date -u +%F)" ;;
+  briefing-trials-off) load_outputs; briefing_trials off ;;
   news-on) load_outputs; news_attention on ;;
   news-off) load_outputs; news_attention off ;;
   *) grep '^#  ' "$0" | cut -c3-; exit 2 ;;

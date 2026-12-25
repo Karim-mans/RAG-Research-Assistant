@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -284,7 +285,7 @@ class MoneyTest(unittest.TestCase):
         self.listed = listed
         options = {"make_models": killing_models, "store": self.store, "archive": self.archive, "index": self.index,
                    "day": DAY, "withheld": frozenset}
-        with self.assertRaises(BrokenProcessPool):
+        with self.assertRaisesRegex(BrokenProcessPool, "out of memory"):
             night.in_own_process(listed, **options)  # the child exits in the middle of its research
         killed = self.record()["steps"][-1]
         self.assertEqual((killed["stage"], killed["cost"]), ("research", None))
@@ -293,6 +294,27 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual([step["stage"] for step in self.record()["steps"]], ["picking", "research", "research", "writing", "checking"])
         self.assertAlmostEqual(detail["spend"]["by_stage"]["research"], round(2 * money.QUESTION_MOST, 6))
         self.assertLessEqual(self.total(), money.CAP)
+
+    def test_a_night_that_does_not_end_is_stopped_and_what_it_started_counts_at_its_most(self):
+        """The site answers no question while the run goes on, and a run past its four hours loses its index too."""
+        listed = listing(version="daily-stuck-process", day=date(2026, 12, 7))
+        nightly.save(self.store, listed)
+        self.listed = listed
+        with patch.object(night, "NIGHT_SECONDS", 2), self.assertRaisesRegex(BrokenProcessPool, "past its time"):
+            night.in_own_process(listed, make_models=stuck_models, store=self.store, archive=self.archive,
+                                 index=self.index, day=DAY, withheld=frozenset)
+        stopped = self.record()["steps"][-1]
+        self.assertEqual((stopped["stage"], stopped["cost"]), ("research", None))
+
+    @unittest.skipUnless(Path("/proc/self/oom_score_adj").exists(), "Linux only")
+    def test_a_server_out_of_memory_would_stop_the_briefing_and_not_the_run(self):
+        listed = listing(version="daily-first-to-go", day=date(2026, 12, 8))
+        nightly.save(self.store, listed)
+        own = Path("/proc/self/oom_score_adj").read_text()
+        night.in_own_process(listed, make_models=telling_models, store=self.store, archive=self.archive,
+                             index=self.index, day=DAY, withheld=frozenset)
+        self.assertEqual((Path(self.index.archive).parent / "oom-score").read_text().strip(), "1000")
+        self.assertEqual(Path("/proc/self/oom_score_adj").read_text(), own)
 
     # Reuse
 
@@ -513,6 +535,19 @@ class BriefingRerankerTest(unittest.TestCase):
             for _ in range(5):
                 rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)
         self.assertLessEqual(sum(step["metered"].values()), money.QUESTION_MOST + money.MARGIN)
+
+def stuck_models(index, withheld, spend):
+    """Made in the night's own process: its research never ends."""
+    return night.Models("fake", Model(picks(["snapshot-41"])), Model(five_items(1)),
+                        lambda question, **options: time.sleep(600), Checker(), Model())
+
+
+def telling_models(index, withheld, spend):
+    """Made in the night's own process: it leaves how readily the kernel would stop that process."""
+    (Path(index.archive).parent / "oom-score").write_text(Path("/proc/self/oom_score_adj").read_text())
+    return night.Models("fake", Model(picks(["snapshot-41"])), Model(five_items(1)),
+                        lambda question, **options: cited_run(question, options), Checker(), Model())
+
 
 def killing_models(index, withheld, spend):
     """Made in the night's own process: its research exits the process the first time, as a kill would."""

@@ -20,7 +20,8 @@ which is refused past 256 MB, far less than the public collection.
 The night records `name` (ANSWER_MODEL) as the model, not the dated snapshot a reply names: the name is part of what
 each paid step's reuse key holds (night.py), so it must be known before any call, and a reused answer has no reply.
 
-Nothing here is called in production until Karim switches the models on (Steps.briefing_models in scripts/daily/run.py).
+Nothing here is called in production until Karim turns the trial nights on (`site.sh briefing-trials-on`; Steps.paid_models
+in scripts/daily/run.py), or after a trial is over while publishing is off (trials.py).
 """
 
 import chromadb

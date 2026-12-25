@@ -17,6 +17,7 @@ from api.dashboard import PASSWORD_HEADER
 from scripts.briefing import money, published, publishing, trials
 from api.mcp import Refused, archive_reading
 from scripts.deploy import briefing_ready, bundle
+from scripts.daily import report
 from scripts.deploy.cli import main
 from scripts.retrieval.keyword import search_bm25
 from tests import test_daily_run
@@ -271,6 +272,115 @@ class PublishingCommandTest(unittest.TestCase):
         self.assertFalse(publishing.is_on(self.root))
         self.assertEqual(self.listed(), ["2026-12-14"])
         self.assertFalse((self.root / f".{publishing.SETTING}").exists())  # no half-written setting left behind
+
+
+class TrialNightsTest(Nights):
+    """The switch for the paid models (`site.sh briefing-trials-on`): the day it was turned on, or nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.paths.archive.parent / "briefings"
+        self.enterContext(patch("scripts.briefing.models.make_models", fake_models))  # the real ones' place
+
+    def drafted(self, *days, publishing="off"):
+        (self.store / "drafts").mkdir(parents=True, exist_ok=True)
+        for day in days:
+            name = f"daily-202612{day:02}T033000Z"
+            (self.store / "drafts" / f"{name}.json").write_text(json.dumps(
+                {"version": name, "day": f"2026-12-{day:02}", "state": "drafted", "publishing": publishing,
+                 "items": [{"pick": "pick-1"}]}))
+
+    def spent(self, day, dollars):
+        (self.store / "spend").mkdir(parents=True, exist_ok=True)
+        (self.store / "spend" / f"2026-12-{day:02}.json").write_text(json.dumps(
+            {"steps": [{"stage": "research", "for": "pick-1", "key": "k", "most": 0.1, "cost": dollars}]}))
+
+    def briefing(self, day, since=1):
+        """One night with a new story and the trials switched on `since`: the briefing step's detail."""
+        self.night(day - 1)
+        self.collectors.articles = [article(date(2026, 12, day - 1), "1", "Henry Hub prices rose.")]
+        self.record = self.night(day, briefing_since=since and date(2026, 12, since))
+        self.assertEqual(self.record["status"], "succeeded", self.record["steps"])
+        return test_daily_run.step(self.record, "briefing")["detail"]
+
+    def test_only_a_day_switches_the_trials_on(self):
+        for setting in (None, "", "off", "on", "yes", "2026-13-01"):
+            self.assertIsNone(trials.since(setting), setting)
+        self.assertEqual(trials.since(" 2026-12-27\n"), date(2026, 12, 27))
+
+    def test_switched_off_no_model_is_called(self):
+        detail = self.briefing(14, since=None)
+        self.assertIn("no briefing models are switched on", detail["next"])
+        self.assertFalse((self.store / "drafts").exists())
+
+    def test_switched_on_a_night_drafts_with_the_real_models_and_keeps_the_draft_private(self):
+        detail = self.briefing(14, since=14)
+        self.assertEqual((detail["publishing"], detail["briefing"]["state"]), ("off", "drafted"))
+        self.assertEqual(detail["published"], {"published": None, "reason": "publishing is off"})
+        self.assertEqual(trials.drafted_days(self.store), ["2026-12-14"])
+        for root in (self.paths.bundle_root, self.paths.public):
+            for path in Path(root).rglob("*"):
+                self.assertFalse(path.is_file() and SENTENCE in path.read_bytes(), path)
+        status = json.loads((self.paths.public / "status.json").read_text())
+        self.assertEqual(status["sections"]["briefing"]["state"], "held")  # no visitor is told of it
+
+    def test_the_trial_ends_by_itself_after_ten_nights_with_a_draft(self):
+        self.drafted(*range(2, 12))
+        detail = self.briefing(14)
+        self.assertIn("10 of its nights", detail["next"])
+        self.assertNotIn("briefing", detail)
+        self.assertFalse((self.store / "spend").exists())
+
+    def test_the_night_that_completes_the_trial_says_so_in_its_email_once(self):
+        self.drafted(*range(2, 10))
+        self.assertNotIn("notice", self.briefing(14))
+        self.collectors.articles = [article(date(2026, 12, 14), "2", "Brent prices fell.")]
+        last = self.night(15, briefing_since=date(2026, 12, 1))
+        self.assertEqual(test_daily_run.step(last, "briefing")["detail"]["briefing"]["state"], "drafted")
+        subject, body = report.alert(last)
+        self.assertIn("succeeded with a notice", subject)
+        self.assertIn("the trial is over, since 10 of its nights drafted a briefing. Read and mark them", body)
+        self.collectors.articles = [article(date(2026, 12, 15), "3", "Coal prices fell.")]
+        after = self.night(16, briefing_since=date(2026, 12, 1))
+        self.assertIn("held: the trial is over", test_daily_run.step(after, "briefing")["detail"]["next"])
+        self.assertIsNone(report.alert(after))
+
+    def test_the_trial_ends_by_itself_when_another_night_could_pass_its_dollar(self):
+        for day in range(2, 11):
+            self.spent(day, 0.0999)  # nights that failed after paying draft nothing and are paid for all the same
+        self.assertIsNone(trials.over(self.store, date(2026, 12, 1), date(2026, 12, 13)))
+        self.spent(11, 0.002)
+        detail = self.briefing(14)
+        self.assertIn("$0.90 of its $1.00", detail["next"])
+        self.assertNotIn("briefing", detail)
+
+    def test_a_trial_counts_from_the_day_it_was_switched_on(self):
+        self.drafted(*range(2, 12))
+        for day in range(2, 12):
+            self.spent(day, 0.1)
+        self.assertIsNotNone(trials.over(self.store, date(2026, 12, 2), date(2026, 12, 14)))
+        self.assertIsNone(trials.over(self.store, date(2026, 12, 12), date(2026, 12, 14)))  # switched on again
+        # A day still to come would count nothing until then, so it does not switch them on.
+        self.assertIn("2026-12-15", trials.over(self.store, date(2026, 12, 15), date(2026, 12, 14)))
+
+    def test_a_night_run_again_belongs_to_the_night_it_was(self):
+        self.drafted(*range(2, 12))
+        self.spent(11, 0.1)
+        self.assertIsNone(trials.over(self.store, date(2026, 12, 1), date(2026, 12, 11)))
+
+    def test_a_spend_record_that_cannot_be_read_counts_as_a_whole_night(self):
+        for day in range(2, 12):
+            self.spent(day, 0.0)
+        self.assertIsNone(trials.over(self.store, date(2026, 12, 1), date(2026, 12, 14)))
+        for day in range(2, 12):
+            (self.store / "spend" / f"2026-12-{day:02}.json").write_text("{half a fi")
+        self.assertIn("$1.00 of its $1.00", trials.over(self.store, date(2026, 12, 1), date(2026, 12, 14)))
+
+    def test_once_publishing_is_on_the_nights_go_on_after_the_trial(self):
+        self.drafted(*range(2, 12))
+        self.night(12)
+        publishing.switch(self.paths.bundle_root, on=True)
+        self.assertEqual(self.briefing(14)["published"]["published"], "2026-12-14")
 
 
 class TrialsOfTheStoreTest(unittest.TestCase):

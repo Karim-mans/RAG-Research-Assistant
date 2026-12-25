@@ -1551,6 +1551,24 @@ class DailyCommandTest(unittest.TestCase):
                              sender=SimpleNamespace(send=lambda subject, body: None))
                 self.assertEqual(steps.call_args.kwargs["explanations"], expected)
 
+    def test_briefing_trials_are_on_only_from_the_day_their_setting_gives(self):
+        for value, expected in ((None, None), ("off", None), ("on", None), ("2026-12-27", date(2026, 12, 27))):
+            with self.subTest(value=value):
+                archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "eia.sqlite3"
+                archive.write_bytes(b"")
+                environment = {"OPENAI_API_KEY": "test", cli.CAP_SETTING: "0.20",
+                               cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
+                if value is not None:
+                    environment["RAG_DAILY_BRIEFING_TRIALS"] = value
+                with patch.dict("os.environ", environment), patch.object(cli, "load_dotenv"), \
+                        patch.object(cli, "Steps") as steps, \
+                        patch.object(cli, "run", return_value={"version": "daily-1", "status": "succeeded",
+                                                                "steps": []}), \
+                        redirect_stdout(io.StringIO()):
+                    cli.main(["--bundle-root", str(archive.parent / "served"), "--db", str(archive)],
+                             sender=SimpleNamespace(send=lambda subject, body: None))
+                self.assertEqual(steps.call_args.kwargs["briefing_since"], expected)
+
     def test_a_cap_that_is_not_a_positive_amount_refuses_to_run(self):
         for value in ("", "unlimited", "-1", "0", "nan", "inf"):
             with self.subTest(value=value):

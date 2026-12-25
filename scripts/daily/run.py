@@ -36,8 +36,8 @@
 13. briefing: list what is new since the last briefing, with checked figures, and keep the list in the briefing store
    beside the archive, in no bundle or public file (`scripts/briefing`). A quiet night stops there, before any model
    call or search. Otherwise a short-lived process of its own picks, researches and writes a private draft, kept in
-   the same store, under the briefing's own $0.10 cap a night; no briefing models are switched on yet, so it is
-   held. Publishing briefings is off unless Karim's setting says on. When it is on, a draft becomes the day's
+   the same store, under the briefing's own $0.10 cap a night. It is held while the briefing's paid models are off,
+   as they are until Karim turns the trial nights on, and once the trial is over. Publishing briefings is off unless Karim's setting says on. When it is on, a draft becomes the day's
    briefing in the store of published briefings beside the bundles, whose public copy is written at once
    (`scripts/briefing/published.py`); while it is off that copy holds none. If the list, the draft or the briefing
    cannot be made, the step is reported (partial), the last briefing stays and the index still switches;
@@ -59,7 +59,7 @@ outcome, time and memory (`measure.py`), what was added and, for a successful ru
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, UTC
+from datetime import date, datetime, timedelta, UTC
 from functools import partial
 import json
 from pathlib import Path
@@ -182,13 +182,15 @@ class Steps:
     are kept as shared answers; without one none are prepared. explanations=False switches their preparation off
     while ingestion runs as usual (cli.py reads it from its own setting, off unless set to "on"). explanations_cap is
     their cap per edition in dollars, and assistant answers them (run_question by default). news_attention=True reads
-    GDELT's daily files for the news history (cli.py: off unless its setting is "on"). Tests pass a fake embedder and
+    GDELT's daily files for the news history (cli.py: off unless its setting is "on"). briefing_since is the day the
+    briefing's trial nights were turned on (cli.py, from its setting), None while they are off. Tests pass a fake embedder and
     summary client, fake collectors through the collector modules, and a fake GDELT as fetch_news_file.
     """
 
     def __init__(self, paths, *, spend_cap, today=None, sources=DAILY_SOURCES, registry=REGISTRY, embedder=None,
                  summary_client=None, sanity_searches=None, run_store=None, explanations=True,
-                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False, news_attention=False):
+                 explanations_cap=EXPLANATIONS_CAP_USD, assistant=None, allow_growth=False, news_attention=False,
+                 briefing_since=None):
         self.paths = paths
         self.spend_cap = spend_cap
         self.budget = None
@@ -214,9 +216,10 @@ class Steps:
         self.changed, self.not_rebuilt = set(), set()  # sections of the pages (sections.py), set by the forecasts step
         self.forecasts_sha256 = None  # the staged Explorer files' digest, set by the forecasts step
         # The briefing's night after its list. briefing_models(index, withheld, spend) makes its models in the night's
-        # own process, metered against the night's spend (scripts/briefing/models.py: make_models); None, as until
-        # Karim switches them on, calls no model.
+        # own process, metered against the night's spend. None: the real ones (scripts/briefing/models.py: make_models)
+        # when briefing_since says so (paid_models), else no model is called.
         # briefing_next replaces the whole night after the list (tests hand the list to a fake).
+        self.briefing_since = briefing_since
         self.briefing_models = None
         self.briefing_next = None
         # Until the briefing step has run to its end, the pages say tonight's briefing failed: a run stopped before it
@@ -510,9 +513,9 @@ class Steps:
             # Imported here: the briefing's night loads the assistant, which no other step needs.
             from scripts.briefing import night, nightly, publishing
             root = self.paths.bundle_root
-            then = self.briefing_next
-            if then is None and self.briefing_models is not None:
-                then = partial(night.in_own_process, make_models=self.briefing_models, store=self.paths.briefings,
+            then, (make_models, held) = self.briefing_next, self.paid_models(root)
+            if then is None and make_models is not None:
+                then = partial(night.in_own_process, make_models=make_models, store=self.paths.briefings,
                                archive=self.paths.archive, index=public_index(self.paths.archive, self.registry),
                                day=self.today, withheld=partial(night.withheld_now, root, self.registry))
             detail = nightly.brief(
@@ -520,7 +523,9 @@ class Steps:
                 served=bundle.served(root).corpus if bundle.status(root)["current"] else None, day=self.today,
                 version=self.version, cutoff=datetime.now(UTC), registry=self.registry,
                 perms=permissions(root, self.registry), cards=self.staging / "forecasts" / "cards.json",
-                publishing=publishing.described(root), then=then)
+                publishing=publishing.described(root), then=then, held=held)
+            if detail.get("briefing") and (ended := self.trial_ended(root)):
+                detail["notice"] = ended
         except Exception as error:
             return Partial({}, f"Briefing not made: {type(error).__name__}: {error}")
         problems = list(detail.get("briefing", {}).get("problems") or ())  # a failed night, or a question that failed
@@ -530,6 +535,28 @@ class Steps:
             return Partial(detail, "Briefing: " + "; ".join(problems))
         return detail
 
+    def paid_models(self, root):
+        """(what makes the briefing's models, or None to call none; why none are called). While publishing is off the
+        nights are trials, which end by themselves (scripts/briefing/trials.py: over)."""
+        from scripts.briefing import models, nightly, trials  # with the step's other briefing imports
+        if self.briefing_models is not None:
+            return self.briefing_models, None
+        if self.briefing_since is None:
+            return None, nightly.HELD
+        if not briefing_publishing.is_on(root) and (
+                over := trials.over(self.paths.briefings, self.briefing_since, self.today)):
+            return None, f"held: {over}"
+        return models.make_models, None
+
+    def trial_ended(self, root):
+        """What the email of the trial's last night says, or None on any other: the nights after it make none."""
+        from scripts.briefing import trials
+        if self.briefing_since is None or briefing_publishing.is_on(root):
+            return None
+        over = trials.over(self.paths.briefings, self.briefing_since, self.today + timedelta(1))
+        return over and (f"Daily briefing: {over}. Read and mark them on the dashboard. No more are written until "
+                         "publishing is on or a new trial begins (site.sh briefing-trials-on).")
+
     def publish_briefing(self, detail):
         """Publish tonight's draft if publishing is on, and say how the night went for the pages' briefing section:
         updated when a briefing was published, failed when the night failed or was capped, held when it had no models to
@@ -538,7 +565,7 @@ class Steps:
         from scripts.briefing import published  # with the step's other briefing imports
         made = detail.get("briefing") or {}
         self.briefing_failed = made.get("state") in ("failed", "capped")
-        self.briefing_held = bool(detail.get("next"))  # no briefing models are switched on
+        self.briefing_held = bool(detail.get("next"))  # the briefing's models are off
         root = self.paths.bundle_root
         try:
             if made.get("state") == published.DRAFTED:
