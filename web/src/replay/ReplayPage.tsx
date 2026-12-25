@@ -18,6 +18,7 @@ import { NotPublished, useFile, usePublication, type Load } from "../publication
 import { EventList, PickedEvent, type EventsState } from "./EventList";
 import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
 import { ReplayChart } from "./ReplayChart";
+import { finite, known } from "../known";
 import "../chart/chart.css";
 import "../forecast/explorer.css";
 import "./replay.css";
@@ -40,7 +41,7 @@ export function ReplayPage({ load: given }: { load?: Load }) {
   const place = requested.series === entry?.id ? requested : { ...requested, step: null, revealed: false };
   const { data: file, error: unread } = useFile<ForecastSeriesFile>(load, off ? undefined : entry?.file);
   // Null inside when the file has no month to replay; null itself when the file is damaged, which counts as unread.
-  const resolved = file && index && attempt(() => ({ found: resolveReplay(place, file, index.editions) }));
+  const resolved = file && index && attempt(() => ({ label: known(file.series.label), found: resolveReplay(place, file, index.editions) }));
   const found = resolved?.found;
   const missing = unread || resolved === null;
   const events = seriesEvents(useFile<EventsFile>(load, EVENTS_FILE), entry?.id);
@@ -242,7 +243,7 @@ function moveText(steps: ReplayStep[], at: number, format: (value: number) => st
   const from = `from the ${monthName(steps[at - 1].edition.edition)} edition`;
   if (size === 0) return `, unchanged ${from}`;
   // A move smaller than the last digit shown is still a move.
-  const shown = format(Math.abs(size));
+  const shown = format(Math.abs(finite(size)));
   return `, ${size > 0 ? "up" : "down"} ${shown === format(0) ? "slightly" : shown} ${from}`;
 }
 

@@ -8,6 +8,7 @@ import { Part } from "../Part";
 import { SectionDate } from "../SectionDate";
 import { useFeed } from "../publication";
 import { Explanation } from "./Explanation";
+import { finite, known } from "../known";
 import "./latest.css";
 
 type Line = { edition: string; history_through: string | null; points: Value[] };
@@ -39,8 +40,8 @@ export const useCards = () => useFeed<Cards>("cards.json", "steo-cards/1", "card
 const RULES = { mean: "The yearly average is their mean.", sum: "The yearly total adds them up.",
   december: "The December level is the last month." };
 export function caption(card: Card) {
-  return `Monthly values in ${card.unit}, January to December ${card.year}.` +
-    (card.yearly_rule ? " " + RULES[card.yearly_rule] : "");
+  return `Monthly values in ${card.unit}, January to December ${known(card.year)}.` +
+    (card.yearly_rule ? " " + known(RULES[card.yearly_rule]) : "");
 }
 
 const PARTS = { revision: "revision", realisation: "months now recorded", correction: "correction" };
@@ -50,7 +51,7 @@ const PARTS = { revision: "revision", realisation: "months now recorded", correc
 export function Split({ card }: { card: Card }) {
   const { format } = unitFormat(card.unit);
   const shown = (Object.keys(PARTS) as (keyof typeof PARTS)[])
-    .map(kind => ({ kind, size: format(Math.abs(card.parts[kind])), sign: card.parts[kind] < 0 ? "−" : "+" }))
+    .map(kind => ({ kind, size: format(Math.abs(finite(card.parts[kind]))), sign: card.parts[kind] < 0 ? "−" : "+" }))
     .filter(part => part.size !== format(0));
   if (shown.length < 2) return null;
   const line = shown.map(part => `${PARTS[part.kind]} ${part.sign}${part.size}`).join(", ");
@@ -92,7 +93,7 @@ export function Move({ card, investigations, fresh }: { card: Card; investigatio
     <article className="move" aria-label={card.headline}>
       <div className="stamp">{fresh && <strong>New today</strong>}
         {monthName(card.to_edition)} outlook · Released {dayName(card.released_on)}</div>
-      <h3>{card.headline}</h3>
+      <h3>{known(card.headline)}</h3>
       <div className="change-values">
         <span>{units.format(card.from_value)}</span> → <b>{units.format(card.to_value)}</b>
         {units.priceUnit && <small>{units.priceUnit}</small>}

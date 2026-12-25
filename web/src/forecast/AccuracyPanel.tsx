@@ -2,6 +2,7 @@ import { useId } from "react";
 import { monthName } from "../chart/model";
 import { Part } from "../Part";
 import type { AccuracyBand, ForecastSeriesFile } from "./types";
+import { finite, known } from "../known";
 
 type Format = (value: number) => string;
 
@@ -45,12 +46,12 @@ function Panel({ file, title = "Forecast accuracy", format, first, onChange }: P
 }
 
 function count(n: number, noun: string) {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return `${known(n)} ${noun}${n === 1 ? "" : "s"}`;
 }
 
 function percentageText(value: number | null) {
   if (value === null) return "Unavailable";
-  return value > 0 && value < 0.1 ? "Less than 0.1%" : `${value.toFixed(1)}%`;
+  return value > 0 && value < 0.1 ? "Less than 0.1%" : `${finite(value).toFixed(1)}%`;
 }
 
 function Band({ data, format }: { data: AccuracyBand; format: Format }) {
@@ -62,7 +63,7 @@ function Band({ data, format }: { data: AccuracyBand; format: Format }) {
         <>
           <dl>
             <dt>Mean error</dt>
-            <dd>{format(Math.abs(error))}{error > 0 ? " too high" : error < 0 ? " too low" : " on average"}</dd>
+            <dd>{format(Math.abs(finite(error)))}{error > 0 ? " too high" : error < 0 ? " too low" : " on average"}</dd>
             <dt>Mean absolute percentage error</dt>
             <dd>{percentageText(percentage)}</dd>
           </dl>

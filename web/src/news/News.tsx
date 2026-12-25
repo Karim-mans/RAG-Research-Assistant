@@ -29,7 +29,7 @@ const REGIONS: Record<string, string> = { us: "US", uk: "UK", global: "Global" }
 const RECENT = 10;
 
 const FIELDS = ["source_id", "publisher", "title", "url", "published_on", "class", "collected_on"] as const;
-// dayName shows other text as "Invalid Date", or as a day of some other year.
+// dayName throws on other text, or shows a day of some other year.
 const isDay = (day: string) => /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Date.parse(`${day}T12:00:00Z`));
 const isItem = (item: Item | null) =>
   FIELDS.every(field => typeof item?.[field] === "string") && isDay(item!.published_on) && isDay(item!.collected_on);

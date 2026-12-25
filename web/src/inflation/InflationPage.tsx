@@ -18,6 +18,7 @@ import type {
   FedProjections, ForecastFigure, ForecastTarget, IndexCell, InflationFigures, InflationFile, InflationForecasts, Seen, UkPart, UsFigures,
   UsMonth, UsOutlook, UsPart, UsPce,
 } from "./types";
+import { finite, known } from "../known";
 import "./inflation.css";
 
 const PAGE = {
@@ -27,7 +28,7 @@ const PAGE = {
 // The notice BEA's API terms require of every service that uses it, shown beside its figures.
 const BEA_NOTICE = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.";
 
-const percent = (value: number) => `${value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}%`;
+const percent = (value: number) => `${value < 0 ? "−" : ""}${Math.abs(finite(value)).toFixed(1)}%`;
 
 /** The year of a target such as "2026-Q4". */
 const yearOf = (target: ForecastTarget) => target.period.slice(0, 4);
@@ -80,7 +81,7 @@ function LatestFigure({ country, latest }: {
 }) {
   return (
     <p className="latest-figure">
-      {country} consumer prices {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in the
+      {country} consumer prices {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(finite(latest.value)).toFixed(1)}%</strong> in the
       year to {monthName(latest.period)}
       {latest.released_on && latest.url && <>, <a href={latest.url}>released on {dayName(latest.released_on)}</a></>}.
     </p>
@@ -239,7 +240,7 @@ function UsOfficialChart({ figures }: { figures: UsFigures }) {
 }
 
 function NoRate({ month, children }: { month: UsMonth; children?: ReactNode }) {
-  return <p>No rate is shown for {monthName(month.period)}: {month.missing}.{children}</p>;
+  return <p>No rate is shown for {monthName(month.period)}: {known(month.missing!)}.{children}</p>;
 }
 
 function UsForecast({ outlook, credit }: { outlook: UsOutlook; credit?: string | null }) {
@@ -310,7 +311,7 @@ function PceProjections({ projections, credit }: { projections: FedProjections; 
 const KINDS = { history: "published figure", estimate: "EIA’s estimate", forecast: "forecast", none: "no figure" };
 
 /** "3.289 (AB6)" */
-const cellText = ({ value, cell }: IndexCell) => `${value} (${cell})`;
+const cellText = ({ value, cell }: IndexCell) => `${known(value)} (${known(cell)})`;
 
 function UsCells({ months }: { months: UsOutlook["values"] }) {
   return (
@@ -340,7 +341,7 @@ function UsCells({ months }: { months: UsOutlook["values"] }) {
 }
 
 /** "2.7% (held since 27 March 2026)" */
-const seenText = ({ value, seen_on }: Seen, format: (v: number) => string) => `${format(value)} (held since ${dayName(seen_on)})`;
+const seenText = ({ value, seen_on }: Seen, format: (v: number) => string) => `${format(finite(value))} (held since ${dayName(seen_on)})`;
 
 /** BEA's two PCE measures. Each has a chart of its own: the chart draws one line, and each is switched off alone. */
 const PCE = {
@@ -371,7 +372,7 @@ function UsPceFigures({ pce, measure, credit }: { pce: UsPce; measure: PceMeasur
     <>
       {latest && (
         <p className="latest-figure">
-          {measure.prices} {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(latest.value).toFixed(1)}%</strong> in
+          {measure.prices} {latest.value < 0 ? "fell" : "rose"} <strong>{Math.abs(finite(latest.value)).toFixed(1)}%</strong> in
           the year to {monthName(latest.period)}.
         </p>
       )}
@@ -395,7 +396,7 @@ function UsPceFigures({ pce, measure, credit }: { pce: UsPce; measure: PceMeasur
             {pce.years.map((year) => (
               <tr key={year.year}>
                 <th scope="row">October to December {year.year}</th>
-                <td>{year.value === null || year.seen_on === null ? `none: ${year.missing}` : seenText({ value: year.value, seen_on: year.seen_on }, percent)}</td>
+                <td>{year.value === null || year.seen_on === null ? ["none", year.missing].filter(Boolean).join(": ") : seenText({ value: year.value, seen_on: year.seen_on }, percent)}</td>
                 <td>{year.first ? seenText(year.first, percent) : "the same"}</td>
               </tr>
             ))}

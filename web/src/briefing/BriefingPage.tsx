@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { dayName } from "../chart/model";
 import { LoadProblem } from "../LoadProblem";
+import { known } from "../known";
 import { Part } from "../Part";
 import { RecordPage } from "../RecordPage";
 import { AboutBriefing, BriefingItems } from "./BriefingItems";
@@ -133,7 +134,7 @@ function Contents({ entry }: { entry: Listed }) {
   if (entry.withdrawn) return " · withdrawn";
   return (
     <>
-      {" · "}{entry.items === 1 ? "1 item" : `${entry.items} items`}
+      {" · "}{entry.items === 1 ? "1 item" : `${known(entry.items)} items`}
       {entry.topics.length > 0 && ` · ${entry.topics.map(topicName).join(", ")}`}
       {entry.corrected && " · corrected"}
     </>

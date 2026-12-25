@@ -1,4 +1,4 @@
-import { monthName } from "./chart/model";
+import { dayName, monthName } from "./chart/model";
 import { RecordPage } from "./RecordPage";
 import { useEffect, useState } from "react";
 import { fetchSources } from "./api";
@@ -69,12 +69,7 @@ function Facts({ source }: { source: Source }) {
 
 // "2026-12-11" as "11 December 2026", read as a calendar date so no time zone shifts it.
 function longDate(date: string) {
-  return new Date(`${date.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  return dayName(date.slice(0, 10));
 }
 
 // The run's status in plain words; the API's names (blocked, capped) are the daily run's own terms.

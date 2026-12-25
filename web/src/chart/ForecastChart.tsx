@@ -10,6 +10,7 @@ import { LinePath } from "@visx/shape";
 import { Part } from "../Part";
 import { dayName, dollars, kind, lines, monthName, monthsBetween, outcomes } from "./model";
 import type { Edition, Observation, Outcome, PeriodForecast } from "./types";
+import { finite } from "../known";
 
 interface Props {
   height?: number;
@@ -144,7 +145,7 @@ function Chart({
   const broken = (points: Edition["points"]) => missing.length === 0 ? points
     : [...points, ...missing.filter(shown).map((month) => ({ month, value: NaN, cell: "" }))].sort((a, b) => a.month.localeCompare(b.month));
   const defined = (p: { value: number }) => !Number.isNaN(p.value);
-  const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(p.value) };
+  const at = { x: (p: { month: string }) => xOf(p.month), y: (p: { value: number }) => y(finite(p.value)) };
   const history = within(lines(edition).history);
   const estimate = within(lines(edition).estimate);
   const forecast = within(lines(edition).ahead);

@@ -24,12 +24,14 @@ import { ViewLink } from "./ViewLink";
 import { replayLink } from "../replay/replay";
 import { YearlyFigures } from "./YearlyFigures";
 import type { EditionEntry, ForecastIndex, ForecastSeriesFile } from "./types";
+import { known } from "../known";
 import "../chart/chart.css";
 import "./explorer.css";
 
 /** All that the page works out from the file of the series `id`, for the view asked for. */
 function look(id: string, file: ForecastSeriesFile, stops: EditionEntry[], requested: ReturnType<typeof readView>) {
   if (file.series.id !== id) throw new Error(`The file of ${id} holds another series`);
+  known(file.series.label);
   const { years, view } = resolveView(requested, file, stops);
   const editions = file.editions.map(asChartEdition);
   const stop = stops.findIndex(e => e.edition === view.edition);
@@ -112,12 +114,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
               </label>
               {view && file && (
                 <>
-                  <label className="field">
-                    Edition
-                    <select value={view.edition ?? ""} onChange={e => move(e.target.value)}>
-                      {index.editions.map(e => <option key={e.edition} value={e.edition}>{monthName(e.edition)}</option>)}
-                    </select>
-                  </label>
+                  <Part name="The choice of edition"><EditionPicker editions={index.editions} edition={view.edition} onChange={move} /></Part>
                   <YearPicker label="From" value={view.from} years={years.filter(y => y <= view.to)}
                     onChange={from => setView({ ...view, from })} />
                   <YearPicker label="To" value={view.to} years={years.filter(y => y >= view.from)}
@@ -217,6 +214,17 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
         )}
       </div>
     </main>
+  );
+}
+
+function EditionPicker({ editions, edition, onChange }: { editions: EditionEntry[]; edition: string | null; onChange: (edition: string) => void }) {
+  return (
+    <label className="field">
+      Edition
+      <select value={edition ?? ""} onChange={e => onChange(e.target.value)}>
+        {editions.map(e => <option key={e.edition} value={e.edition}>{monthName(e.edition)}</option>)}
+      </select>
+    </label>
   );
 }
 
