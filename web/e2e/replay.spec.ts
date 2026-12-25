@@ -55,6 +55,7 @@ test("events appear only once reported, looking back adds the later ones marked,
   await page.mouse.click(marker.x + marker.width / 2 - 20, marker.y + marker.height / 2);
   const chosen = page.getByRole("region", { name: "Chosen event" });
   await expect(chosen).toContainText("Invented strait closure, 2 March 2026. Major.");
+  await expect(page.locator(".replay-chart .tooltip")).toContainText("Invented strait closure");
   await expect(chosen.getByRole("link", { name: "Read it at the EIA" })).toBeVisible();
   await page.getByRole("combobox", { name: /^View/ }).selectOption("Looking back");
   await expect(events).toContainText("Published later, on 2 May 2026.");
@@ -103,6 +104,31 @@ test("with reduced motion nothing on the page is animated, and the steps still p
     return style.animationName !== "none" || style.transitionDuration !== "0s";
   }).length);
   expect(moving).toBe(0);
+});
+
+test("a point tells its price on a press and from the keyboard, inside the chart", async ({ page }) => {
+  await page.goto("/replay?series=BREPUUS&month=2026-03&step=2026-03");
+  const points = page.locator("circle.point");
+  await expect(points).toHaveCount(3);
+  const popup = page.locator(".replay-chart .tooltip");
+  const chart = (await page.locator(".replay-player svg[role=group]").boundingBox())!;
+  for (const i of [0, 1, 2]) {
+    const point = (await points.nth(i).boundingBox())!;
+    await page.mouse.click(point.x + point.width / 2, point.y + point.height / 2);
+    await expect(popup).toContainText(["January", "February", "March"][i] + " 2026 edition");
+    await expect(popup).toContainText(/^\$\d+\.\d\d/);
+    const box = (await popup.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(chart.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(chart.x + chart.width);
+  }
+  await page.mouse.move(1, 1);
+  await button(page, "Next").focus();
+  await page.keyboard.press("Tab");
+  await expect(popup).toContainText("March 2026 edition");
+  await page.keyboard.press("ArrowLeft");
+  await expect(popup).toContainText("February 2026 edition");
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
 });
 
 test("the line glides to the next step and rests on it, or stands there at once with reduced motion", async ({ page }) => {

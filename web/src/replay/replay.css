@@ -58,6 +58,10 @@
 .event-marker { cursor: pointer; outline: none; }
 .ledger .event-ring { fill: none; stroke: none; }
 .ledger .event-marker[aria-pressed="true"] .event-ring { stroke: var(--ink); stroke-width: 1.5; }
+.ledger .event-marker.told .event-ring { stroke: var(--soft); stroke-width: 1.5; }
+.ledger .event-rule.told { stroke: var(--soft); }
+.replay-chart .point:focus { outline: none; } /* its ring thickens instead, for the keyboard (chart.css) */
+.replay-chart .tooltip .tip-name { font-weight: 600; }
 .ledger .event-marker:focus-visible { outline: none; }
 .ledger .event-marker:focus-visible .event-ring { stroke: var(--focus); stroke-width: 3; }
 .picked-event { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }

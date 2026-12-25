@@ -374,11 +374,11 @@ function outcomeLabel(outcome: Outcome, format: (value: number) => string) {
   return `Outcome for ${monthName(outcome.month)}: ${format(outcome.value)}, as the ${monthName(outcome.edition)} edition records it${earlier}`;
 }
 
-interface Box { left: number; top: number; right: number; bottom: number }
+export interface Box { left: number; top: number; right: number; bottom: number }
 
 const TIP_HEIGHT = 28;
-const TIP_LINE = 18;
-const TIP_CHAR = 7.2;
+export const TIP_LINE = 18;
+export const TIP_CHAR = 7.2;
 
 // "Mar 2027: $4.52, forecast in Apr 2026 edition" (and its error, once revealed) on one line where it fits, else a
 // line for each part.
@@ -388,7 +388,7 @@ function tooltipLines(value: string, mark: string, error: string | null, width: 
   return one.length * TIP_CHAR + 16 <= width ? [one] : parts.map((part) => part[0].toUpperCase() + part.slice(1));
 }
 
-function overlaps(a: Box, b: Box) {
+export function overlaps(a: Box, b: Box) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
@@ -402,7 +402,7 @@ function calloutBox(x: number, y: number, width: number, text: string): Box {
 // Above the point, so a finger on a phone does not cover it. Where that covers the callout or one of the month's points,
 // it goes below, else to the top or bottom of the plot, else beside the point; the place that covers least wins. If
 // every place covers the callout, the chart drops the callout while the tooltip shows.
-function placeTooltip(x: number, y: number, width: number, height: number, lines: string[], callout: Box | null,
+export function placeTooltip(x: number, y: number, width: number, height: number, lines: string[], callout: Box | null,
   points: Box[]): Box {
   const w = Math.max(...lines.map((line) => line.length)) * TIP_CHAR + 16;
   const h = TIP_HEIGHT + (lines.length - 1) * TIP_LINE;

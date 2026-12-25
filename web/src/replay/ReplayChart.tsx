@@ -1,14 +1,14 @@
 // One month's forecast as each edition gave it, over the days the editions came out, in the site's chart style
 // (docs/design-system.md). It is given only the steps reached and the events the view shows, so neither its axes nor its
-// labels nor its markers can tell of a later one. The line and the axes glide from step to step; every ring, figure and
-// label is a real edition's, and stands at its own value from the start.
-import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+// labels nor its markers can tell of a later one. The one exception is the step the line is on its way to, which shapes the
+// line and the axes alone: its ring, figure and words come when the line arrives.
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
-import { useWidth } from "../chart/ForecastChart";
+import { overlaps, placeTooltip, TIP_CHAR, TIP_LINE, useWidth, type Box } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { LEVEL_NAMES, LEVELS, type Importance, type ShownEvent } from "../datedEvents";
 import { useGlide } from "./glide";
@@ -50,8 +50,21 @@ function rowsOf(lefts: number[], rows: number) {
   });
 }
 
-export function ReplayChart({ reached, events, picked, onPick, month, outcome, travel, label, format, axis, children }: {
+/** What a small pop-up on the chart tells of: a step's point or an event's marker. */
+type Subject = { kind: "point" | "event"; id: string };
+
+/** A name over as many short lines as it needs. */
+function wrap(words: string, most = 30) {
+  return words.split(" ").reduce<string[]>((lines, word) => {
+    const longer = `${lines.at(-1)} ${word}`;
+    return lines.length && longer.length <= most ? [...lines.slice(0, -1), longer] : [...lines, word];
+  }, []);
+}
+
+export function ReplayChart({ reached, toward, events, picked, onPick, month, outcome, playing, label, format, axis, children }: {
   reached: ReplayStep[];
+  /** The step the line is on its way to, if it is. */
+  toward: ReplayStep | null;
   /** The events the view shows at this step. */
   events: ShownEvent[];
   /** The ID of the event whose marker was chosen. */
@@ -60,8 +73,8 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
   month: string;
   /** What happened, once the visitor has asked for it. */
   outcome: number | null;
-  /** How long the line takes to the next step while the replay plays, in milliseconds; null when it does not. */
-  travel: number | null;
+  /** The replay plays: the line keeps one pace from step to step. */
+  playing: boolean;
   /** Names the series and its unit, for screen readers. */
   label: string;
   format: (value: number) => string;
@@ -70,6 +83,7 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
   children?: ReactNode;
 }) {
   const markers = useRef<SVGGElement>(null);
+  const dots = useRef<SVGGElement>(null);
   const [box, width] = useWidth();
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
@@ -77,14 +91,15 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
   const rows = narrow ? 3 : 2;
   const top = rows * ROW + MARGIN.top;
   const height = top + innerHeight + MARGIN.bottom;
-  const points = reached.map(({ edition, value }) => ({
+  const spots = (toward ? [...reached, toward] : reached).map(({ edition, value }) => ({
     id: edition.edition, at: time(edition.released_on), value: value.value, name: `${monthName(edition.edition)} edition` }));
+  const points = spots.slice(0, reached.length);
   const current = points[points.length - 1];
-  // The target month's end is known from the first step. Only a step reached can carry the axis further.
-  const end = Math.max(monthStart(following(month)) - DAY, current.at);
-  const values = [...points.map(p => p.value), ...(outcome === null ? [] : [outcome])];
+  // The target month's end is known from the first step. Only a step reached, or the line's way to one, can carry the axis further.
+  const end = Math.max(monthStart(following(month)) - DAY, spots[spots.length - 1].at);
+  const values = [...spots.map(p => p.value), ...(outcome === null ? [] : [outcome])];
   const settled = scaleLinear({ domain: [Math.min(0, ...values), Math.max(...values)], range: [innerHeight, 0], nice: true });
-  const { line, tip, axes: [start, until, low, high] } = useGlide(points, [points[0].at, end, ...settled.domain()], travel);
+  const { line, tip, axes: [start, until, low, high] } = useGlide(spots, [points[0].at, end, ...settled.domain()], playing);
   const x = scaleLinear({ domain: [start, until], range: [0, innerWidth] });
   const y = scaleLinear({ domain: [low, high], range: [innerHeight, 0] });
   // On its way to a wider range, the axis has no room yet for its new end.
@@ -94,9 +109,6 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
   for (let m = following(reached[0].edition.released_on.slice(0, 7)); monthStart(m) <= end; m = following(m)) months.push(m);
   const every = Math.ceil(months.length / (narrow ? 3 : 8));
   const target = monthStart(month) >= points[0].at ? x(monthStart(month)) : null;
-  // The figure keeps clear of the line that comes from the step before: above it, or below one that falls.
-  const labelLeft = x(current.at) > innerWidth / 2;
-  const falling = (reached[reached.length - 1].move ?? 0) < 0;
   // An event before the first step's release, or after the axis's end, has no place on it: the list still gives it.
   const placed = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end)
     .sort((a, b) => a.event.day.localeCompare(b.event.day));
@@ -106,9 +118,10 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
   const stop = marked.find(({ event }) => event.id === picked)?.event.id ?? marked[0]?.event.id;
 
   function keys(press: KeyboardEvent, i: number) {
+    if (press.key === "Escape") return hold(null);
     if (press.key === "Enter" || press.key === " ") {
       press.preventDefault();
-      return onPick(marked[i].event.id);
+      return choose(marked[i].event.id);
     }
     const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: marked.length - 1 }[press.key];
     if (to === undefined) return;
@@ -118,18 +131,92 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
     (markers.current?.children[to] as SVGGElement | undefined)?.focus();
   }
 
-  // A press anywhere in the events' rows takes the nearest one, so a small marker needs no exact aim.
-  function nearest(press: MouseEvent<SVGElement>) {
-    const at = localPoint(press);
-    if (!at || !marked.length) return;
-    const far = ({ left, up }: { left: number; up: number }) => Math.hypot(left - (at.x - MARGIN.left), up - (at.y - top));
-    onPick(marked.reduce((best, each) => far(each) < far(best) ? each : best).event.id);
+  // The pop-up tells of what the mouse is over, else of what was pressed or has the keyboard. The next step clears a
+  // pressed one, so that none is left in the line's way.
+  const [over, setOver] = useState<Subject | null>(null);
+  const [held, hold] = useState<Subject | null>(null);
+  useEffect(() => hold(null), [reached.length]);
+  const subject = over ?? held;
+  const event = subject?.kind === "event" ? marked.find(each => each.event.id === subject.id) : undefined;
+  const point = subject?.kind === "point" ? points.find(p => p.id === subject.id) : undefined;
+  const name = event ? wrap(event.event.label) : point ? [format(point.value)] : [];
+  const tipLines = event ? [...name, dayName(event.event.day), ...(event.knownThen ? [] : ["Not known at this step"])]
+    : point ? [...name, point.name] : null;
+  const around = (left: number, up: number) => ({ left: left - 6, right: left + 6, top: up - 6, bottom: up + 6 });
+  const tipBox = !tipLines ? null : event ? under(event.left, tipLines)
+    : placeTooltip(x(point!.at), y(point!.value), innerWidth, innerHeight, tipLines, null, points.map(p => around(x(p.at), y(p.value))));
+  // The figure stands where the line, and the way it is on, runs through it least: left of its point if it can. It is
+  // placed by the axes at rest, so that it does not hop about while they slide.
+  const figure = format(current.value);
+  const figureWidth = figure.length * TIP_CHAR + 6;
+  const rest = scaleLinear({ domain: [points[0].at, end], range: [0, innerWidth] });
+  const along = spots.slice(1).flatMap((to, i) => [0, 0.2, 0.4, 0.6, 0.8, 1].map(part => ({
+    left: rest(spots[i].at + (to.at - spots[i].at) * part), up: settled(spots[i].value + (to.value - spots[i].value) * part) })));
+  const figureBox = (left: boolean, down: number, at: number, up: number): Box => {
+    const start = left ? at - 10 - figureWidth : at + 10;
+    return { left: start, right: start + figureWidth, top: up + down - 13, bottom: up + down + 3 };
+  };
+  const spot = [[true, -10], [true, 22], [false, -10], [false, 22]].map(([left, down]) => {
+    const box = figureBox(left as boolean, down as number, rest(current.at), settled(current.value));
+    const crossed = along.filter(on => on.left > box.left && on.left < box.right && on.up > box.top - 2 && on.up < box.bottom + 2).length;
+    return { left: left as boolean, down: down as number, crossed: box.left < 0 || box.right > innerWidth + MARGIN.right ? Infinity : crossed };
+  }).reduce((best, each) => each.crossed < best.crossed ? each : best);
+  const covered = tipBox && overlaps(tipBox, figureBox(spot.left, spot.down, x(current.at), y(current.value)));
+
+  // An event's pop-up hangs just under the markers, to the side of its dotted line that covers fewer of the points.
+  function under(left: number, lines: string[]): Box {
+    const wide = Math.max(...lines.map(line => line.length)) * TIP_CHAR + 16;
+    const up = 10 - MARGIN.top;
+    return [left - wide / 2, left - wide + 16, left - 16].map((start) => {
+      const from = Math.max(0, Math.min(start, innerWidth - wide));
+      return { left: from, right: from + wide, top: up, bottom: up + 10 + lines.length * TIP_LINE };
+    }).map(box => ({ box, over: points.filter(p => overlaps(box, around(x(p.at), y(p.value)))).length }))
+      .reduce((best, each) => each.over < best.over ? each : best).box;
   }
+
+  // What the mouse is over: in the events' rows the marker beside it; in the plot a point close by, else an event's
+  // dotted line, else the point nearest in time, as on the site's other charts. A press in the rows takes the nearest
+  // marker however far, so a small one needs no exact aim.
+  function subjectAt(pointer: MouseEvent<SVGElement>, pressed = false): Subject | null {
+    const place = localPoint(pointer);
+    if (!place) return null;
+    const [left, up] = [place.x - MARGIN.left, place.y - top];
+    const closest = <T,>(all: T[], far: (each: T) => number) =>
+      all.map(each => ({ each, far: far(each) })).sort((a, b) => a.far - b.far)[0];
+    const marker = closest(marked, each => Math.hypot(each.left - left, each.up - up));
+    if (up < 8 - MARGIN.top) return marker && (pressed || marker.far < 24) ? { kind: "event", id: marker.each.event.id } : null;
+    const near = closest(points, p => Math.hypot(x(p.at) - left, y(p.value) - up));
+    const rule = closest(marked, each => Math.abs(each.left - left));
+    if (near.far > 14 && rule && rule.far < 6 && up < innerHeight) return { kind: "event", id: rule.each.event.id };
+    return { kind: "point", id: closest(points, p => Math.abs(x(p.at) - left)).each.id };
+  }
+  function press(pointer: MouseEvent<SVGElement>) {
+    const subject = subjectAt(pointer, true);
+    hold(subject);
+    if (subject?.kind === "event") onPick(subject.id);
+  }
+  function choose(id: string) {
+    hold({ kind: "event", id });
+    onPick(id);
+  }
+
+  // The points are one stop in the tab order too, at the newest until the arrow keys move on from it.
+  const pointStop = points.find(p => held?.kind === "point" && p.id === held.id) ?? current;
+  function pointKeys(press: KeyboardEvent<SVGCircleElement>, i: number) {
+    if (press.key === "Escape") return hold(null);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: points.length - 1 }[press.key];
+    if (to === undefined) return;
+    press.preventDefault();
+    if (points[to]) (dots.current?.children[to] as SVGCircleElement | undefined)?.focus();
+  }
+  // The keyboard shows its own; the mouse's place is told by the pointer, not by the focus a press leaves.
+  const byKeyboard = (element: Element, subject: Subject) => { if (element.matches(":focus-visible")) hold(subject); };
 
   return (
     <>
       <div className={narrow ? "chart replay-chart narrow" : "chart replay-chart"} ref={box}>
-        <svg width={width} height={height} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
+        <svg width={width} height={height} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}
+          onPointerMove={e => setOver(subjectAt(e))} onPointerLeave={() => setOver(null)} onClick={press}>
           <Group left={MARGIN.left} top={top}>
             {ticks.map(v => (
               <g key={v} className="grid">
@@ -156,16 +243,18 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
                 aria-label={`What happened: ${format(outcome)}`} />
             )}
             {marked.map(({ event, left, up }) => (
-              <line key={event.id} className={`event-rule${event.id === picked ? " picked" : ""}`} x1={left} x2={left} y1={up} y2={innerHeight} />
+              <line key={event.id} className={`event-rule${event.id === picked ? " picked" : subject?.id === event.id ? " told" : ""}`} x1={left} x2={left} y1={up} y2={innerHeight} />
             ))}
             {marked.length > 0 && (
-              <rect className="event-rows" x={-MARGIN.left} y={-top} width={width} height={rows * ROW + 8} onClick={nearest} />
+              <rect className="event-rows" x={-MARGIN.left} y={-top} width={width} height={rows * ROW + 8} />
             )}
             <g ref={markers}>
               {marked.map(({ event, knownThen, left, up }, i) => (
                 <g key={event.id} role="button" aria-pressed={event.id === picked}
-                  tabIndex={event.id === stop ? 0 : -1} onKeyDown={press => keys(press, i)} onClick={() => onPick(event.id)}
-                  className="event-marker" aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
+                  tabIndex={event.id === stop ? 0 : -1} onKeyDown={press => keys(press, i)}
+                  onClick={(press) => { press.stopPropagation(); choose(event.id); }}
+                  onFocus={focus => byKeyboard(focus.currentTarget, { kind: "event", id: event.id })} onBlur={() => hold(null)}
+                  className={`event-marker${subject?.kind === "event" && subject.id === event.id ? " told" : ""}`} aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
                   <circle className="event-ring" cx={left} cy={up} r={11} />
                   <EventMark importance={event.importance} x={left} y={up} later={!knownThen} />
                 </g>
@@ -173,12 +262,24 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, t
             </g>
             <LinePath className="forecast" data={line} x={p => x(p.at)} y={p => y(p.value)} />
             {tip && <circle className="replay-tip" cx={x(tip.at)} cy={y(tip.value)} r={4} />}
-            {points.map(p => (
-              <circle key={p.id} className={`point forecast${p === current ? " current" : ""}`} cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
-                aria-label={`${p.name}: ${format(p.value)}, forecast`} />
-            ))}
-            <text key={current.id} className="edition-label current" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) + (labelLeft && falling ? 22 : -10)}
-              textAnchor={labelLeft ? "end" : "start"}>{format(current.value)}</text>
+            <g ref={dots}>
+              {points.map((p, i) => (
+                <circle key={p.id} className={`point forecast${p === current ? " current" : ""}`} cx={x(p.at)} cy={y(p.value)}
+                  r={p === current ? 6 : p === point ? 5 : 3} role="img" aria-label={`${p.name}: ${format(p.value)}, forecast`}
+                  tabIndex={p === pointStop ? 0 : -1} onKeyDown={press => pointKeys(press, i)}
+                  onFocus={focus => byKeyboard(focus.currentTarget, { kind: "point", id: p.id })} onBlur={() => hold(null)} />
+              ))}
+            </g>
+            {!covered && (
+              <text key={current.id} className="edition-label current" aria-hidden="true" x={x(current.at) + (spot.left ? -10 : 10)}
+                y={y(current.value) + spot.down} textAnchor={spot.left ? "end" : "start"}>{figure}</text>
+            )}
+            {tipBox && (
+              <g className="tooltip" aria-hidden="true" transform={`translate(${tipBox.left},${tipBox.top})`}>
+                <rect width={tipBox.right - tipBox.left} height={tipBox.bottom - tipBox.top} rx={2} />
+                {tipLines!.map((line, i) => <text key={i} className={i < name.length ? "tip-name" : undefined} x={8} y={19 + i * TIP_LINE}>{line}</text>)}
+              </g>
+            )}
           </Group>
         </svg>
       </div>
@@ -201,7 +302,7 @@ function EventKey({ levels }: { levels: Importance[] }) {
           <svg width={20} height={20} aria-hidden="true"><EventMark importance={level} x={10} y={10} /></svg>{LEVEL_NAMES[level]} event
         </li>
       ))}
-      <li>Choose a marker to read about it.</li>
+      <li>Point at a marker for its name; press it to read more.</li>
     </ul>
   );
 }

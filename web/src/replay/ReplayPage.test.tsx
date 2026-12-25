@@ -296,42 +296,112 @@ const resting = (container: HTMLElement) =>
 const figures = (container: HTMLElement) => [...container.querySelectorAll("text.edition-label.current")].map(t => t.textContent);
 const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
-test("while the replay plays the line moves all the way from step to step, and only real editions have a ring or a figure", async () => {
+test("while the replay plays the line never rests, and a step's point, figure and words come when the line gets there", async () => {
   motion(false);
   const { container } = await open("?series=BREPUUS&month=2026-03");
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
-  pass(500);
-  expect(reached()).toHaveLength(2);
   const ends = [lineEnd(container)[0]];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 1; i <= 35; i++) {
     pass(100);
     ends.push(lineEnd(container)[0]);
-    // The moving end carries no figure: the chart names the step's own value from the start.
-    expect(container.querySelectorAll("circle.point")).toHaveLength(reached().length);
-    expect(figures(container)).toEqual([reached().length === 2 ? "$65.22" : "$53.33"]);
-    expect(step()).toHaveTextContent(reached().length === 2 ? "$65.22" : "$53.33");
+    const there = i < 18 ? 1 : 2;
+    expect(reached(), `after ${i * 100} ms`).toHaveLength(there);
+    expect(container.querySelectorAll("circle.point")).toHaveLength(there);
+    expect(figures(container)).toEqual([there === 1 ? "$60.11" : "$65.22"]);
+    // On its way the line tells of the next step by its shape alone.
+    expect(container.innerHTML).not.toContain(there === 1 ? "65.22" : "53.33");
   }
-  for (let i = 2; i < ends.length; i++) expect(ends[i], `after ${i * 100} ms`).toBeGreaterThan(ends[i - 1]);
+  for (let i = 1; i < ends.length; i++) expect(ends[i], `after ${i * 100} ms`).toBeGreaterThan(ends[i - 1]);
 });
 
-test("a paused line finishes its way and rests on the step, and one step back draws it in again", async () => {
+test("a press of Next sends the line to the step, a second one hurries it on, and one step back draws it in again", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Next"));
+  pass(300);
+  expect(reached()).toHaveLength(1);
+  fireEvent.click(button("Next"));
+  expect(reached()).toHaveLength(2);
+  pass(700);
+  expect(reached()).toHaveLength(3);
+  resting(container);
+  fireEvent.click(button("Previous"));
+  pass(200);
+  expect(reached()).toHaveLength(2);
+  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
+  expect(container.innerHTML).not.toContain("53.33");
+  pass(700);
+  resting(container);
+});
+
+test("a paused line goes on to the step it was near and rests there", async () => {
   motion(false);
   const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
   pass(1_000);
-  expect(lineEnd(container)[0]).toBeLessThan(ring(container)[0]);
+  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
   fireEvent.click(button("Pause"));
   pass(700);
+  expect(reached()).toHaveLength(4);
+  pass(10_000);
+  expect(reached()).toHaveLength(4);
   resting(container);
   expect(container.querySelector(".replay-tip")).toBeNull();
-  fireEvent.click(button("Previous"));
-  pass(200);
-  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
-  expect(container.innerHTML).not.toContain("90.55");
-  pass(700);
-  resting(container);
+});
+
+const popup = (container: HTMLElement) => [...container.querySelectorAll(".tooltip text")].map(t => t.textContent);
+const chart = (container: HTMLElement) => container.querySelector(".replay-player svg[role=group]")!;
+// jsdom has no layout: the chart is 720 px wide with its corner at 0, 0, its plot 44 px in and 64 px down.
+const place = (left: number, up: number) => ({ clientX: 44 + left, clientY: 64 + up });
+
+test("pointing at the plot shows the nearest point's price and edition, and a press keeps it until the next step", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  expect(popup(container)).toEqual([]);
+  const [left, up] = ring(container);
+  fireEvent.pointerMove(chart(container), place(left + 3, up + 3));
+  expect(popup(container)).toEqual(["$53.33", "January 2026 edition"]);
+  fireEvent.pointerMove(chart(container), place(5, 200));
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  fireEvent.pointerLeave(chart(container));
+  expect(popup(container)).toEqual([]);
+  fireEvent.click(chart(container), place(5, 200));
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  await userEvent.click(button("Next"));
+  expect(popup(container)).toEqual([]);
+});
+
+test("pointing at an event's marker or its dotted line names it on the chart, and a press opens its sentence too", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-03");
+  const marker = screen.getByRole("button", { name: /Invented strait closure/ });
+  const [left, up] = ["cx", "cy"].map(name => Number(marker.querySelector(".event-ring")!.getAttribute(name)));
+  for (const over of [place(left + 4, up), place(left + 2, 200)]) {
+    fireEvent.pointerMove(chart(container), over);
+    expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026"]);
+    expect(screen.queryByRole("region", { name: "Chosen event" })).toBeNull();
+    fireEvent.pointerLeave(chart(container));
+  }
+  fireEvent.click(marker);
+  expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026"]);
+  expect(screen.getByRole("region", { name: "Chosen event" })).toBeInTheDocument();
+});
+
+test("looking back, an event's pop-up says that it was not known at the step", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back");
+  fireEvent.click(screen.getByRole("button", { name: /Invented strait closure/ }));
+  expect(popup(container)).toEqual(["Invented strait closure", "2 March 2026", "Not known at this step"]);
+});
+
+test("the points are one keyboard stop, and the arrow keys move between them", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  const points = [...container.querySelectorAll<SVGCircleElement>("circle.point")];
+  expect(points.map(p => p.getAttribute("tabindex"))).toEqual(["-1", "-1", "0"]);
+  act(() => points[2].focus());
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(points[1]).toHaveFocus();
+  expect(points[1]).toHaveAccessibleName("November 2025 edition: $65.22, forecast");
 });
 
 test("the value axis slides to its new range, and with reduced motion everything stands at once", async () => {
