@@ -50,6 +50,7 @@
 .event-name svg { flex: none; }
 /* The buttons, the chart and the step's value: one view, which a phone's screen holds. */
 .replay-now { margin: 4px 0 12px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.replay-points { margin: 0 0 8px; font-size: 14px; color: var(--soft); }
 .replay-player { scroll-margin-block: 8px; }
 .replay-buttons { margin-bottom: 4px; }
 .ledger .event-rule.picked { stroke: var(--ink); stroke-dasharray: none; }
@@ -57,6 +58,10 @@
 .event-marker { cursor: pointer; outline: none; }
 .ledger .event-ring { fill: none; stroke: none; }
 .ledger .event-marker[aria-pressed="true"] .event-ring { stroke: var(--ink); stroke-width: 1.5; }
+.ledger .event-marker.told .event-ring { stroke: var(--soft); stroke-width: 1.5; }
+.ledger .event-rule.told { stroke: var(--soft); }
+.replay-chart .point:focus { outline: none; } /* its ring thickens instead, for the keyboard (chart.css) */
+.replay-chart .tooltip .tip-name { font-weight: 600; }
 .ledger .event-marker:focus-visible { outline: none; }
 .ledger .event-marker:focus-visible .event-ring { stroke: var(--focus); stroke-width: 3; }
 .picked-event { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
@@ -75,3 +80,28 @@
   .ledger .replay-choice .field { grid-column: auto; min-width: 0; }
   .ledger .replay-title { margin-top: 16px; }
 }
+/* On a phone the first step's words take one line and the others' two: room for both keeps the rest from moving. */
+@media (max-width: 600px) { .replay-now { min-height: 2lh; } }
+/* The line glides to each step (glide.ts). Its moving end is a plain dot, never a ring: a ring is an edition's own value. */
+.ledger .replay-tip { fill: var(--forecast); }
+@media (prefers-reduced-motion: no-preference) {
+  .replay-chart .grid, .replay-chart .current { animation: reveal 0.4s ease-out; }
+}
+/* An event's card on the chart: a picture in its marker's colour, its name and day, and the start of EIA's sentence. */
+.replay-chart { position: relative; }
+.event-card {
+  position: absolute; display: grid; grid-template-columns: 36px 1fr; gap: 8px 10px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / 0.14);
+  color: var(--ink); font-size: 13px; line-height: 1.35; pointer-events: none;
+}
+.event-card p { margin: 0; }
+.event-card-name { font-size: 15px; font-weight: 600; }
+.event-card-day { color: var(--soft); }
+.event-card-late, .event-card-quote { grid-column: 1 / -1; }
+.event-card-late { font-weight: 600; }
+.event-card-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.event-picture { border-radius: 2px; fill: none; stroke: var(--panel); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.event-picture.major { background: var(--ink); }
+.event-picture.significant { background: var(--observed); }
+.event-picture.context { background: var(--soft); }
+@media (prefers-reduced-motion: no-preference) { .event-card { animation: reveal 0.15s ease-out; } }

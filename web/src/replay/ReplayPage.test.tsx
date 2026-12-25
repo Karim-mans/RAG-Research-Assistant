@@ -40,8 +40,11 @@ const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: st
 // The page asks the API whether investigations can start. Every test answers it here, at once: left to the network, the
 // answer came at a moment of its own and updated the page outside the test's control, once even after a fake clock was
 // installed, so that Play did not move on.
+// Each step is drawn at once here, as for a visitor with reduced motion; the tests of the movement ask for it.
+const motion = (reduced: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce") }));
 beforeEach(() => {
   history.replaceState(null, "", "/replay");
+  motion(true);
   investigations({ available: true });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -49,7 +52,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 test("opens on Brent for October 2026 at its first step", async () => {
   await open("", fromFixtures);
   expect(screen.getByLabelText("Series")).toHaveDisplayValue("Brent crude oil spot price");
-  expect(screen.getByLabelText("Month")).toHaveDisplayValue("October 2026");
+  expect(screen.getByLabelText("Month being forecast")).toHaveDisplayValue("October 2026");
   expect(within(screen.getByLabelText("Series")).getAllByRole("option")).toHaveLength(2);
   expect(step()).toHaveTextContent(/^January 2026 edition: \$\d+\.\d\d$/);
   await waitFor(() => expect(address()).toEqual({ series: "BREPUUS", month: "2026-10", step: "2026-01", view: "normal" }));
@@ -113,6 +116,13 @@ test("each step gives its edition, release day, value, move and workbook cell, a
   expect(panel).toHaveTextContent("Cell F8");
   expect(within(panel).getByRole("link", { name: "2026-01_base.xlsx" })).toHaveAttribute("href", "https://example.org/2026-01_base.xlsx");
   expect(reached()[0]).not.toHaveTextContent(/up|down|from/);
+});
+
+test("the page says that the month chosen is the one being forecast", async () => {
+  await open("?series=BREPUUS&month=2026-03");
+  expect(screen.getByText("Each point is one report’s forecast for March 2026.")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "June 2026");
+  expect(screen.getByText("Each point is one report’s forecast for June 2026.")).toBeInTheDocument();
 });
 
 test("a re-issued edition is marked and stands at its own date, after the edition it precedes", async () => {
@@ -203,9 +213,9 @@ test("the key names the month's start only where the chart marks it", async () =
 
 test("another month or series starts at the first step, hidden", async () => {
   await open("?series=BREPUUS&month=2026-03&step=2026-02&reveal=1", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
-  await userEvent.selectOptions(screen.getByLabelText("Month"), "June 2026");
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "June 2026");
   expect(reached()).toHaveLength(1);
-  await userEvent.selectOptions(screen.getByLabelText("Month"), "March 2026");
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "March 2026");
   expect(reached()).toHaveLength(1);
   expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-10", view: "normal" });
   await userEvent.click(button("Next"));
@@ -260,7 +270,7 @@ test("a view or events choice changed while the replay plays is kept by the step
   await open("?series=BREPUUS&month=2026-03");
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
-  act(() => vi.advanceTimersByTime(1_000)); // part of the way to the next step
+  act(() => vi.advanceTimersByTime(300)); // part of the way to the next step
   fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "all" } });
   act(() => vi.advanceTimersToNextTimer());
   expect(reached()).toHaveLength(2);
@@ -273,6 +283,162 @@ test("a view or events choice changed while the replay plays is kept by the step
   act(() => vi.advanceTimersToNextTimer());
   expect(reached()).toHaveLength(4);
   expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+});
+
+const lineEnd = (container: HTMLElement) =>
+  container.querySelector("path.forecast")!.getAttribute("d")!.split("L").at(-1)!.replace("M", "").split(",").map(Number);
+const ring = (container: HTMLElement) => {
+  const last = [...container.querySelectorAll("circle.point")].at(-1)!;
+  return [Number(last.getAttribute("cx")), Number(last.getAttribute("cy"))];
+};
+const resting = (container: HTMLElement) =>
+  lineEnd(container).forEach((place, i) => expect(place).toBeCloseTo(ring(container)[i], 2));
+const figures = (container: HTMLElement) => [...container.querySelectorAll("text.edition-label.current")].map(t => t.textContent);
+const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+test("while the replay plays the line never rests, and a step's point, figure and words come when the line gets there", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  const ends = [lineEnd(container)[0]];
+  for (let i = 1; i <= 35; i++) {
+    pass(100);
+    ends.push(lineEnd(container)[0]);
+    const there = i < 18 ? 1 : 2;
+    expect(reached(), `after ${i * 100} ms`).toHaveLength(there);
+    expect(container.querySelectorAll("circle.point")).toHaveLength(there);
+    expect(figures(container)).toEqual([there === 1 ? "$60.11" : "$65.22"]);
+    // On its way the line tells of the next step by its shape alone.
+    expect(container.innerHTML).not.toContain(there === 1 ? "65.22" : "53.33");
+  }
+  for (let i = 1; i < ends.length; i++) expect(ends[i], `after ${i * 100} ms`).toBeGreaterThan(ends[i - 1]);
+});
+
+test("a press of Next sends the line to the step, a second one hurries it on, and one step back draws it in again", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Next"));
+  pass(300);
+  expect(reached()).toHaveLength(1);
+  fireEvent.click(button("Next"));
+  expect(reached()).toHaveLength(2);
+  pass(700);
+  expect(reached()).toHaveLength(3);
+  resting(container);
+  fireEvent.click(button("Previous"));
+  pass(200);
+  expect(reached()).toHaveLength(2);
+  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
+  expect(container.innerHTML).not.toContain("53.33");
+  pass(700);
+  resting(container);
+});
+
+test("a paused line goes on to the step it was near and rests there", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  pass(1_000);
+  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
+  fireEvent.click(button("Pause"));
+  pass(700);
+  expect(reached()).toHaveLength(4);
+  pass(10_000);
+  expect(reached()).toHaveLength(4);
+  resting(container);
+  expect(container.querySelector(".replay-tip")).toBeNull();
+});
+
+const popup = (container: HTMLElement) => [...container.querySelectorAll(".tooltip text")].map(t => t.textContent);
+const card = (container: HTMLElement) => [...container.querySelectorAll(".event-card p")].map(p => p.textContent);
+const chart = (container: HTMLElement) => container.querySelector(".replay-player svg[role=group]")!;
+// jsdom has no layout: the chart is 720 px wide with its corner at 0, 0, its plot 44 px in and 64 px down.
+const place = (left: number, up: number) => ({ clientX: 44 + left, clientY: 64 + up });
+
+test("pointing at the plot shows the nearest point's price and edition, and a press keeps it until the next step", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  expect(popup(container)).toEqual([]);
+  const [left, up] = ring(container);
+  fireEvent.pointerMove(chart(container), place(left + 3, up + 3));
+  expect(popup(container)).toEqual(["$53.33", "January 2026 edition"]);
+  fireEvent.pointerMove(chart(container), place(5, 200));
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  fireEvent.pointerLeave(chart(container));
+  expect(popup(container)).toEqual([]);
+  fireEvent.click(chart(container), place(5, 200));
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  await userEvent.click(button("Next"));
+  expect(popup(container)).toEqual([]);
+});
+
+test("pointing at an event's marker or its dotted line names it on the chart, and a press opens its sentence too", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-03");
+  const marker = screen.getByRole("button", { name: /Invented strait closure/ });
+  const [left, up] = ["cx", "cy"].map(name => Number(marker.querySelector(".event-ring")!.getAttribute(name)));
+  for (const over of [place(left + 4, up), place(left + 2, 200)]) {
+    fireEvent.pointerMove(chart(container), over);
+    expect(card(container)).toEqual(["Invented strait closure", "Major event, 2 March 2026", `“${event("inv-strait").quote}”`]);
+    expect(screen.queryByRole("region", { name: "Chosen event" })).toBeNull();
+    fireEvent.pointerLeave(chart(container));
+  }
+  fireEvent.click(marker);
+  expect(card(container)[0]).toBe("Invented strait closure");
+  expect(screen.getByRole("region", { name: "Chosen event" })).toBeInTheDocument();
+});
+
+test("looking back, an event's pop-up says that it was not known at the step", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back");
+  fireEvent.click(screen.getByRole("button", { name: /Invented strait closure/ }));
+  expect(card(container)[2]).toBe("Not known at this step");
+});
+
+test("a price's pop-up stands beside its point at every step, wherever the line runs", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-02");
+  for (const point of container.querySelectorAll("circle.point")) {
+    const [left, up] = ["cx", "cy"].map(name => Number(point.getAttribute(name)));
+    fireEvent.pointerMove(chart(container), place(left, up));
+    const [x, y] = container.querySelector(".tooltip")!.getAttribute("transform")!.match(/-?[\d.]+/g)!.map(Number);
+    const [width, height] = ["width", "height"].map(name => Number(container.querySelector(".tooltip rect")!.getAttribute(name)));
+    const away = Math.hypot(Math.max(x - left, 0, left - x - width), Math.max(y - up, 0, up - y - height));
+    expect(away, point.getAttribute("aria-label")!).toBeGreaterThan(6);
+    expect(away, point.getAttribute("aria-label")!).toBeLessThan(16);
+  }
+});
+
+test("the points are one keyboard stop, and the arrow keys move between them", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  const points = [...container.querySelectorAll<SVGCircleElement>("circle.point")];
+  expect(points.map(p => p.getAttribute("tabindex"))).toEqual(["-1", "-1", "0"]);
+  act(() => points[2].focus());
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(points[1]).toHaveFocus();
+  expect(points[1]).toHaveAccessibleName("November 2025 edition: $65.22, forecast");
+});
+
+test("the value axis slides to its new range, and with reduced motion everything stands at once", async () => {
+  for (const reduced of [false, true]) {
+    motion(reduced);
+    const { container, unmount } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+    const january = () => Number(container.querySelectorAll("circle.point")[2].getAttribute("cy"));
+    const before = january();
+    vi.useFakeTimers();
+    fireEvent.click(button("Next"));
+    pass(250);
+    const during = january();
+    pass(1_000);
+    expect(january()).toBeGreaterThan(before);
+    if (reduced) expect(during).toBe(january());
+    else {
+      expect(during).toBeGreaterThan(before);
+      expect(during).toBeLessThan(january());
+    }
+    resting(container);
+    vi.useRealTimers();
+    unmount();
+  }
 });
 
 test("another series chosen while the replay plays stays chosen, at its first step", async () => {

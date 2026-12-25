@@ -15,6 +15,7 @@ import type { ForecastIndex, ForecastSeriesFile } from "../forecast/types";
 import { ViewLink } from "../forecast/ViewLink";
 import { attempt, Part } from "../Part";
 import { NotPublished, useFile, usePublication, type Load } from "../publication";
+import { PRESS_MS, STEP_MS, still } from "./glide";
 import { EventList, PickedEvent, type EventsState } from "./EventList";
 import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
 import { ReplayChart } from "./ReplayChart";
@@ -23,7 +24,6 @@ import "../chart/chart.css";
 import "../forecast/explorer.css";
 import "./replay.css";
 
-const STEP_MS = 1800;  // long enough to read a step's line before the next
 const FEW_EVENTS = 10;  // below this, looking back says that few dated events were approved for the series
 
 export function ReplayPage({ load: given }: { load?: Load }) {
@@ -63,7 +63,7 @@ export function ReplayPage({ load: given }: { load?: Load }) {
           </label>
           {found && (
             <label className="field">
-              Month
+              Month being forecast
               <select value={found.month}
                 onChange={e => setPlace({ ...requested, series: entry.id, month: e.target.value, step: null, revealed: false })}>
                 {found.months.map(month => <option key={month} value={month}>{monthName(month)}</option>)}
@@ -104,7 +104,9 @@ function Replay({ file, found, place, events, onChange }: {
   file: ForecastSeriesFile; found: NonNullable<ReturnType<typeof resolveReplay>>; place: Place; events: EventsState;
   onChange: (place: Place) => void;
 }) {
-  const [playing, setPlaying] = useState(false);
+  // What moves the replay on: the playing, or one press of Next. A step is reached, and told of, when the line gets there.
+  const [moving, setMoving] = useState<"play" | "step" | null>(null);
+  const playing = moving === "play";
   const [picked, pick] = useState<string | null>(null);
   const player = useRef<HTMLDivElement>(null);
   // Asked once for the page: a link offers an investigation only while the site can start one.
@@ -125,14 +127,20 @@ function Replay({ file, found, place, events, onChange }: {
     if (steps[to]) onChange({ series, month, step: steps[to].edition.edition, revealed, lookingBack, visibility });
   }
   // Another month starts at its first step and waits to be played.
-  useEffect(() => setPlaying(false), [month]);
+  useEffect(() => setMoving(null), [month]);
+  // The latest one, so that a view or an events choice made on the way is kept and holds nothing up.
+  const arrive = useRef(() => {});
+  arrive.current = () => {
+    go(at + 1);
+    if (!playing) setMoving(null);
+  };
   useEffect(() => {
-    if (!playing) return;
-    if (last) return setPlaying(false);
-    const next = setTimeout(() => go(at + 1), STEP_MS);
+    if (!moving) return;
+    if (last) return setMoving(null);
+    const next = setTimeout(() => arrive.current(), playing ? STEP_MS : PRESS_MS);
     return () => clearTimeout(next);
-    // The view and the events shown are part of where the next step goes: a change of either starts its wait again.
-  }, [playing, at, last, lookingBack, visibility]);
+  }, [moving, at, last]);
+  const toward = moving && !last && !still() ? steps[at + 1] : null;
 
   const { format, axis } = unitFormat(file.series.unit);
   const reached = steps.slice(0, at + 1);
@@ -141,7 +149,17 @@ function Replay({ file, found, place, events, onChange }: {
   const outcome = recorded && asChartOutcome(recorded);
   // The buttons and the chart are one view: a press brings the rest of it on screen, and only a press does.
   const press = (act: () => void) => { act(); player.current?.scrollIntoView?.({ block: "nearest" }); };
-  const single = (to: number) => press(() => { setPlaying(false); go(to); });
+  const previous = () => press(() => { setMoving(null); go(at - 1); });
+  // A second press while the line is on its way reaches that step at once and sets off for the one after.
+  const next = () => press(() => {
+    if (still() || moving === "step") go(at + 1);
+    setMoving(still() || last ? null : "step");
+  });
+  const play = () => press(() => {
+    if (playing) return setMoving(still() ? null : "step");  // the line rests on a step, never between two
+    if (last) go(0);
+    setMoving("play");
+  });
   // The events this view shows on the step's release day, and nothing else: every part below is given only these.
   const shown = Array.isArray(events) ? eventsAt(events, { asOf: step.edition.released_on, lookingBack, visibility }) : [];
   // A reason belongs to a step that has a change, and is shown once its report was out, for an event known by then.
@@ -156,17 +174,18 @@ function Replay({ file, found, place, events, onChange }: {
       {/* Out of steps, a button says so but stays focusable: a disabled one would drop a keyboard visitor's place. */}
       <div ref={player} className="replay-player">
         <div className="replay-buttons" role="group" aria-label="Replay controls">
-          <button type="button" aria-disabled={at === 0} onClick={() => single(at - 1)}>Previous</button>
-          <button type="button" onClick={() => press(() => { if (!playing && last) go(0); setPlaying(!playing); })}>
+          <button type="button" aria-disabled={at === 0} onClick={previous}>Previous</button>
+          <button type="button" onClick={play}>
             {playing ? "Pause" : last ? "Play again" : "Play"}
           </button>
-          <button type="button" aria-disabled={last} onClick={() => single(at + 1)}>Next</button>
+          <button type="button" aria-disabled={last} onClick={next}>Next</button>
         </div>
-        <ReplayChart reached={reached} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
+        <ReplayChart key={`${series} ${month}`} playing={playing} reached={reached} toward={toward} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
           label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis}>
           <p className="replay-now" role="status" aria-label="Current step">
             {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
           </p>
+          <p className="replay-points">Each point is one report’s forecast for {monthName(month)}.</p>
           {chosen && <PickedEvent each={chosen} onClose={() => pick(null)} />}
         </ReplayChart>
       </div>
@@ -181,7 +200,7 @@ function Replay({ file, found, place, events, onChange }: {
       </section>
       {last && (
         <div className="replay-end">
-          <button type="button" onClick={() => { setPlaying(false); go(at, !revealed); }}>{revealed ? "Hide" : "Reveal"} what happened</button>
+          <button type="button" onClick={() => { setMoving(null); go(at, !revealed); }}>{revealed ? "Hide" : "Reveal"} what happened</button>
           <div role="status" aria-label="What happened">
             {outcome ? (
               <p>
