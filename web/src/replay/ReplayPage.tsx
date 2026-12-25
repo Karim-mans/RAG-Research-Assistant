@@ -64,7 +64,7 @@ export function ReplayPage({ load: given }: { load?: Load }) {
           </label>
           {found && (
             <label className="field">
-              Month
+              Month being forecast
               <select value={found.month}
                 onChange={e => setPlace({ ...requested, series: entry.id, month: e.target.value, step: null, revealed: false })}>
                 {found.months.map(month => <option key={month} value={month}>{monthName(month)}</option>)}
@@ -176,6 +176,7 @@ function Replay({ file, found, place, events, onChange }: {
           <p className="replay-now" role="status" aria-label="Current step">
             {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
           </p>
+          <p className="replay-points">Each point is one report’s forecast for {monthName(month)}.</p>
           {chosen && <PickedEvent each={chosen} onClose={() => pick(null)} />}
         </ReplayChart>
       </div>

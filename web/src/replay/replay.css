@@ -50,6 +50,7 @@
 .event-name svg { flex: none; }
 /* The buttons, the chart and the step's value: one view, which a phone's screen holds. */
 .replay-now { margin: 4px 0 12px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.replay-points { margin: 0 0 8px; font-size: 14px; color: var(--soft); }
 .replay-player { scroll-margin-block: 8px; }
 .replay-buttons { margin-bottom: 4px; }
 .ledger .event-rule.picked { stroke: var(--ink); stroke-dasharray: none; }

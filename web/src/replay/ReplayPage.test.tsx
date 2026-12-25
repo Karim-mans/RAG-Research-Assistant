@@ -52,7 +52,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 test("opens on Brent for October 2026 at its first step", async () => {
   await open("", fromFixtures);
   expect(screen.getByLabelText("Series")).toHaveDisplayValue("Brent crude oil spot price");
-  expect(screen.getByLabelText("Month")).toHaveDisplayValue("October 2026");
+  expect(screen.getByLabelText("Month being forecast")).toHaveDisplayValue("October 2026");
   expect(within(screen.getByLabelText("Series")).getAllByRole("option")).toHaveLength(2);
   expect(step()).toHaveTextContent(/^January 2026 edition: \$\d+\.\d\d$/);
   await waitFor(() => expect(address()).toEqual({ series: "BREPUUS", month: "2026-10", step: "2026-01", view: "normal" }));
@@ -116,6 +116,13 @@ test("each step gives its edition, release day, value, move and workbook cell, a
   expect(panel).toHaveTextContent("Cell F8");
   expect(within(panel).getByRole("link", { name: "2026-01_base.xlsx" })).toHaveAttribute("href", "https://example.org/2026-01_base.xlsx");
   expect(reached()[0]).not.toHaveTextContent(/up|down|from/);
+});
+
+test("the page says that the month chosen is the one being forecast", async () => {
+  await open("?series=BREPUUS&month=2026-03");
+  expect(screen.getByText("Each point is one report’s forecast for March 2026.")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "June 2026");
+  expect(screen.getByText("Each point is one report’s forecast for June 2026.")).toBeInTheDocument();
 });
 
 test("a re-issued edition is marked and stands at its own date, after the edition it precedes", async () => {
@@ -206,9 +213,9 @@ test("the key names the month's start only where the chart marks it", async () =
 
 test("another month or series starts at the first step, hidden", async () => {
   await open("?series=BREPUUS&month=2026-03&step=2026-02&reveal=1", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
-  await userEvent.selectOptions(screen.getByLabelText("Month"), "June 2026");
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "June 2026");
   expect(reached()).toHaveLength(1);
-  await userEvent.selectOptions(screen.getByLabelText("Month"), "March 2026");
+  await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "March 2026");
   expect(reached()).toHaveLength(1);
   expect(address()).toEqual({ series: "BREPUUS", month: MONTH, step: "2025-10", view: "normal" });
   await userEvent.click(button("Next"));
