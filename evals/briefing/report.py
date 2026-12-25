@@ -2,7 +2,10 @@
 
 from collections import Counter
 
+from scripts.deploy.briefing_ready import PASS_MARK, PASS_MARK_SET, completed
+
 from .causes import CAUSES, UNCHECKED_STEPS
+from .scoring import held_to_the_mark
 
 # How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
 # research's) doing; an unchecked item is not.
@@ -21,7 +24,7 @@ STOPPED = {"before": "That run did not start, nor any after it.",
            "key": "That run's night is counted in the spend but was not scored; nothing was sent after the refusal, "
                   "and no run after it started.",
            "reranking": "That run is scored, with its failed reranking counted beside its figures; no run after it "
-                        "started.",
+                        "started. Completing this pass with --from makes the runs it stopped for again.",
            "unreadable": "That run and the ones before it are scored, and count against the briefing; no run after it "
                          "started.",
            "error": "That run broke off and was not scored; any spend its night made is counted, and no run after it "
@@ -51,7 +54,7 @@ def levels(counts):
 
 def report(scores, manifest):
     lines = [f"# Briefing test days: {scores['part']}", "",
-             f"Result `{manifest['result']}`" + (f", a repeat of {', '.join(manifest['repeat_of'])}"
+             f"Result `{manifest['result']}`" + (f", a repeat of {', '.join(manifest['repeat_of'])}, which never counts for publishing"
                                                  if manifest["repeat_of"] else "") + ".",
              f"Reference version {manifest['reference']['version']}, fingerprint {manifest['reference']['fingerprint']}.",
              f"Commit {manifest['commit']}; model {manifest['model']}; judge {manifest['judge']['name']} "
@@ -66,7 +69,8 @@ def report(scores, manifest):
         lines[2:2] = [f"**Model version:** {note}", ""]
     if taken := manifest.get("nights_from"):
         lines += [f"{len(taken['runs'])} of these nights were made and paid for in {taken['result']}, at commit "
-                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then.", ""]
+                  f"{taken['commit']}, and only graded again here; what they cost below is what they cost then. "
+                  + completed(taken) + ".", ""]
     runs = manifest["runs"]
     if stopped := manifest.get("stopped"):
         when = STOPPED_WHEN.get(stopped["when"], stopped["when"])
@@ -111,6 +115,7 @@ def coverage_lines(run):
         "### Coverage", "",
         f"- Recall against its own sources ({own['group']}): {percent(own)}; {day_share(own['day_average'])}. "
         f"Entries: {levels(own['levels'])}.",
+        *pass_mark_line(own),
         f"- Overall recall beside it: {percent(overall)}; {day_share(overall['day_average'])}. "
         f"Entries: {levels(overall['levels'])}.",
         f"- From confirmed evidence: {percent(run['recall']['by_level']['confirmed'])}; from estimated evidence: "
@@ -141,6 +146,16 @@ def coverage_lines(run):
         "model's answer could not be read, or a call failed): this is not the writer's fault, and they are not "
         "counted as generation failures.")
     return lines
+
+
+def pass_mark_line(own):
+    """Whether the archive run told enough of the required stories the archive held; the other run has no mark."""
+    if own["group"] != "archive":
+        return []
+    told, of = held_to_the_mark(own)
+    met = f"{'met' if told / of >= PASS_MARK else 'NOT met'} ({told} of {of})" if of else "not available"
+    return [f"- Pass mark (set on {PASS_MARK_SET}, before any paid pass): at least {PASS_MARK:.0%} of these, with any "
+            f"lost or unreadable counted as missed: {met}."]
 
 
 def reranking_line(found):

@@ -26,6 +26,10 @@ class ReferenceChanged(ValueError):
     """A file differs from its recorded fingerprint, or the days are used with another model."""
 
 
+class Refused(Exception):
+    """The days are not scored as things are."""
+
+
 def load_development(folder=HERE):
     """The 12 development days and the version they belong to."""
     return _load(DEVELOPMENT, folder)

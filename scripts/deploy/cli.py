@@ -259,6 +259,8 @@ def check_ready(parser, args):
     if missing := briefing_ready.problems(args.private, nightly=set(DAILY_SOURCES) - set(PAUSED_SOURCES)):
         parser.exit(1, "Nothing changed: briefings may not be published yet.\n"
                     + "".join(f"- {each[0].upper()}{each[1:]}.\n" for each in missing))
+    if how := briefing_ready.how_completed():
+        print(f"{how}.")
 
 
 def change_briefing(parser, args):

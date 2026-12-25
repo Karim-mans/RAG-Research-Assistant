@@ -155,6 +155,19 @@ def checked_items(answer, items):
     return [checked[number] for number in sorted(checked)], unread
 
 
+def about(answer, number):
+    """What the judge's items answer says of one item, as it gave it."""
+    return [each for each in answer["items"] if isinstance(each, dict) and is_number(each.get("item"))
+            and each["item"] == number]
+
+
+def unread_items(answer, items):
+    """The items whose check, or what they repeat, could not be read. BadVerdict when no item was checked."""
+    checked_items(answer, items)
+    return [number for number in range(1, len(items) + 1) if not (own := about(answer, number))
+            or any(why.startswith(f"item {number}:") for why in checked_items({"items": own}, items)[1])]
+
+
 def checked_outcome(answer, listed):
     if not isinstance(answer, dict):
         raise BadVerdict(f"the judge's answer must be an object, not {answer!r}")

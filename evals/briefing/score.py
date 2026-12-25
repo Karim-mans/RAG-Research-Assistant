@@ -21,14 +21,18 @@ that could take the pass past it; the pass then stops and saves what it scored. 
 their total) and stops before anything is called. A lower `--most` is allowed down to one night and the judge's most;
 the pass then stops before any night that could take it past the cap. One pass runs at a time: it holds the archive's
 writer lock, and is refused if another run holds it. The part's refusals (an unchecked list,
-held-out and older days before the design is frozen, another model than model.json names) stop it first. A paid pass
+held-out and older days before the design is frozen or before a complete development pass has run on the same code, another model than model.json names) stop it first. A paid pass
 waits for Karim's yes, after his review of the scoring rules, the judge's instructions, the approval gates and the
 cost. Results go to data/briefing-eval/ unless --out names another folder.
 
 `--from RESULT` finishes a pass that stopped, or grades one again: every night saved whole in the result folder RESULT
 is copied and graded again without being paid for, and only the others are made (run.saved_nights says which nights are
-taken, and refuses to add nights to them once the briefing's code or the nightly sources have changed). The most it
-could spend counts only the nights still to be made and the judge. The new result says where its nights came from.
+taken, and refuses to add nights to them once the briefing's code or the nightly sources have changed). The judge's
+answers that could be read are kept too, and it is asked only for the others (kept.py). The most it could spend counts
+only the nights still to be made and the judge, at every call. The new result says where its nights came from.
+
+The held-out days are the final test, which counts once (final_test.py): a pass that was begun is completed with
+`--from`, and a new one would be a repeat, which is refused here.
 
 `--archive PATH` makes the pass read a folder of its own instead of data/: the archive at PATH and the passage corpora,
 keyword indexes and Chroma beside it, and save its results in briefing-eval/ beside it unless --out names another
@@ -46,8 +50,9 @@ from scripts.daily.spend import parse_cap, price
 from scripts.ingestion.storage import ROOT
 from scripts.retrieval.keyword import ARCHIVE
 
-from .reference import HERE, PARTS, ReferenceChanged
-from .run import Refused, Repo, score_part
+from .final_test import FinalTests
+from .reference import HERE, PARTS, ReferenceChanged, Refused
+from .run import Repo, score_part, some, tested_code
 
 LISTS = HERE  # the test lists and their records
 RESULTS = ROOT / "data" / "briefing-eval"
@@ -92,12 +97,19 @@ def paid_pass(args):
             print(f"Archive: {args.archive} (its own corpus, keyword indexes and Chroma: "
                   f"{counted['full']['passages']:,} full and {counted['public']['passages']:,} public passages)")
         most = paid.most_it_could_spend(args.part, judge_model=args.judge_model, folder=LISTS, repo=repo,
-                                        earlier=args.earlier)
+                                        earlier=args.earlier, archive=args.archive or ARCHIVE)
+        if args.part != "development" and args.judge_model:
+            rests_on = tested_code(out, repo, model_name=paid.ANSWER_MODEL, judge_name=args.judge_model)
+            print(f"It runs on the code of {rests_on['result']}, at commit {rests_on['commit'][:12]}.")
+        if args.part == "held_out":
+            print(counting(FinalTests(repo, out), most["saved"]))
     except (Refused, ReferenceChanged) as refused:
         print(f"{args.part}: refused: {refused}. Nothing was called.")
         return 2
     for line in spend_lines(args.part, most, args.judge_model):
         print(line)
+    if changed := repo.changes_since("HEAD"):
+        print(f"  Not committed: {some(changed)}. The final test cannot rest on a pass of code that was not committed.")
     missing = [flag for flag, given in (("--judge-model MODEL", args.judge_model), ("--most USD", args.most),
                                         ("--yes", args.yes)) if not given]
     if missing:
@@ -124,6 +136,15 @@ def paid_pass(args):
     return 0
 
 
+def counting(finals, saved):
+    """What a held-out pass started now is, or Refused if it would repeat the final test."""
+    if repeats := finals.repeated_by(saved.results if saved else ()):
+        raise Refused(f"the final test counts once, and this would repeat {', '.join(repeats)}; to complete the one that "
+                      "counts, give its result folder to --from")
+    return f"It completes the final test begun in {saved.results[0]}, and counts." if saved else (
+        "It is the final test, which counts once: if it stops partway, complete it with --from, never with a new pass.")
+
+
 def lowest_is(most):
     """What the smallest `--most` pays for."""
     return "one night and the judge's most" if most["to_make"] else "the judge's most"
@@ -141,7 +162,8 @@ def spend_lines(part, most, judge_model):
              f"list is known only once replayed)."]
     if saved := most["saved"]:
         lines.append(f"  {len(saved.runs)} nights are taken from {saved.folder.name}, already paid for, and graded "
-                     "again.")
+                     "again; the judge is asked only for what it has not answered readably, though its most counts "
+                     "every call.")
     if judge_model is None:
         return lines + [f"  Judge: at most {most['judge_calls']} calls; the judge's most needs --judge-model."]
     return lines + [

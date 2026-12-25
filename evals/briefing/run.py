@@ -15,18 +15,26 @@ The runner refuses, before anything is paid for:
 - a list that differs from its recorded fingerprint (reference.ReferenceChanged);
 - a list nobody has checked (its `checked` entry in versions.json is empty);
 - held-out and older days until the design is frozen at a commit: `frozen.json` beside the lists names the commit, and
-  the briefing, research, retrieval and scoring code must be the same now, committed or not;
+  the code (DESIGN) must be the same now, committed or not;
+- held-out and older days until a complete development pass has run on that same code, with the same judge
+  (tested_code): the scoring rules' version is a digest of their words, which code can change the meaning of;
+- a held-out or older pass by a judge, judge's instructions or scoring rules Karim has not approved;
 - a model other than the one the days were chosen for, which `model.json` names;
 - an archive older than ARCHIVE_VERSION, which lacks the EIA values table the replay reads.
 
-Each result is a new folder, never written over; a second held-out result is saved beside the first and named a repeat.
+Each result is a new folder, never written over. The held-out days are the final test, which counts once: a second pass
+is a repeat, wherever it is saved (final_test.py). A pass that ran partway, or lost something, is completed with --from:
+every night that ended is taken as it is, only those that never ended, in which the provider lost a required story or
+whose failed reranking stopped the pass are made, and the judge is asked only for the answers it had not given, or not
+readably (kept.py).
 """
 
 from collections import Counter
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -41,21 +49,29 @@ from scripts.briefing import checking, money, picking, writing
 from scripts.briefing import research as briefing_research
 from scripts.briefing.night import DRAFTS, BriefingFailed, Models, make_briefing
 from scripts.daily.run import DAILY_SOURCES, PAUSED_SOURCES
+from scripts.deploy.briefing_ready import unapproved
 from scripts.ingestion.availability import UNKNOWN, document_at
 from scripts.retrieval.corpus import SearchFilters
+from scripts.retrieval.index import public_corpus_path
 from scripts.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODEL
 from scripts.retrieval.search import MAX_PER_DOCUMENT
 
 from . import causes, judge as judging, leakage, replay, scoring
 from .copies import DayFilters, dated_copies
-from .reference import MODEL, PARTS, _load, _read
+from .final_test import FinalTests
+from .kept import KeptJudge, asked_again, judge_named, save_answers, saved_answers
+from .reference import MODEL, PARTS, Refused, _load, _read
 from .report import report
 
 NIGHTLY = frozenset(DAILY_SOURCES) - frozenset(PAUSED_SOURCES)
 RUN_KINDS = ("archive", "production")
 FROZEN = "frozen.json"
-# The code a result depends on: it must not differ from the frozen commit when held-out or older days run.
-DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval", "evals/briefing")
+# The code a result depends on: it must not differ from the frozen commit when held-out or older days run. The scorer
+# loads most of the repository's code (a story's level is worked out in scripts/ingestion), so it is all of it, with the
+# source registry, which says whose documents a day's list may offer: once other work has moved on, run the final test
+# in a checkout of the frozen commit.
+NIGHT_CODE = ("api", "scripts", "sources.json", "uv.lock")
+DESIGN = ("evals", *NIGHT_CODE)
 # Where a pass's spending is saved as it goes, each call before it is sent: the true total, even for a pass killed
 # before result.json caught up with its last run.
 NIGHT = "night.json"  # what a run's night left beside its list and store, saved before the judge is asked
@@ -77,10 +93,6 @@ class NightModels:
     index: object = None
     priced_as: str | None = None
     reranks: object = None  # what counts this run's reranks, when the scorer watches them (paid.RerankWatch)
-
-
-class Refused(Exception):
-    """The runner will not score these days as they are."""
 
 
 class PassStopped(Exception):
@@ -154,14 +166,18 @@ class Repo:
     def head(self):
         return self.git("rev-parse", "HEAD").strip()
 
+    def shared(self):
+        """The git folder this checkout shares with all its worktrees."""
+        return (self.root / self.git("rev-parse", "--git-common-dir").strip()).resolve()
+
     def changes_since(self, commit, paths=DESIGN):
         """Files under `paths` that differ from `commit` now, committed or not, untracked ones included."""
         changed = self.git("diff", "--name-only", commit, "--", *paths).split()
         changed += self.git("ls-files", "--others", "--exclude-standard", "--", *paths).split()
-        # The lists, their versions and the frozen and model records are data, not design: approving a list after
-        # the freeze changes no code.
-        return sorted(path for path in set(changed) if not (path.startswith("evals/briefing/") and
-                                                             path.endswith(".json")))
+        # The lists, their versions, the frozen and model records and the final test's own record are data, not
+        # design: approving a list after the freeze changes no code.
+        return sorted(path for path in set(changed) if path != "scripts/deploy/briefing_test.json" and not (
+            path.startswith("evals/briefing/") and path.endswith(".json")))
 
 
 # Refusals
@@ -194,12 +210,71 @@ def recent_archive(archive):
                       f"(the EIA values table): use a current copy of {archive}")
 
 
+def checksums(archive, corpus):
+    """The SHA-256 of the archive and of each passage corpus a pass reads: the full one, and the public one that the
+    production run's index was built from."""
+    found = {}
+    for name, path in (("archive", archive), ("passages", corpus), ("public passages", public_corpus_path(Path(archive)))):
+        if Path(path).exists():
+            with open(path, "rb") as file:
+                found[name] = hashlib.file_digest(file, "sha256").hexdigest()
+    return found
+
+
 def frozen_design(folder, repo):
     if not (folder / FROZEN).exists():
         raise Refused(f"held-out and older days wait until the design is frozen at a commit ({FROZEN} names none)")
     commit = json.loads((folder / FROZEN).read_text())["commit"]
     if changed := repo.changes_since(commit):
-        raise Refused(f"the design was frozen at {commit[:12]}, and since then these changed: {', '.join(changed)}")
+        raise Refused(f"the design was frozen at {commit[:12]}, and since then these changed: {some(changed)}")
+
+
+def some(paths):
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+
+def tested_code(out, repo, *, model_name, judge_name):
+    """The development pass a held-out or older pass rests on, as {"result", "commit"}: the newest one in `out` that is
+    complete and ran on the code as it is now, or Refused. Nothing else would notice a change to the scoring code: the
+    rules' version is a digest of their words."""
+    if other := unapproved(scoring.RULES_VERSION, judging.PROMPT_VERSION, judge_name):
+        raise Refused(f"held-out and older days would be scored by {' and by '.join(other)}")
+    why = []
+    for path in sorted(Path(out).glob("development-*/result.json"), reverse=True):
+        manifest = read_json(path) or {}
+        if not (problem := not_this_code(manifest, repo, model_name, judge_name)):
+            return {"result": path.parent.name, "commit": manifest["commit"]}
+        why.append(f"{path.parent.name} {problem}")
+    raise Refused(f"held-out and older days wait until a complete development pass in {out} has run on the code as it "
+                  f"is now: {why[0] if why else 'there is none'}")
+
+
+def not_this_code(manifest, repo, model_name, judge_name):
+    """Why a development pass's result is not one of this code, model and judge, or None if it is."""
+    runs = manifest.get("runs") or {}
+    if manifest.get("state") != "complete" or not 0 < runs.get("planned", 0) == runs.get("scored"):
+        return "is not a complete pass"
+    if changed := manifest["uncommitted_design_changes"]:
+        return f"scored code that was not committed: {some(changed)}"
+    used = (manifest["model"], manifest["judge"]["name"])
+    if used != (model_name, judge_name):
+        return f"was answered by {used[0]} and judged by {used[1]}, not {model_name} and {judge_name}"
+    if other := unapproved(manifest["scoring_rules_version"], manifest["judge"]["prompt_version"], used[1]):
+        return f"was scored by {' and by '.join(other)}"
+    return moved_on(repo, [manifest["commit"]], DESIGN) or moved_on(
+        repo, (manifest.get("nights_from") or {}).get("commits", ()), NIGHT_CODE)
+
+
+def moved_on(repo, commits, paths):
+    """What changed under `paths` since the first of these commits that differs from the code now, or None."""
+    for commit in commits:
+        try:
+            changed = repo.changes_since(commit, paths)
+        except subprocess.CalledProcessError:
+            return f"ran at {commit[:12]}, a commit this checkout does not hold"
+        if changed:
+            return f"ran at {commit[:12]}, and since then these changed: {some(changed)}"
+    return None
 
 
 # One run of one day
@@ -397,7 +472,8 @@ def night_stopped(draft):
 
 
 def reranking_stop(results):
-    """Why the pass must stop after its latest run for reranking, or None: every search of that run failed reranking
+    """Why the pass must stop after its latest run for reranking, with the runs it stops for (which a pass that completes
+    it makes again: saved_nights), or None: every search of that run failed reranking
     (two at least: a day may offer a single document, and one timed-out search is no outage), or scoring.RERANK_STOP
     runs in a row that searched each had a failed one (a day's two runs count as two). A real night keeps the fused
     order then, which is right for it; in a pass, results without ranking would be blamed on the briefing."""
@@ -406,11 +482,11 @@ def reranking_stop(results):
         return None
     first = (last["errors"] or ["no error kept"])[0]
     if last["failed"] == last["searches"] >= 2:
-        return f"every one of its {last['searches']} searches failed reranking (first: {first})"
-    searched = [each["reranking"] for each in results if (each.get("reranking") or {}).get("searches")]
+        return f"every one of its {last['searches']} searches failed reranking (first: {first})", results[-1:]
+    searched = [each for each in results if (each.get("reranking") or {}).get("searches")]
     latest = searched[-scoring.RERANK_STOP:]
-    if len(latest) == scoring.RERANK_STOP and all(each["failed"] for each in latest):
-        return f"reranking failed in {scoring.RERANK_STOP} runs in a row that searched (last: {first})"
+    if len(latest) == scoring.RERANK_STOP and all(each["reranking"]["failed"] for each in latest):
+        return f"reranking failed in {scoring.RERANK_STOP} runs in a row that searched (last: {first})", latest
     return None
 
 
@@ -443,10 +519,11 @@ def run_store(folder, cutoff, kind):
     return Path(folder) / cutoff / kind / "store"
 
 
-def brief_day(day, kind, sources, *, archive, corpus, models, folder, withheld):
+def brief_day(day, kind, sources, *, archive, corpus, models, folder, withheld, completes=None):
     """Replay one day for one run kind and make its briefing, saving all that grading it needs: list.json, the store
     and night.json, written once the night has ended. `withheld` are the publishers its research may not read (the
-    models were built with them too)."""
+    models were built with them too). `completes` says why a pass that completes an earlier one makes it
+    (SavedNights.why_made)."""
     when = date.fromisoformat(day["cutoff"])
     store = run_store(folder, day["cutoff"], kind)
     here = store.parent
@@ -478,15 +555,18 @@ def brief_day(day, kind, sources, *, archive, corpus, models, folder, withheld):
     # The night's own problems as make_briefing reported them.
     (here / NIGHT).write_text(json.dumps({"calls": dict(calls), "failed": failed, "reranking": reranking,
                                           "problems": (made or {}).get("problems", []),
-                                          "withheld": sorted(withheld)}, ensure_ascii=False, indent=1))
+                                          "withheld": sorted(withheld), "completes": completes},
+                                         ensure_ascii=False, indent=1))
 
 
 def grade_day(day, kind, sources, *, archive, corpus, judge, nightly, folder):
     """Grade one run's saved night (brief_day); returns its record, also saved as day.json. Nothing but the judge is
-    called, so a night already paid for can be graded again."""
+    called, so a night already paid for can be graded again, and the judge only for what it has not answered
+    (kept.py)."""
     when = date.fromisoformat(day["cutoff"])
     store = run_store(folder, day["cutoff"], kind)
     here = store.parent
+    judge = KeptJudge(judge, here)
     listing, night = read_json(here / "list.json"), read_json(here / NIGHT)
     calls, failed = Counter(night["calls"]), night["failed"]
     draft = read_json(store / DRAFTS / f"{listing['version']}.json")
@@ -526,6 +606,8 @@ def grade_day(day, kind, sources, *, archive, corpus, judge, nightly, folder):
 # What a night's answers depend on, besides its models' versions: a night made under another cannot be continued.
 NIGHT_DESIGN = ("scripts/briefing", "scripts/rag_assistant", "scripts/retrieval")
 NIGHT_CONFIGURATION = ("model", "priced_as", "prompts", "retrieval")
+# Whether a night a pass that completes an earlier one makes had ended before (SavedNights.why_made).
+AGAIN, LATER = "made again", "made later"
 
 
 @dataclass(frozen=True)
@@ -536,23 +618,48 @@ class SavedNights:
     manifest: dict
     runs: frozenset
 
-    def copy(self, cutoff, kind, folder):
-        """One run's list, store and night, copied into the new result, which stays whole without the old one."""
-        shutil.copytree(run_store(self.folder / "days", cutoff, kind).parent, Path(folder) / cutoff / kind,
-                        ignore=shutil.ignore_patterns("day.json"))
+    def copy(self, folder):
+        """Each run's list, store, night and judge's answers, copied into the new result, which stays whole without the
+        old one. All of them before anything runs, so a pass that completes this one finds every night in it."""
+        for cutoff, kind in sorted(self.runs):
+            shutil.copytree(run_store(self.folder / "days", cutoff, kind).parent, Path(folder) / cutoff / kind,
+                            ignore=shutil.ignore_patterns("day.json"))
 
-    def record(self):
-        return {"result": self.folder.name, "commit": self.manifest["commit"],
-                "runs": [f"{day} {kind}" for day, kind in sorted(self.runs)]}
+    @property
+    def commits(self):
+        """Every commit its nights were made at: it may have taken some from a result before it."""
+        return sorted({self.manifest["commit"], *(self.manifest.get("nights_from") or {}).get("commits", ())})
+
+    @property
+    def results(self):
+        """The results a pass that takes them completes, the first one first."""
+        return [*(self.manifest.get("nights_from") or {}).get("results", ()), self.folder.name]
+
+    def why_made(self, cutoff, kind):
+        """Why a night it does not take is made: it never ended, or saved_nights says why it is made again."""
+        ended = (run_store(self.folder / "days", cutoff, kind).parent / NIGHT).exists()
+        return AGAIN if ended else LATER
+
+    def record(self, nights):
+        """What the new result says of them; `nights` are the folders of its own nights so far (night_folders)."""
+        made = Counter((read_json(each / NIGHT) or {}).get("completes") for each in nights)
+        return {"result": self.folder.name, "commit": self.manifest["commit"], "results": self.results,
+                "commits": self.commits, "runs": [f"{day} {kind}" for day, kind in sorted(self.runs)],
+                "nights_made_again": made[AGAIN], "nights_made_later": made[LATER],
+                "answers_asked_again": sum(asked_again(each) for each in nights)}
 
 
-def saved_nights(folder, part, days, *, model_name, repo, nightly=NIGHTLY):
-    """The nights of the result in `folder` a pass of these days may take, or Refused. A night is taken only when it
-    ended (its night.json is there) and nothing outside the briefing spoiled it: not one the pass left out for its
-    model version, nor one the provider or a failed rerank cost anything, which is made again. The nightly sources
-    must be the ones its production runs were offered, since coverage and recall are counted over them. While any night is
+def saved_nights(folder, part, days, *, model_name, repo, fingerprint, read, nightly=NIGHTLY):
+    """The nights of the result in `folder` a pass of these days may take, or Refused. Every night that ended is taken
+    (taken_as_it_is), but for one in which the provider lost a required story, one the pass left out because another
+    version of the briefing's model answered it, and those whose failed reranking stopped the pass, since an outage would
+    otherwise count against the briefing: those are made again. The nightly sources must be the ones its
+    production runs were offered, since coverage and recall are counted over them, and the archive and the passages the
+    very ones it read (`read`, their checksums): another copy could change what counts of a story. While any night is
     still to be made, the code and settings the saved ones were made with must be the same now, or one result would
-    mix two briefings; when none is, they are graded as they are and the result names the commit they came from."""
+    mix two briefings; when none is, they are graded as they are and the result names the commit they came from.
+    A held-out or older pass can only be completed as it was begun: by the same code, scoring included, and on the same
+    lists. It may be completed even if none of its nights can be taken, since the final test cannot be started again."""
     folder = Path(folder)
     manifest = read_json(folder / "result.json")
     if manifest is None:
@@ -564,44 +671,55 @@ def saved_nights(folder, part, days, *, model_name, repo, nightly=NIGHTLY):
         raise Refused(f"the nightly sources were {', '.join(manifest['production_sources'])} in {folder.name}, and are "
                       f"{', '.join(sorted(nightly))} now")
     stopped = manifest.get("stopped") or {}
-    left_out = (stopped.get("day"), stopped.get("run")) if stopped.get("when") == "after" else None
+    # The run a model's version changed in: a judge's change spoils its grading, not its night.
+    left_out = {(stopped["day"], stopped["run"])} if stopped.get("changed") == "briefing" else set()
+    if stopped.get("when") == "reranking":
+        left_out |= {tuple(run) for run in stopped["runs"]}
     wanted = [(day["cutoff"], kind) for day in days for kind in RUN_KINDS]
-    runs = frozenset(run for run in wanted if run != left_out and whole_night(folder / "days", *run))
-    if not runs:
+    runs = frozenset(run for run in wanted if run not in left_out and taken_as_it_is(folder / "days", *run))
+    if not runs and part != "held_out":
         raise Refused(f"{folder.name} holds no night that can be taken")
     if len(runs) < len(wanted):
         changed = manifest.get("uncommitted_design_changes") or repo.changes_since(manifest["commit"], NIGHT_DESIGN)
         if changed:
             raise Refused(f"{len(wanted) - len(runs)} nights are still to be made, and since {folder.name} the "
                           f"briefing changed: {', '.join(changed)}")
-    return SavedNights(folder, manifest, runs)
+    saved = SavedNights(folder, manifest, runs)
+    if part != "development":
+        if why := moved_on(repo, saved.commits, DESIGN):
+            raise Refused(f"{folder.name} {why}")
+        if (scored := manifest["reference"]["fingerprint"]) != fingerprint:
+            raise Refused(f"{folder.name} was scored on lists of the fingerprint {scored}, not {fingerprint}")
+    before = manifest["read"]
+    if other := [name for name in sorted({*before, *read}) if before.get(name) != read.get(name)]:
+        raise Refused(f"{folder.name} read another copy of the {' and the '.join(other)}: give it the archive it had")
+    return saved
 
 
-def whole_night(folder, cutoff, kind):
-    """Whether a run's saved night ended, and lost nothing to the provider or to failed reranking."""
-    store = run_store(folder, cutoff, kind)
-    listing, night = read_json(store.parent / "list.json"), read_json(store.parent / NIGHT)
-    if not listing or not night or (night["reranking"] or {}).get("failed"):
+def taken_as_it_is(folder, cutoff, kind):
+    """Whether a run's saved night is graded as it is, never made again: it ended, and its grading, if it had one, found
+    no required story the provider lost. Anything else that failed in it, a rerank that did not stop the pass say, is no
+    reason to make it again, since that would put its readable verdicts aside for new ones."""
+    here = run_store(folder, cutoff, kind).parent
+    if read_json(here / "list.json") is None or read_json(here / NIGHT) is None:
         return False
-    lost = causes.provider_losses(read_json(store / DRAFTS / f"{listing['version']}.json"))
-    return not (lost["night"] or lost["questions"] or lost["checks"])
+    return not any(entry["provider"] for entry in (read_json(here / "day.json") or {"entries": []})["entries"])
 
 
 # The whole part
 
 
-def new_result(out, part):
-    """A new folder for this result, never an existing one. A held-out result after another is named a repeat."""
+def new_result(out, part, repeats=(), names=()):
+    """A new folder for this result, never an existing one, nor one of these `names`; one that repeats others says so."""
     out = Path(out)
-    earlier = sorted(path.name for path in out.glob(f"{part}-*") if (path / "result.json").exists())
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    name = f"{part}-repeat-{stamp}" if part == "held_out" and earlier else f"{part}-{stamp}"
+    name = f"{part}-repeat-{stamp}" if repeats else f"{part}-{stamp}"
     folder, number = out / name, 1
-    while folder.exists():
+    while folder.exists() or folder.name in names:
         number += 1
         folder = out / f"{name}-{number}"
     folder.mkdir(parents=True)
-    return folder, earlier
+    return folder
 
 
 def version_note(out, part, reported):
@@ -631,7 +749,7 @@ def configuration(models, judge, nightly, repo):
                       "max_per_document": MAX_PER_DOCUMENT},
         "scoring_rules": scoring.RULES, "scoring_rules_version": scoring.RULES_VERSION,
         "thresholds": scoring.THRESHOLDS,
-        "judge": {"name": getattr(judge, "name", type(judge).__name__), "prompt_version": judging.PROMPT_VERSION,
+        "judge": {"name": judge_named(judge), "prompt_version": judging.PROMPT_VERSION,
                   "instructions": judging.INSTRUCTIONS},
         "production_sources": sorted(nightly),
         "commit": repo.head(), "uncommitted_design_changes": repo.changes_since("HEAD"),
@@ -655,12 +773,16 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     (paid.PassGuard), which keeps the judge's spend record in the result folder: a run whose night could take the
     pass past its cap, or into the judge's share of it, is not started, and the pass then stops,
     as it does when the judge stops it (PassStopped); what was scored is saved, and the report says where and why.
-    `saved` (saved_nights) gives nights an earlier pass paid for: those are copied and graded again, and only the
-    others are made."""
+    `saved` (saved_nights) gives nights an earlier pass paid for: those are copied and graded again, with the answers
+    the judge gave then (kept.py), and only the others are made. A held-out pass is written down before anything of it
+    runs (final_test.py), and says which passes it repeats."""
     days, version = load_part(part, folder, model_name=model_name, repo=repo)
     if not days:
         raise Refused(f"the {part} list holds no day")
+    rests_on = None if part == "development" else tested_code(out, repo, model_name=model_name,
+                                                              judge_name=judge_named(judge))
     recent_archive(archive)
+    read = checksums(archive, corpus)
     sources = {"archive": archive_sources(archive), "production": set(nightly)}
     withheld = {"archive": frozenset(), "production": withheld_from(nightly, archive, corpus)}
     # Every run's models are made and named before anything runs, so a wrong model is refused before any call.
@@ -669,25 +791,34 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     if wrong := sorted({models.name for _, _, models in runs} - {model_name}):
         raise Refused(f"a run was given {', '.join(wrong)}, not {model_name}")
     models = runs[0][2]
-    result, earlier = new_result(out, part)
-    if guard:
-        guard.begin(result)  # the judge's spend is saved in the result folder as it goes
-    # What every save of this pass's result.json, scores.json and report shares.
-    saving = {"part": part, "days": days, "version": version, "result": result, "earlier": earlier,
-              "configured": configuration(models, judge, nightly, repo), "sources": sources, "withheld": withheld,
-              "nightly": nightly, "planned": len(runs), "guard": guard, "out": out, "saved": saved}
-    results, stopped, provider_runs = [], None, 0
+    with FinalTests.held(repo, out) if part == "held_out" else nullcontext() as finals:
+        repeats = finals.repeated_by(saved.results if saved else ()) if finals else []
+        result = new_result(out, part, repeats, finals.found if finals else ())
+        if guard:
+            guard.begin(result)  # the judge's spend is saved in the result folder as it goes
+        if saved:
+            saved.copy(result / "days")
+        # What every save of this pass's result.json, scores.json and report shares.
+        saving = {"part": part, "days": days, "version": version, "result": result, "repeats": repeats,
+                  "configured": configuration(models, judge, nightly, repo), "sources": sources, "withheld": withheld,
+                  "nightly": nightly, "planned": len(runs), "guard": guard, "out": out, "saved": saved,
+                  "rests_on": rests_on, "read": read}
+        save_result([], None, "in progress", **saving)  # so a pass killed in its first night can be completed
+        if finals:
+            finals.add(result.name, repeats)
+    results, made, stopped, provider_runs = [], [], None, 0
     for day, kind, each in runs:
         taken = saved is not None and (day["cutoff"], kind) in saved.runs
+        here = run_store(result / "days", day["cutoff"], kind).parent
+        answers = saved_answers(here)
         if guard and not taken and (why := guard.why_not_start()):
             stopped = {"day": day["cutoff"], "run": kind, "when": "before", "why": why}
             break
         try:
-            if taken:
-                saved.copy(day["cutoff"], kind, result / "days")
-            else:
+            if not taken:
                 brief_day(day, kind, sources[kind], archive=archive, corpus=corpus, models=each,
-                          folder=result / "days", withheld=withheld[kind])
+                          folder=result / "days", withheld=withheld[kind],
+                          completes=saved.why_made(day["cutoff"], kind) if saved else None)
             results.append(grade_day(day, kind, sources[kind], archive=archive, corpus=corpus, judge=judge,
                                      nightly=nightly, folder=result / "days"))
         except KeyRefused as error:
@@ -700,21 +831,26 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
             if not taken:
                 store = run_store(result / "days", day["cutoff"], kind)
                 guard.night_ended(f"{day['cutoff']} {kind}", money.NightSpend(store, day["cutoff"]).spent())
-            if not stopped and (why := guard.problem()):
+            if why := guard.problem():
                 # Its replies came from a model version the pass may not use: saved, but left out of the figures.
-                results.pop()
-                stopped = {"day": day["cutoff"], "run": kind, "when": "after", "why": why}
-        if not stopped:
-            lost = results[-1]["provider"]
+                save_answers(here, answers)  # those of that version are never kept for a pass that completes this one
+                if not stopped:
+                    results.pop()
+                    stopped = {"day": day["cutoff"], "run": kind, "when": "after", "why": why}
+                stopped["changed"] = guard.versions.changed
+        if not stopped and not taken:  # what went wrong in a night it took stopped the pass that made it
+            made.append(results[-1])
+            lost = made[-1]["provider"]
             provider_runs = provider_runs + 1 if lost["night"] or lost["questions"] or lost["checks"] else 0
-            if why := reranking_stop(results):
-                stopped = {"day": day["cutoff"], "run": kind, "when": "reranking", "why": why}
+            if stop := reranking_stop(made):
+                stopped = {"day": day["cutoff"], "run": kind, "when": "reranking", "why": stop[0],
+                           "runs": [[each["day"], each["run"]] for each in stop[1]]}
             elif provider_runs >= scoring.PROVIDER_STOP:
                 stopped = {"day": day["cutoff"], "run": kind, "when": "provider",
                            "why": f"the provider failed in {provider_runs} runs in a row (last: "
                                   + "; ".join(filter(None, [lost["night"], *lost["questions"], *lost["checks"]]))
                                   + ")"}
-            elif why := unreadable_stop(results):
+            elif why := unreadable_stop(made):
                 stopped = {"day": day["cutoff"], "run": kind, "when": "unreadable", "why": why}
         if stopped:
             break
@@ -729,21 +865,26 @@ def score_part(part, *, folder, archive, corpus, models_for, judge, out, repo, m
     return result
 
 
-def save_result(results, stopped, state, *, part, days, version, result, earlier, configured, sources, withheld,
-                nightly, planned, guard, out, saved=None):
+def night_folders(result, days):
+    return [run_store(result / "days", day["cutoff"], kind).parent for day in days for kind in RUN_KINDS]
+
+
+def save_result(results, stopped, state, *, part, days, version, result, repeats, configured, sources, withheld,
+                nightly, planned, guard, out, read, saved=None, rests_on=None):
     """Write result.json, scores.json and the report for the runs scored so far. `state` is "in progress" (saved after
     each run), "stopped" or "complete"; the report of any but a complete pass says its figures cover only those runs."""
     scores = scoring.part_scores(part, days, results, nightly)
     response_models = sorted({name for each in results for name in each["response_models"]})
     manifest = {
-        "part": part, "result": result.name, "repeat_of": earlier if part == "held_out" else [],
+        "part": part, "result": result.name, "repeat_of": repeats,
         "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "state": state,
         "reference": {"version": version["version"], "fingerprint": version["fingerprint"],
                       "checked": version["checked"].get(part)},
         **configured,
         # Nights taken from an earlier result keep the settings they were made with.
         **({key: saved.manifest[key] for key in NIGHT_CONFIGURATION} if saved else {}),
-        "nights_from": saved.record() if saved else None,
+        "nights_from": saved.record(night_folders(result, days)) if saved else None,
+        "development_pass": rests_on, "read": read,
         "response_models": {"research": response_models or "not recorded", "picking": NOT_RECORDED,
                             "writing": NOT_RECORDED, "checking": NOT_RECORDED},
         "archive_sources": sorted(sources["archive"]),

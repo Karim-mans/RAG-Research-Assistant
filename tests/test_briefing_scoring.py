@@ -20,7 +20,7 @@ import cohere.errors
 import httpx
 import openai
 
-from evals.briefing import causes, copies, judge, leakage, paid, publishing_record, replay, scoring
+from evals.briefing import audit, causes, copies, judge, leakage, paid, publishing_record, reference, replay, scoring
 from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
     ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
@@ -28,8 +28,8 @@ from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import carried, money, picking
 from scripts.deploy import briefing_ready
 from scripts.retrieval.rerank import MissingKeyError
-from evals.briefing.run import (MODEL_STAGES, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused, Repo, RunFailed,
-                                reranking_stop, saved_nights, score_part)
+from evals.briefing.run import (DESIGN, MODEL_STAGES, NIGHT_CODE, NIGHTLY, RUN_KINDS, NightModels, PassStopped, Refused,
+                                checksums, Repo, RunFailed, moved_on, reranking_stop, saved_nights, score_part)
 from evals.briefing.score import RESULTS, main
 from scripts.ingestion import storage
 from scripts.daily.spend import CapReached, price
@@ -300,6 +300,66 @@ def shown(*texts):
 def claim(number, quote):
     return {"id": f"claim-1-{number}", "statement": f"Claim {number}.",
             "citations": [{"ref": "P1.1", "quote": quote, "entry": "snapshot-1"}]}
+
+
+
+class AuditTests(unittest.TestCase):
+    """The free check of the real archive before a paid pass."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = new_archive(root / "archive.sqlite3")
+        self.corpus = new_corpus(corpus_path(self.archive))
+        for snapshot, document, day, seen in ((1, "eia_news:1", DAY.isoformat(), "2026-06-16T20:00:00+00:00"),
+                                              (2, "eia_news:2", "2026-06-01", "2026-11-19T08:00:00+00:00"),
+                                              (3, "eia_news:2", "2026-06-01", "2026-12-05T08:00:00+00:00")):
+            save_copy(self.archive, snapshot, "eia_news", document, day, seen, [f"Text {snapshot}."],
+                      url="https://example.org/07_01_2026.php" if snapshot == 1 else None)
+            add_passages(self.corpus, snapshot, document, ["Text."], published_on=day)
+        story = {**an_entry(document_id="eia_news:9"), "id": "never-collected"}
+        self.days = [{"cutoff": DAY.isoformat(), "items": [story]}]
+
+    def check(self, *more):
+        said = io.StringIO()
+        closed = AssertionError("the held-out days are closed")
+        with (unittest.mock.patch.object(reference, "load_development", return_value=(self.days, {"version": 1})),
+              unittest.mock.patch.object(reference, "load_held_out", side_effect=closed), redirect_stdout(said)):
+            code = audit.main([str(self.archive), *more])
+        return code, said.getvalue()
+
+    def test_an_archive_the_test_reads_rightly_passes_and_says_what_it_lacks(self):
+        before = self.archive.read_bytes(), self.corpus.read_bytes()
+        code, said = self.check()
+        self.assertEqual(code, 0, said)
+        for line in ("offered     1; not findable by its searches: none",
+                     "searchable  2; the leak check would report: none",
+                     "kept out    1 eia_news: a changed copy first seen on DATE",
+                     "required    never-collected not offered (held by the archive: True",
+                     f"1 {DAY} Document eia_news:1 https://example.org/07_01_2026.php",
+                     "Every rule that must hold does."):
+            self.assertIn(line, said)
+        self.assertEqual((self.archive.read_bytes(), self.corpus.read_bytes()), before)
+
+    def test_a_later_copy_the_searches_would_find_or_a_listed_document_they_would_not_fails(self):
+        listed = replay.replay_list
+
+        def with_(changed):
+            return lambda *args, **kinds: {**listed(*args, **kinds), **changed}
+        for changed, line in (({"later_copies": [], "stand_ins": []},
+                               "the leak check would report: 1 eia_news: a changed copy first seen on DATE"),
+                              ({"later_copies": [1, 3]}, "not findable by its searches: eia_news:1 (snapshot 1)")):
+            with self.subTest(line), unittest.mock.patch.object(replay, "replay_list", with_(changed)):
+                code, said = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn(line, said)
+                self.assertIn("2 documents break a rule that must hold.", said)  # one in each kind of run
+
+    def test_an_archive_without_its_passages_or_none_at_all_is_not_checked(self):
+        self.assertIn("no passage corpus", self.check("--corpus", str(self.corpus.with_name("other")))[1])
+        self.archive.unlink()
+        code, said = self.check()
+        self.assertEqual(code, 2)
+        self.assertIn("there is no archive", said)
 
 
 class CauseTests(unittest.TestCase):
@@ -1098,14 +1158,21 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed)["response"], 1)
 
 class FakeRepo:
-    def __init__(self, changed=()):
-        self.changed = list(changed)
+    """A checkout whose files differ by `changed` from every commit, and by `since[commit]` from that one; `git` is the
+    folder its worktrees share."""
+
+    def __init__(self, git, changed=()):
+        self.git, self.changed, self.since, self.at = git, list(changed), {}, "c0ffee"
+
+    def shared(self):
+        return self.git
 
     def head(self):
-        return "c0ffee"
+        return self.at
 
-    def changes_since(self, commit, paths=None):
-        return self.changed
+    def changes_since(self, commit, paths=DESIGN):
+        return [path for path in self.changed + self.since.get(commit, [])
+                if any(path == each or path.startswith(f"{each}/") for each in paths)]
 
 
 class RunnerTests(unittest.TestCase):
@@ -1130,8 +1197,13 @@ class RunnerTests(unittest.TestCase):
                          {"cutoff": "2026-06-18", "kinds": ["quiet"], "why": "Nothing.", "items": [],
                           "quiet_test": "empty"}])
         approve("development", "Karim", folder=self.days)
-        self.repo = FakeRepo()
+        self.repo = FakeRepo(self.root)
+        self.enterContext(unittest.mock.patch.object(briefing_ready, "TEST", self.root / "briefing_test.json"))
         self.made = []
+
+    def approve_judge(self, name=ScriptedJudge.name):
+        """The held-out days are scored by the approved judge model alone: here a fake."""
+        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", name))
 
     def write_days(self, development, model="fake-model", held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
                                                  "quiet_test": "empty"},)):
@@ -1383,18 +1455,65 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "writing.py"):
             self.score("held_out")
         self.repo.changed = []
+        self.score()
+        with self.assertRaisesRegex(Refused, "the judge model scripted fake judge, not the approved gpt-6-luna"):
+            self.score("held_out")
+        self.approve_judge()
         first = self.score("held_out")
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
         self.assertEqual(json.loads((second / "result.json").read_text())["repeat_of"], [first.name])
 
+    def test_held_out_days_wait_for_a_complete_development_pass_of_the_same_code_and_judge(self):
+        """The rules' version is a digest of their words: a change to entry_level, say, leaves it as it was."""
+        self.approve_judge()
+        approve("held_out", "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "f00d"}))
+        with self.assertRaisesRegex(Refused, "there is none"):
+            self.score("held_out")
+        passed = self.score()
+        manifest = json.loads((passed / "result.json").read_text())
+        judged = {**manifest["judge"]}
+        # Frozen again at a commit that changed the scoring, or what it is worked out with, after the pass.
+        for path in ("evals/briefing/run.py", "scripts/ingestion/availability.py", "scripts/daily/spend.py", "sources.json",
+                     "uv.lock"):
+            with self.subTest(path), self.assertRaisesRegex(Refused, f"ran at c0ffee, and since .* changed: {path}"):
+                self.repo.since = {"c0ffee": [path]}
+                self.score("held_out")
+        self.repo.since = {"0ld": ["scripts/briefing/writing.py"], "0lder": ["evals/briefing/scoring.py"]}
+        for changed, why in (
+                ({"state": "stopped"}, "not a complete pass"), ({"runs": {"scored": 0, "planned": 0}}, "not a complete"),
+                ({"uncommitted_design_changes": ["evals/briefing/run.py"]}, "not committed: evals/briefing/run.py"),
+                ({"judge": {**judged, "name": "another"}}, "judged by another, not fake-model and scripted fake judge"),
+                ({"judge": {**judged, "prompt_version": "0123"}}, "judge's instructions 0123, not the approved"),
+                ({"scoring_rules_version": "0123"}, "scoring rules 0123, not the approved"),
+                ({"nights_from": {"commits": ["c0ffee", "0ld"]}}, "ran at 0ld, .* scripts/briefing/writing.py")):
+            with self.subTest(why), self.assertRaisesRegex(Refused, f"{passed.name} .*{why}"):
+                (passed / "result.json").write_text(json.dumps({**manifest, **changed}))
+                self.score("held_out")
+        self.assertEqual([path.name for path in self.out.glob("held_out-*")], [])  # nothing was made or paid for
+        # Nights made before a change to the scoring alone are still this code's nights.
+        (passed / "result.json").write_text(json.dumps({**manifest, "nights_from": {"commits": ["0lder"]}}))
+        self.assertEqual(json.loads((self.score("held_out") / "result.json").read_text())["development_pass"],
+                         {"result": passed.name, "commit": "c0ffee"})
+        # A newer pass of other code does not hide the one that ran on this.
+        newer = self.out / "development-29991231T000000Z"
+        newer.mkdir()
+        (newer / "result.json").write_text(json.dumps({**manifest, "commit": "0lder"}))
+        self.score("held_out")
+
     def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
                 "items": [an_entry(), {**an_entry(held=False), "id": "elsewhere"}]}
+        self.approve_judge()
         self.write_days([], held_out=[news])
         approve("held_out", "Karim", folder=self.days)
         approve("development", "Karim", folder=self.days)
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.write_days([self.news], held_out=[news])
+        for part in ("held_out", "development"):
+            approve(part, "Karim", folder=self.days)
+        development = self.score()
         result, record = self.score("held_out"), self.out / "briefing_test.json"
 
         def recorded(folder=result):
@@ -1407,12 +1526,30 @@ class RunnerTests(unittest.TestCase):
         saved = json.loads(record.read_text())
         self.assertEqual((saved["coverage"], saved["commit"], saved["nightly_sources"]),
                          ({"held": 1, "of": 2}, "c0ffee", sorted(NIGHTLY_IN_TESTS)))
+        self.assertEqual((saved["required_stories"], saved["pass_mark"]),
+                         ({"told": 1, "of": 1, "judge_unreadable": 0, "lost_to_provider": 0, "not_evaluable": 0},
+                          {"required_stories": 0.8, "set_on": "2026-12-24"}))
+        self.assertEqual(saved["repeat_of"], [])
+        self.assertEqual(saved["development_pass"], {"result": development.name, "commit": "c0ffee"})
+        self.assertEqual((saved["scoring_rules"], saved["judge_instructions"], saved["judge_model"]),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION, ScriptedJudge.name))
+        self.assertIsNone(saved["nights_from"])
+        self.assertIn("Pass mark (set on 2026-12-24, before any paid pass): at least 80% of these, with any lost or "
+                      "unreadable counted as missed: met (1 of 1)", (result / "report.md").read_text())
         self.assertNotIn("elsewhere", record.read_text())  # totals only, no story of the held-out days
         self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS), [])  # half is enough
         record.unlink()
         manifest = json.loads((result / "result.json").read_text())
         for changed, why in (({"part": "development"}, "development days"), ({"state": "stopped"}, "not a complete pass"),
                              ({"runs": {"scored": 1, "planned": 2}}, "1 of 2 runs"),
+                             ({"runs": {"scored": 0, "planned": 0}}, "0 of 0 runs"),
+                             ({"development_pass": None}, "does not name the development pass"),
+                             ({"scoring_rules_version": "0123456789abcdef"}, "scoring rules 0123456789abcdef"),
+                             ({"judge": {**manifest["judge"], "prompt_version": "0123456789abcdef"}},
+                              "judge's instructions 0123456789abcdef"),
+                             ({"judge": {**manifest["judge"], "name": "gpt-6-sol"}},
+                              "the judge model gpt-6-sol, not the approved"),
+                             ({"repeat_of": ["held_out-1"]}, "repeats held_out-1, and only the first final test counts"),
                              ({"uncommitted_design_changes": ["scripts/briefing/writing.py"]}, "not committed")):
             with self.subTest(why):
                 (result / "result.json").write_text(json.dumps({**manifest, **changed}))
@@ -1421,6 +1558,28 @@ class RunnerTests(unittest.TestCase):
                 self.assertIn(why, said)
                 self.assertFalse(record.exists())
         self.assertEqual(recorded(self.out / "nothing")[0], 2)
+        (result / "result.json").write_text(json.dumps(manifest))
+        scores = json.loads((result / "scores.json").read_text())
+        own = scores["runs"]["archive"]["recall"]["own"]
+        for counts, told, of, passes in (
+                ({"hit": 8, "of": 10, "unreadable": 5}, 8, 15, False), ({"hit": 1, "of": 1, "unreadable": 14}, 1, 15, False),
+                ({"hit": 8, "of": 8, "lost_to_provider": 3}, 8, 11, False), ({"hit": 9, "of": 10, "unreadable": 1}, 9, 11, True),
+                # Left out by an approved scoring rule, such as a story whose only source was edited later.
+                ({"hit": 8, "of": 10, "levels": {"confirmed": 2, "estimated": 9, "unknown": 3}}, 8, 10, True)):
+            with self.subTest(counts):
+                own.update({"unreadable": 0, "lost_to_provider": 0,
+                            "levels": {"confirmed": 0, "estimated": of, "unknown": 0}, **counts})
+                (result / "scores.json").write_text(json.dumps(scores))
+                self.assertEqual(recorded()[0], 0)
+                saved = json.loads(record.read_text())["required_stories"]
+                self.assertEqual((saved["told"], saved["of"]), (told, of))
+                self.assertEqual(saved["not_evaluable"], sum(own["levels"].values()) - of)
+                self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS) == [], passes)
+
+    def test_the_approved_versions_are_the_ones_the_test_uses(self):
+        """Changing the scoring rules or the judge's instructions needs Karim's approval again: then change both."""
+        self.assertEqual((briefing_ready.APPROVED_RULES, briefing_ready.APPROVED_JUDGE),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
 
     def test_a_model_changed_without_a_new_version_is_refused(self):
         (self.days / "model.json").write_text(json.dumps({"model": "other"}))
@@ -1855,8 +2014,10 @@ class SavedNightsTests(unittest.TestCase):
 
     def saved(self, folder, **changed):
         days = json.loads((self.days / "development.json").read_text())["days"]
-        return saved_nights(folder, "development", days, **{"model_name": "fake-model", "repo": self.repo,
-                                                            "nightly": NIGHTLY_IN_TESTS, **changed})
+        return saved_nights(folder, "development", days, **{
+            "model_name": "fake-model", "repo": self.repo, "nightly": NIGHTLY_IN_TESTS,
+            "fingerprint": reference.current_version(self.days)["fingerprint"],
+            "read": checksums(self.archive, self.corpus), **changed})
 
     def test_the_night_a_failed_judge_call_left_ungraded_is_taken_and_only_the_others_are_made(self):
         whole = self.score()
@@ -1872,8 +2033,10 @@ class SavedNightsTests(unittest.TestCase):
         self.assertEqual([call.args[0]["day"] for call in made.call_args_list], ["2026-06-17", "2026-06-17"])
         manifest = json.loads((finished / "result.json").read_text())
         self.assertEqual((manifest["state"], manifest["runs"]), ("complete", {"scored": 6, "planned": 6}))
-        self.assertEqual(manifest["nights_from"], {"result": stopped.name, "commit": "c0ffee", "runs": [
-            "2026-06-16 archive", "2026-06-16 production"]})
+        self.assertEqual(manifest["nights_from"], {
+            "result": stopped.name, "commit": "c0ffee", "results": [stopped.name], "commits": ["c0ffee"],
+            "runs": ["2026-06-16 archive", "2026-06-16 production"],
+            "nights_made_again": 0, "nights_made_later": 4, "answers_asked_again": 0})
         self.assertEqual(self.recall_and_errors(finished), self.recall_and_errors(whole))
         report = (finished / "report.md").read_text()
         self.assertIn(f"2 of these nights were made and paid for in {stopped.name}, at commit c0ffee", report)
@@ -1883,7 +2046,7 @@ class SavedNightsTests(unittest.TestCase):
         return {kind: {key: run[key] for key in ("recall", "facts", "wrong_answers", "fidelity", "leaks", "causes",
                                                  "quiet", "nights", "cost")} for kind, run in runs.items()}
 
-    def test_a_night_an_outage_or_a_failed_rerank_spoiled_is_made_again_and_so_is_one_the_pass_left_out(self):
+    def test_only_a_night_that_lost_a_required_story_or_was_left_out_or_never_ended_is_made_again(self):
         outage = self.score(models_for=self.failing_models(openai.APIConnectionError(request=REQUEST)))
         with self.assertRaisesRegex(Refused, "holds no night that can be taken"):
             self.saved(outage)
@@ -1891,12 +2054,42 @@ class SavedNightsTests(unittest.TestCase):
         night = whole / "days/2026-06-16/archive/night.json"
         night.write_text(json.dumps(json.loads(night.read_text()) | {
             "reranking": {"searches": 3, "failed": 1, "errors": ["503"]}}))
+        graded = whole / "days/2026-06-16/production/day.json"
+        graded.write_text(json.dumps(json.loads(graded.read_text()) | {
+            "provider": {"night": None, "questions": ["pick-2: APITimeoutError"], "checks": []}}))  # no required story's
         manifest = json.loads((whole / "result.json").read_text())
         (whole / "result.json").write_text(json.dumps(manifest | {"stopped": {
-            "day": "2026-06-18", "run": "production", "when": "after", "why": "another version"}}))
+            "day": "2026-06-18", "run": "production", "when": "after", "why": "another version",
+            "changed": "briefing"}}))
         (whole / "days/2026-06-17/archive/night.json").unlink()  # killed in its night
-        self.assertEqual(self.saved(whole).runs, {("2026-06-16", "production"), ("2026-06-17", "production"),
-                                                  ("2026-06-18", "archive")})
+        self.assertEqual(self.saved(whole).runs, {("2026-06-16", "archive"), ("2026-06-16", "production"),
+                                                  ("2026-06-17", "production"), ("2026-06-18", "archive")})
+
+    def test_what_went_wrong_in_a_night_it_took_does_not_stop_the_pass_that_takes_it(self):
+        self.unreadable_models = ProviderFailureTests.unreadable_models.__get__(self)
+        stopped = self.score(models_for=self.unreadable_models("write"))
+        self.assertEqual(json.loads((stopped / "result.json").read_text())["stopped"]["when"], "unreadable")
+        for run in ("archive", "production"):  # and each had a failed rerank
+            night = stopped / f"days/2026-06-16/{run}/night.json"
+            night.write_text(json.dumps(json.loads(night.read_text()) | {
+                "reranking": {"searches": 2, "failed": 2, "errors": ["503"]}}))
+        finished = json.loads((self.score(saved=self.saved(stopped)) / "result.json").read_text())
+        self.assertEqual((finished["state"], finished["nights_from"]["nights_made_later"]), ("complete", 4))
+
+    def test_nights_are_taken_only_with_the_archive_and_the_passages_they_read(self):
+        whole = self.score()
+        self.assertEqual(sorted(json.loads((whole / "result.json").read_text())["read"]), ["archive", "passages"])
+        public = public_corpus_path(self.archive)
+        public.write_bytes(b"public")
+        with self.assertRaisesRegex(Refused, "read another copy of the public passages: give it the archive it had"):
+            self.saved(whole)
+        public.unlink()
+        self.assertEqual(len(self.saved(whole).runs), 6)
+        add_passages(self.corpus, 3, "eia_news:3", ["Later."])
+        # A story whose source was edited since would no longer count as missed.
+        save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-17", "2026-06-17T20:00:00+00:00", ["Later."])
+        with self.assertRaisesRegex(Refused, f"{whole.name} read another copy of the archive and the passages"):
+            self.saved(whole)
 
     def test_nights_of_a_changed_briefing_are_graded_as_they_are_but_never_added_to(self):
         whole, stopped = self.score(), self.stopped_by_its_judge(after=0)
@@ -2301,7 +2494,8 @@ class PaidPassTests(unittest.TestCase):
         self.reported = {False: "gpt-6-luna-2026-05-18", True: "gpt-6-luna-2026-05-18"}
         first = self.score_paid()
         most = paid.most_it_could_spend("development", judge_model="gpt-6-luna", folder=self.days, repo=self.repo,
-                                        earlier=first, nightly=NIGHTLY_IN_TESTS)
+                                        earlier=first, nightly=NIGHTLY_IN_TESTS, archive=self.archive,
+                                        corpus=self.corpus)
         self.assertEqual((most["to_make"], most["nights"], most["lowest"]), (0, 0, most["judge"]))
         self.asked.clear()
         client = unittest.mock.patch("evals.briefing.paid.cohere_client", side_effect=MissingKeyError("none"))
@@ -2343,6 +2537,27 @@ class PaidPassTests(unittest.TestCase):
         self.assertEqual(self.stages, ["research"])  # the question that met it, and no writing or checking after
         self.assertIn("- Reranking (Cohere): no run scored.", (result / "report.md").read_text())
         self.assertNotIn("not watched", (result / "report.md").read_text())
+
+    def test_the_runs_a_rerank_outage_stopped_the_pass_for_are_made_again_and_only_when_it_stopped(self):
+        self.write_days([{"cutoff": "2026-06-14", "kinds": ["quiet"], "why": "Nothing.", "items": [],
+                          "quiet_test": "empty"}, self.news], model="gpt-6-luna")
+        approve("development", "Karim", folder=self.days)
+        self.rerank_error = cohere.errors.ServiceUnavailableError(body=None)
+        stopped = self.score_paid()
+        manifest = json.loads((stopped / "result.json").read_text())
+        self.assertEqual(manifest["stopped"]["runs"], [["2026-06-16", "archive"], ["2026-06-16", "production"]])
+        self.assertIn("with --from makes the runs it stopped for again", (stopped / "report.md").read_text())
+        self.rerank_error = None
+        self.asked.clear()
+        finished = json.loads((self.score_paid(earlier=stopped) / "result.json").read_text())
+        self.assertEqual((finished["state"], len(self.asked), finished["nights_from"]["nights_made_again"]),
+                         ("complete", 2, 2))
+        self.assertEqual(finished["reranking"]["archive"]["failed"], 0)
+        # The same failures in a pass that was not stopped for them stand.
+        (stopped / "result.json").write_text(json.dumps(manifest | {"stopped": None, "state": "complete"}))
+        self.asked.clear()
+        self.score_paid(earlier=stopped)
+        self.assertEqual(self.asked, [])
 
     def test_a_pass_without_a_cohere_key_is_refused_before_anything_runs(self):
         def missing():
@@ -2453,13 +2668,17 @@ class PaidPassTests(unittest.TestCase):
 
     def held_out_after(self, development_version, held_out_version):
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        complete = {"state": "complete", "runs": {"scored": 2, "planned": 2}, "uncommitted_design_changes": [],
+                    "model": "gpt-6-luna", "judge": {"name": "gpt-6-luna", "prompt_version": judge.PROMPT_VERSION},
+                    "scoring_rules_version": scoring.RULES_VERSION, "commit": "c0ffee"}
         if development_version:
             earlier = self.out / "development-20261201T000000Z"
             earlier.mkdir(parents=True)
-            (earlier / "result.json").write_text(json.dumps({"reported_versions": {"briefing": development_version}}))
+            (earlier / "result.json").write_text(json.dumps(
+                {**complete, "reported_versions": {"briefing": development_version}}))
         newer = self.out / "development-20261202T000000Z"  # a newer development result that recorded no version
         newer.mkdir(parents=True, exist_ok=True)
-        (newer / "result.json").write_text(json.dumps({"reported_versions": None}))
+        (newer / "result.json").write_text(json.dumps({**complete, "reported_versions": None}))
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.", "items": [an_entry()]}
         self.write_days([self.news], model="gpt-6-luna", held_out=[news])
         approve("development", "Karim", folder=self.days)
@@ -2534,12 +2753,16 @@ class RerankWatchTests(unittest.TestCase):
         self.assertIsNone(reranking_stop([ran(4, 1)]))
         # One search that timed out once is not an outage: a day may offer a single document.
         self.assertIsNone(reranking_stop([ran(1, 1)]))
-        self.assertIn("every one of its 2 searches", reranking_stop([ran(2, 2)]))
-        self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)]))
-        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)]))
+        self.assertIn("every one of its 2 searches", reranking_stop([ran(2, 2)])[0])
+        self.assertIn("every one of its 3 searches", reranking_stop([ran(3, 3)])[0])
+        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(4, 1)])[0])
         # A quiet day or a night with no search neither stops the pass nor breaks a streak.
         self.assertIsNone(reranking_stop([ran(4, 1), {"reranking": None}]))
-        self.assertIn("2 runs in a row", reranking_stop([ran(4, 1), ran(0, 0), {"reranking": None}, ran(4, 1)]))
+        first, last = ran(4, 1), ran(4, 2)
+        why, runs = reranking_stop([ran(4, 0), first, ran(0, 0), {"reranking": None}, last])
+        self.assertIn("2 runs in a row", why)
+        self.assertEqual(runs, [first, last])
+        self.assertEqual(reranking_stop([ran(4, 1), last, ran(2, 2)])[1], [ran(2, 2)])  # that run alone is reason enough
         self.assertIsNone(reranking_stop([ran(4, 1), ran(4, 0), ran(4, 1)]))
         self.assertIsNone(reranking_stop([ran(4, 1), {}]))
 
@@ -2794,15 +3017,22 @@ class PaidCommandTests(unittest.TestCase):
                                 "--judge-model", "gpt-6-luna", "--most", "1", "--yes")
         self.assertEqual((code, self.paid.call_args.kwargs["out"]), (0, self.root / "mine"))
 
+    def default_archive(self):
+        """The invented archive in place of data/'s."""
+        shutil.copy(self.corpus, corpus_path(self.archive))
+        self.enterContext(unittest.mock.patch("evals.briefing.score.ARCHIVE", self.archive))
+
     def test_with_from_it_says_which_nights_are_already_paid_for_and_hands_them_on(self):
         self.models = lambda *args: replace(RunnerTests.models(self, *args), name="gpt-6-luna")
+        self.default_archive()
         made = RunnerTests.score(self, model_name="gpt-6-luna", nightly=NIGHTLY)
         self.paid.return_value = self.root
         (self.root / "report.md").write_text("report")
         argv = ("development", "--judge-model", "gpt-6-luna", "--from", str(made))
         code, printed = self.run_main(*argv)
         self.assertEqual(code, 2)
-        self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again.", printed)
+        self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again; the "
+                      "judge is asked only for what it has not answered readably", printed)
         self.assertIn("Nights: at most $0.00 (0 nights at $0.10;", printed)
         self.assertIn("down to $0.04 (the judge's most)", printed)
         code, _ = self.run_main(*argv, "--most", "0.04", "--yes")
@@ -2810,6 +3040,34 @@ class PaidCommandTests(unittest.TestCase):
         code, printed = self.run_main("development", "--from", str(self.root / "nowhere"))
         self.assertEqual(code, 2)
         self.assertIn("refused: there is no result to take nights from", printed)
+
+    def test_a_held_out_dry_run_says_whether_the_pass_would_count_and_refuses_another_judge(self):
+        self.write_days([self.news], model="gpt-6-luna", held_out=[self.news])
+        for part in ("development", "held_out"):
+            approve(part, "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.enterContext(unittest.mock.patch("evals.briefing.score.Repo", lambda root: self.repo))
+        self.models = lambda *args: replace(RunnerTests.models(self, *args), name="gpt-6-luna")
+        luna = ScriptedJudge()
+        luna.name = "gpt-6-luna"
+        RunnerTests.score(self, model_name="gpt-6-luna", judge=luna)
+        argv = ("held_out", "--out", str(self.out), "--judge-model")
+        _, printed = self.run_main(*argv, "gpt-6-luna")
+        self.assertIn("It is the final test, which counts once", printed)
+        with unittest.mock.patch.dict("scripts.daily.spend.PRICES", {"gpt-6-sol": (1.0, 5.0)}):
+            code, printed = self.run_main(*argv, "gpt-6-sol", "--most", "9", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("refused: held-out and older days would be scored by the judge model gpt-6-sol, not the approved "
+                      "gpt-6-luna", printed)
+        self.default_archive()
+        first = RunnerTests.score(self, "held_out", model_name="gpt-6-luna", judge=luna, nightly=NIGHTLY)
+        code, printed = self.run_main(*argv, "gpt-6-luna", "--most", "9", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn(f"held_out: refused: the final test counts once, and this would repeat {first.name}; to complete the "
+                      "one that counts, give its result folder to --from. Nothing was called.", printed)
+        _, printed = self.run_main(*argv, "gpt-6-luna", "--from", str(first))
+        self.assertIn(f"It completes the final test begun in {first.name}, and counts.", printed)
+        self.paid.assert_not_called()
 
     def test_without_archive_the_pass_is_unchanged(self):
         self.paid.return_value = self.root
@@ -3119,6 +3377,9 @@ class FrozenDesignTests(unittest.TestCase):
         folder.mkdir(parents=True)
         for name in ("versions.json", "run.py"):
             (folder / name).write_text("1")
+        for name in ("scripts/ingestion", "scripts/deploy", "docs"):
+            (root / name).mkdir(parents=True)
+        (root / "scripts/ingestion/availability.py").write_text("1")
         repo = Repo(root)
         repo.git("init", "-q")
         repo.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x", "--allow-empty")
@@ -3127,10 +3388,27 @@ class FrozenDesignTests(unittest.TestCase):
         frozen = repo.head()
         (folder / "versions.json").write_text("2")  # a list approved after the freeze
         (folder / "frozen.json").write_text("{}")
+        (root / "scripts/deploy/briefing_test.json").write_text("{}")  # the final test's own record
+        (root / "docs/usage.md").write_text("")
         self.assertEqual(repo.changes_since(frozen), [])
+        self.assertEqual(moved_on(repo, [frozen], DESIGN), None)
+        self.assertIn("0000000, a commit this checkout does not hold", moved_on(repo, ["0" * 7], DESIGN))
         (folder / "run.py").write_text("2")
         (folder / "new.py").write_text("")
-        self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py"])
+        (root / "scripts/ingestion/availability.py").write_text("2")  # a story's level is worked out there
+        self.assertEqual(repo.changes_since(frozen), ["evals/briefing/new.py", "evals/briefing/run.py",
+                                                      "scripts/ingestion/availability.py"])
+        self.assertEqual(repo.changes_since(frozen, NIGHT_CODE), ["scripts/ingestion/availability.py"])
+
+    def test_every_worktree_of_a_checkout_shares_the_folder_the_final_tests_are_listed_in(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        main_checkout, worktree = Repo(root / "main"), Repo(root / "other")
+        main_checkout.root.mkdir()
+        main_checkout.git("init", "-q")
+        main_checkout.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty")
+        main_checkout.git("worktree", "add", "-q", "--detach", str(worktree.root))
+        self.assertEqual(worktree.shared(), main_checkout.shared())
+        self.assertEqual(worktree.shared(), root / "main/.git")
 
 
 if __name__ == "__main__":

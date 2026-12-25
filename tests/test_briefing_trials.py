@@ -202,9 +202,17 @@ class PublishingCommandTest(unittest.TestCase):
         (self.private / "drafts" / f"{name}.json").write_text(json.dumps(
             {"version": name, "day": f"2026-12-{day:02}", "state": state, "publishing": publishing, "items": items}))
 
-    def tested(self, held=5, of=10, sources=("eia_news", "ofgem"), **changed):
+    def tested(self, held=5, of=10, sources=("eia_news", "ofgem"), told=(8, 10), **changed):
         self.test.write_text(json.dumps({"format": briefing_ready.FORMAT, "coverage": {"held": held, "of": of},
+                                         "scoring_rules": briefing_ready.APPROVED_RULES,
+                                         "judge_instructions": briefing_ready.APPROVED_JUDGE,
+                                         "judge_model": briefing_ready.APPROVED_JUDGE_MODEL,
+                                         "repeat_of": [], "nights_from": None,
+                                         "required_stories": self.stories(*told),
                                          "nightly_sources": list(sources), **changed}))
+
+    def stories(self, told, of, unreadable=0, lost=0):
+        return {"told": told, "of": of, "judge_unreadable": unreadable, "lost_to_provider": lost, "not_evaluable": 0}
 
     def ready(self):
         self.tested()
@@ -236,14 +244,69 @@ class PublishingCommandTest(unittest.TestCase):
             "- The nightly sources held 49 of the 100 stories of the final test (49%); at least 50% is needed.",
             "- The nightly run no longer collects bls, which the test's coverage counted."])
 
+    def test_it_is_refused_when_the_briefing_told_less_than_the_pass_mark(self):
+        self.ready()
+        self.tested(told=(79, 100))
+        self.assertEqual(self.refused(), [
+            "- The briefing told 79 of the 100 required stories the archive held (79%); the pass mark is 80%."])
+        for told, shown in (((7999, 10000), "79.99%"), ((799999, 1000000), "79.9999%"), ((1, 3), "33%")):
+            with self.subTest(told):
+                self.tested(told=told)
+                self.assertIn(f"({shown}); the pass mark is 80%.", self.refused()[0])
+        self.tested(told=(8, 15, 4, 1))
+        self.assertEqual(self.refused(), [
+            "- The briefing told 8 of the 15 required stories the archive held (53%; 4 whose judge's answer could not be "
+            "read and 1 lost to the provider count as missed; the scorer's --from asks the judge again only for those "
+            "answers and makes again only the nights that lost a story); the pass mark is 80%."])
+        for exactly in ((4, 5), (12, 15), (80, 100)):
+            with self.subTest(exactly):
+                self.tested(told=exactly)
+                self.assertEqual(briefing_ready.test_problems(self.test, ("eia_news", "ofgem")), [])
+
+    def test_it_is_refused_when_the_test_was_scored_by_other_rules_than_the_approved_ones(self):
+        self.ready()
+        self.tested(scoring_rules="0123456789abcdef", judge_instructions=None, judge_model="gpt-6-sol")
+        self.assertEqual(self.refused(), [
+            f"- The final test was scored by the scoring rules 0123456789abcdef, not the approved "
+            f"{briefing_ready.APPROVED_RULES}.",
+            f"- The final test was scored by the judge's instructions None, not the approved "
+            f"{briefing_ready.APPROVED_JUDGE}.",
+            "- The final test was scored by the judge model gpt-6-sol, not the approved gpt-6-luna."])
+
+    def test_a_repeat_of_the_final_test_never_counts(self):
+        self.ready()
+        self.tested(repeat_of=["held_out-20261230T080000Z"])
+        self.assertEqual(self.refused(), ["- The recorded test repeats an earlier one (held_out-20261230T080000Z), and "
+                                          "only the first counts."])
+
+    def test_a_test_completed_from_an_earlier_pass_counts_and_it_says_so(self):
+        self.ready()
+        nights_from = {"results": ["held_out-1", "held_out-2"], "commits": ["c0ffee"], "nights_made_again": 1,
+                       "nights_made_later": 2, "answers_asked_again": 3}
+        self.tested(nights_from=nights_from)
+        how = ("The test was completed with --from (held_out-1, then held_out-2), which keeps every other night and answer "
+               "as it was: nights that had lost a required story to the provider, stopped the test with failed reranking or were "
+               "answered by another version of the model, made again: 1; nights that had never ended, made then: 2; "
+               "judge's answers that could not be read, asked for again: 3.")
+        said = self.command("on")
+        self.assertIn(how, said)
+        self.assertIn("is on", said)
+        self.command("off")
+        self.tested(nights_from=nights_from, told=(79, 100))
+        self.assertEqual(self.refused(), [
+            f"- The briefing told 79 of the 100 required stories the archive held (79%); the pass mark is 80%. {how}"])
+
     def test_a_record_that_cannot_be_read_is_no_record(self):
         self.ready()
         for text in ("{half a fi", "[]", "{}"):
             with self.subTest(text):
                 self.test.write_text(text)
                 self.assertIn("cannot be read", self.refused()[0])
-        for changed in ({"format": "other"}, {"coverage": {"held": 0, "of": 0}}, {"coverage": {"held": 3, "of": 2}},
-                        {"coverage": {"held": True, "of": 1}}, {"coverage": {"held": None, "of": 1}}):
+        for changed in ({"format": "other"}, {"repeat_of": None}, {"nights_from": {"results": ["held_out-1"]}}, {"coverage": {"held": 0, "of": 0}}, {"coverage": {"held": 3, "of": 2}},
+                        {"coverage": {"held": True, "of": 1}}, {"coverage": {"held": None, "of": 1}},
+                        {"required_stories": None}, {"required_stories": {"told": 8, "of": 10}},
+                        {"required_stories": self.stories(0, 0)}, {"required_stories": self.stories(3, 2)},
+                        {"required_stories": self.stories(9, 10, 1, 1)}, {"required_stories": self.stories(9, 10, -1)}):
             with self.subTest(changed=changed):
                 self.tested(**changed)
                 self.assertIn("cannot be read", self.refused()[0])
@@ -375,6 +438,28 @@ class TrialNightsTest(Nights):
         for day in range(2, 12):
             (self.store / "spend" / f"2026-12-{day:02}.json").write_text("{half a fi")
         self.assertIn("$1.00 of its $1.00", trials.over(self.store, date(2026, 12, 1), date(2026, 12, 14)))
+
+    def test_a_spend_record_with_an_amount_that_is_no_sum_of_money_counts_as_a_whole_night(self):
+        for amounts in ('"most": NaN, "cost": null', '"most": 0.01, "cost": NaN', '"most": 0.01, "cost": -5',
+                        '"most": 0.01, "cost": -Infinity', '"most": 0.01, "cost": "0"', '"most": true, "cost": null',
+                        '"most": 0.01, "cost": null, "metered": {"gpt-6-luna": NaN}'):
+            with self.subTest(amounts):
+                self.spent(2, 0.0)
+                (self.store / "spend" / "2026-12-02.json").write_text(
+                    f'{{"steps": [{{"stage": "picking", "key": "k", {amounts}}}]}}')
+                spend = money.NightSpend(self.store, "2026-12-02")
+                self.assertEqual(spend.spent(), money.CAP)
+                self.assertIn("cannot be read", spend.why_not("picking", 0.001))
+        for day in range(3, 12):
+            self.spent(day, 0.1)
+        self.assertIn("$1.00 of its $1.00", trials.over(self.store, date(2026, 12, 1), date(2026, 12, 14)))
+
+    def test_a_spend_record_with_a_step_that_names_no_stage_counts_as_a_whole_night(self):
+        self.spent(2, 0.0)
+        (self.store / "spend" / "2026-12-02.json").write_text('{"steps": [{"key": "k", "most": 0.01, "cost": 0.01}]}')
+        spend = money.NightSpend(self.store, "2026-12-02")
+        self.assertEqual(spend.spent(), money.CAP)
+        self.assertIn("cannot be read", spend.why_not("picking", 0.001))
 
     def test_once_publishing_is_on_the_nights_go_on_after_the_trial(self):
         self.drafted(*range(2, 12))

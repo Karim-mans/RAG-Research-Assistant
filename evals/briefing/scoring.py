@@ -172,6 +172,12 @@ def recall(rows, group, level=None):
             "unreadable": unreadable, "if_missed": share(hit, len(base) + lost + unreadable)}
 
 
+def held_to_the_mark(own):
+    """(told, of) as the pass mark counts a run's recall: every entry the provider lost or whose judge's answer could
+    not be read is one the briefing did not tell. Whole numbers: `if_missed` is rounded."""
+    return own["hit"], own["of"] + own["lost_to_provider"] + own["unreadable"]
+
+
 def source_error(fact):
     """A wrong fact the item stated as the claims and figures it rests on do: the source it was given was wrong."""
     return fact["verdict"] == "wrong" and fact["as_in_source"] is True
