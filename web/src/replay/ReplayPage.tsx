@@ -23,7 +23,8 @@ import "../chart/chart.css";
 import "../forecast/explorer.css";
 import "./replay.css";
 
-const STEP_MS = 1800;  // long enough to read a step's line before the next
+const STEP_MS = 1800;  // long enough to read a step's line before the next, and the line's whole way to a step
+const START_MS = 500;  // from the press of Play to the first move
 const FEW_EVENTS = 10;  // below this, looking back says that few dated events were approved for the series
 
 export function ReplayPage({ load: given }: { load?: Load }) {
@@ -106,6 +107,7 @@ function Replay({ file, found, place, events, onChange }: {
 }) {
   const [playing, setPlaying] = useState(false);
   const [picked, pick] = useState<string | null>(null);
+  const underWay = useRef(false);  // the playing has taken its first step
   const player = useRef<HTMLDivElement>(null);
   // Asked once for the page: a link offers an investigation only while the site can start one.
   const investigating = useInvestigations().status === "available";
@@ -127,9 +129,16 @@ function Replay({ file, found, place, events, onChange }: {
   // Another month starts at its first step and waits to be played.
   useEffect(() => setPlaying(false), [month]);
   useEffect(() => {
-    if (!playing) return;
-    if (last) return setPlaying(false);
-    const next = setTimeout(() => go(at + 1), STEP_MS);
+    if (!playing) {
+      underWay.current = false;
+      return;
+    }
+    // The last step too has its full time, in which the line arrives.
+    const next = setTimeout(() => {
+      if (last) return setPlaying(false);
+      underWay.current = true;
+      go(at + 1);
+    }, underWay.current ? STEP_MS : START_MS);
     return () => clearTimeout(next);
     // The view and the events shown are part of where the next step goes: a change of either starts its wait again.
   }, [playing, at, last, lookingBack, visibility]);
@@ -162,7 +171,7 @@ function Replay({ file, found, place, events, onChange }: {
           </button>
           <button type="button" aria-disabled={last} onClick={() => single(at + 1)}>Next</button>
         </div>
-        <ReplayChart reached={reached} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
+        <ReplayChart key={`${series} ${month}`} travel={playing ? STEP_MS : null} reached={reached} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
           label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis}>
           <p className="replay-now" role="status" aria-label="Current step">
             {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}

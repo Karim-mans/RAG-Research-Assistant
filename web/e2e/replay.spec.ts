@@ -104,3 +104,25 @@ test("with reduced motion nothing on the page is animated, and the steps still p
   }).length);
   expect(moving).toBe(0);
 });
+
+test("the line glides to the next step and rests on it, or stands there at once with reduced motion", async ({ page }) => {
+  const line = page.locator(".replay-player path.forecast");
+  // The line at the first frame after the press, and at rest.
+  const next = async () => {
+    await page.goto("/replay?series=BREPUUS&month=2026-03&step=2026-01");
+    await expect(line).toHaveCount(1);
+    const first = await page.evaluate(() => new Promise<string | null>((done) => {
+      [...document.querySelectorAll("button")].find(b => b.textContent === "Next")!.click();
+      requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector(".replay-player path.forecast")!.getAttribute("d"))));
+    }));
+    await page.waitForTimeout(900);
+    await expect(page.locator(".replay-tip")).toHaveCount(0);
+    return { first, rest: await line.getAttribute("d") };
+  };
+  const gliding = await next();
+  expect(gliding.first).not.toBe(gliding.rest);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await next();
+  expect(still.first).toBe(still.rest);
+  expect(still.rest).toBe(gliding.rest);
+});

@@ -1,6 +1,7 @@
 // One month's forecast as each edition gave it, over the days the editions came out, in the site's chart style
 // (docs/design-system.md). It is given only the steps reached and the events the view shows, so neither its axes nor its
-// labels nor its markers can tell of a later one.
+// labels nor its markers can tell of a later one. The line and the axes glide from step to step; every ring, figure and
+// label is a real edition's, and stands at its own value from the start.
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { localPoint } from "@visx/event";
 import { Group } from "@visx/group";
@@ -10,6 +11,7 @@ import { ChartKey } from "../chart/ChartKey";
 import { useWidth } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
 import { LEVEL_NAMES, LEVELS, type Importance, type ShownEvent } from "../datedEvents";
+import { useGlide } from "./glide";
 import type { ReplayStep } from "./replay";
 
 const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
@@ -48,7 +50,7 @@ function rowsOf(lefts: number[], rows: number) {
   });
 }
 
-export function ReplayChart({ reached, events, picked, onPick, month, outcome, label, format, axis, children }: {
+export function ReplayChart({ reached, events, picked, onPick, month, outcome, travel, label, format, axis, children }: {
   reached: ReplayStep[];
   /** The events the view shows at this step. */
   events: ShownEvent[];
@@ -58,6 +60,8 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, l
   month: string;
   /** What happened, once the visitor has asked for it. */
   outcome: number | null;
+  /** How long the line takes to the next step while the replay plays, in milliseconds; null when it does not. */
+  travel: number | null;
   /** Names the series and its unit, for screen readers. */
   label: string;
   format: (value: number) => string;
@@ -78,15 +82,21 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, l
   const current = points[points.length - 1];
   // The target month's end is known from the first step. Only a step reached can carry the axis further.
   const end = Math.max(monthStart(following(month)) - DAY, current.at);
-  const x = scaleLinear({ domain: [points[0].at, end], range: [0, innerWidth] });
   const values = [...points.map(p => p.value), ...(outcome === null ? [] : [outcome])];
-  const y = scaleLinear({ domain: [Math.min(0, ...values), Math.max(...values)], range: [innerHeight, 0], nice: true });
+  const settled = scaleLinear({ domain: [Math.min(0, ...values), Math.max(...values)], range: [innerHeight, 0], nice: true });
+  const { line, tip, axes: [start, until, low, high] } = useGlide(points, [points[0].at, end, ...settled.domain()], travel);
+  const x = scaleLinear({ domain: [start, until], range: [0, innerWidth] });
+  const y = scaleLinear({ domain: [low, high], range: [innerHeight, 0] });
+  // On its way to a wider range, the axis has no room yet for its new end.
+  const ticks = settled.ticks(narrow ? 4 : 5).filter(v => y(v) > -1 && y(v) < innerHeight + 1);
 
   const months: string[] = [];
   for (let m = following(reached[0].edition.released_on.slice(0, 7)); monthStart(m) <= end; m = following(m)) months.push(m);
   const every = Math.ceil(months.length / (narrow ? 3 : 8));
   const target = monthStart(month) >= points[0].at ? x(monthStart(month)) : null;
+  // The figure keeps clear of the line that comes from the step before: above it, or below one that falls.
   const labelLeft = x(current.at) > innerWidth / 2;
+  const falling = (reached[reached.length - 1].move ?? 0) < 0;
   // An event before the first step's release, or after the axis's end, has no place on it: the list still gives it.
   const placed = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end)
     .sort((a, b) => a.event.day.localeCompare(b.event.day));
@@ -118,10 +128,10 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, l
 
   return (
     <>
-      <div className={narrow ? "chart narrow" : "chart"} ref={box}>
+      <div className={narrow ? "chart replay-chart narrow" : "chart replay-chart"} ref={box}>
         <svg width={width} height={height} role="group" aria-label={`${label}, as each edition so far forecast ${monthName(month)}`}>
           <Group left={MARGIN.left} top={top}>
-            {y.ticks(narrow ? 4 : 5).map(v => (
+            {ticks.map(v => (
               <g key={v} className="grid">
                 <line x1={0} x2={innerWidth} y1={y(v)} y2={y(v)} />
                 <text x={-8} y={y(v) + 4} textAnchor="end">{axis(v)}</text>
@@ -161,12 +171,13 @@ export function ReplayChart({ reached, events, picked, onPick, month, outcome, l
                 </g>
               ))}
             </g>
-            <LinePath className="forecast" data={points} x={p => x(p.at)} y={p => y(p.value)} />
+            <LinePath className="forecast" data={line} x={p => x(p.at)} y={p => y(p.value)} />
+            {tip && <circle className="replay-tip" cx={x(tip.at)} cy={y(tip.value)} r={4} />}
             {points.map(p => (
-              <circle key={p.id} className="point forecast" cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
+              <circle key={p.id} className={`point forecast${p === current ? " current" : ""}`} cx={x(p.at)} cy={y(p.value)} r={p === current ? 6 : 3} role="img"
                 aria-label={`${p.name}: ${format(p.value)}, forecast`} />
             ))}
-            <text className="edition-label" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) - 10}
+            <text key={current.id} className="edition-label current" aria-hidden="true" x={x(current.at) + (labelLeft ? -10 : 10)} y={y(current.value) + (labelLeft && falling ? 22 : -10)}
               textAnchor={labelLeft ? "end" : "start"}>{format(current.value)}</text>
           </Group>
         </svg>

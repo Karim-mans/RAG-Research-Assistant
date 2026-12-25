@@ -40,8 +40,11 @@ const investigations = (answer: object) => vi.stubGlobal("fetch", async (url: st
 // The page asks the API whether investigations can start. Every test answers it here, at once: left to the network, the
 // answer came at a moment of its own and updated the page outside the test's control, once even after a fake clock was
 // installed, so that Play did not move on.
+// Each step is drawn at once here, as for a visitor with reduced motion; the tests of the movement ask for it.
+const motion = (reduced: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce") }));
 beforeEach(() => {
   history.replaceState(null, "", "/replay");
+  motion(true);
   investigations({ available: true });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -260,7 +263,7 @@ test("a view or events choice changed while the replay plays is kept by the step
   await open("?series=BREPUUS&month=2026-03");
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
-  act(() => vi.advanceTimersByTime(1_000)); // part of the way to the next step
+  act(() => vi.advanceTimersByTime(300)); // part of the way to the next step
   fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "all" } });
   act(() => vi.advanceTimersToNextTimer());
   expect(reached()).toHaveLength(2);
@@ -273,6 +276,78 @@ test("a view or events choice changed while the replay plays is kept by the step
   act(() => vi.advanceTimersToNextTimer());
   expect(reached()).toHaveLength(4);
   expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+});
+
+const lineEnd = (container: HTMLElement) =>
+  container.querySelector("path.forecast")!.getAttribute("d")!.split("L").at(-1)!.replace("M", "").split(",").map(Number);
+const ring = (container: HTMLElement) => {
+  const last = [...container.querySelectorAll("circle.point")].at(-1)!;
+  return [Number(last.getAttribute("cx")), Number(last.getAttribute("cy"))];
+};
+const resting = (container: HTMLElement) =>
+  lineEnd(container).forEach((place, i) => expect(place).toBeCloseTo(ring(container)[i], 2));
+const figures = (container: HTMLElement) => [...container.querySelectorAll("text.edition-label.current")].map(t => t.textContent);
+const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+test("while the replay plays the line moves all the way from step to step, and only real editions have a ring or a figure", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  pass(500);
+  expect(reached()).toHaveLength(2);
+  const ends = [lineEnd(container)[0]];
+  for (let i = 0; i < 30; i++) {
+    pass(100);
+    ends.push(lineEnd(container)[0]);
+    // The moving end carries no figure: the chart names the step's own value from the start.
+    expect(container.querySelectorAll("circle.point")).toHaveLength(reached().length);
+    expect(figures(container)).toEqual([reached().length === 2 ? "$65.22" : "$53.33"]);
+    expect(step()).toHaveTextContent(reached().length === 2 ? "$65.22" : "$53.33");
+  }
+  for (let i = 2; i < ends.length; i++) expect(ends[i], `after ${i * 100} ms`).toBeGreaterThan(ends[i - 1]);
+});
+
+test("a paused line finishes its way and rests on the step, and one step back draws it in again", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  pass(1_000);
+  expect(lineEnd(container)[0]).toBeLessThan(ring(container)[0]);
+  fireEvent.click(button("Pause"));
+  pass(700);
+  resting(container);
+  expect(container.querySelector(".replay-tip")).toBeNull();
+  fireEvent.click(button("Previous"));
+  pass(200);
+  expect(lineEnd(container)[0]).toBeGreaterThan(ring(container)[0]);
+  expect(container.innerHTML).not.toContain("90.55");
+  pass(700);
+  resting(container);
+});
+
+test("the value axis slides to its new range, and with reduced motion everything stands at once", async () => {
+  for (const reduced of [false, true]) {
+    motion(reduced);
+    const { container, unmount } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
+    const january = () => Number(container.querySelectorAll("circle.point")[2].getAttribute("cy"));
+    const before = january();
+    vi.useFakeTimers();
+    fireEvent.click(button("Next"));
+    pass(250);
+    const during = january();
+    pass(1_000);
+    expect(january()).toBeGreaterThan(before);
+    if (reduced) expect(during).toBe(january());
+    else {
+      expect(during).toBeGreaterThan(before);
+      expect(during).toBeLessThan(january());
+    }
+    resting(container);
+    vi.useRealTimers();
+    unmount();
+  }
 });
 
 test("another series chosen while the replay plays stays chosen, at its first step", async () => {

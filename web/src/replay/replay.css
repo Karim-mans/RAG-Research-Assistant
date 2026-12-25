@@ -75,3 +75,10 @@
   .ledger .replay-choice .field { grid-column: auto; min-width: 0; }
   .ledger .replay-title { margin-top: 16px; }
 }
+/* On a phone the first step's words take one line and the others' two: room for both keeps the rest from moving. */
+@media (max-width: 600px) { .replay-now { min-height: 2lh; } }
+/* The line glides to each step (glide.ts). Its moving end is a plain dot, never a ring: a ring is an edition's own value. */
+.ledger .replay-tip { fill: var(--forecast); }
+@media (prefers-reduced-motion: no-preference) {
+  .replay-chart .grid, .replay-chart .current { animation: reveal 0.4s ease-out; }
+}
