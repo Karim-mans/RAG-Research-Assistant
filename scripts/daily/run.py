@@ -110,12 +110,14 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
                  "desnz", "eia_api", "eia_gas_storage", "eia_petroleum",
                  # Figures for the Economy pages, no documents. The projections come after "fed", which saves their pages.
                  "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
+                 "world_bank",  # figures for the Compare forecasters view
                  "clew")  # an outlet, so never in the official news lists (scripts/briefing/outlets.py)
 # Left out of the nightly run until the first real collection of each is approved; `--sources NAME` collects one
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
 # EIA's weekly petroleum report must stay out until its collector is repaired: it cannot read EIA's real pages, and the
 # summary file it takes has not been renewed since September 2026 (docs/ingestion.md).
-PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "hmt_forecasts", sections.FED_PROJECTIONS, "bea")
+PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
+                  "world_bank")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
