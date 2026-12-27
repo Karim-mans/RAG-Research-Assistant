@@ -6,6 +6,7 @@ document it reports on, outlets.py), its figures (each as the text a checked fig
 Never `left_out`, which names documents and values that were withheld or switched off. Each entry is screened first
 (screening.py); an official document whose opening alone is held back is shown without it.
 
+The instructions say who the briefing is for and what is news to them, and that no pick is right on a day without any.
 It answers with up to MAX_PICKS developments, each with the ids of the entries it rests on and one research question.
 Code then keeps a pick only if:
 
@@ -43,10 +44,22 @@ renewables) and inflation and interest rates in the US and the UK. The input JSO
 last briefing: documents (publisher, title, date, and a summary or their opening words when there are any), figures
 (values read from the publishers' data, and changes worked out by code from them) and changes to the latest outlook.
 
-Pick the developments that matter most to those readers, at most {MAX_PICKS}; fewer on a day with
-less to say, and none if nothing matters. For each, give a short name, the ids of the entries it rests on (only ids
-from the input, at least one of them new) and one research question that a research assistant searching official
-publications will answer about it. One development per pick: put everything about one development in the same pick.
+Pick the developments that matter most to those readers, the most important first, at most {MAX_PICKS}. A development is
+news when tonight's release tells them something that was not known before and matters now: a forecast raised or cut, the
+first or a revised official figure for a recent period, a price, supply, demand or stock level that moved sharply or
+set a record, an inflation figure or an interest-rate decision, a policy, rule or support scheme decided or proposed,
+an outage, conflict or other event that changes supply or demand. Judge a document by what it says, not by how plain
+its title is: a regular official release, such as a monthly outlook, an inflation bulletin or a central bank's
+statement, often holds the day's biggest news under a title that does not say so. One with neither a summary nor
+opening words is judged by what that kind of release always reports.
+
+However new the document, these are not news: a look back at a period that ended many months ago, an explainer, a
+ranking or comparison of countries or companies, an opinion or a survey, a profile of one company, project or technology.
+Never pick one to fill a place. Fewer picks are right on a day with less to say, and none on a day without news.
+
+For each pick, give a short name, the ids of the entries it rests on (only ids from the input, at least one of them
+new) and one research question that a research assistant searching official publications will answer about it. One
+development per pick: put everything about one development in the same pick.
 
 A document with "reporting" is a news outlet's: "original" is its own report, "relayed" its account of
 another outlet's, "roundup" a digest of several stories other outlets reported. Prefer an official release of the same development, and put both in one pick. When a pick

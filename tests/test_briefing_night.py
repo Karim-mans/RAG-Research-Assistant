@@ -469,6 +469,13 @@ class PickedFromTest(unittest.TestCase):
             self.assertIn("tonight's briefing", instructions)
             self.assertNotIn("energy briefing", instructions)
 
+    def test_the_call_is_told_what_counts_as_news_and_that_no_pick_is_right_on_a_day_without_it(self):
+        told = " ".join(picking.INSTRUCTIONS.split())
+        for words in (f"the most important first, at most {picking.MAX_PICKS}", "something that was not known before",
+                      "Judge a document by what it says, not by how plain its title is", "these are not news",
+                      "Never pick one to fill a place", "none on a day without news"):
+            self.assertIn(words, told)
+
 
 class PickRulesTest(unittest.TestCase):
     def accepted(self, *chosen, listed=None):
