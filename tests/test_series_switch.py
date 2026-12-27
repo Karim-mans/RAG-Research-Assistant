@@ -322,12 +322,18 @@ class SwitchOffTests(SeriesCase):
                 for price in json.loads(self.published()["forecasters.json"])["prices"]}
 
     def test_each_forecaster_leaves_the_comparison_alone_and_eias_takes_the_real_price_with_it(self):
-        everyone = {"brent": (True, ["BREPUUS", "WB_BRENT"]), "us_gas": (True, ["NGHHUUS", "WB_US_GAS"])}
+        everyone = {"brent": (True, ["BREPUUS", "WB_BRENT", "ECB_SPF_BRENT"]), "us_gas": (True, ["NGHHUUS", "WB_US_GAS"])}
         self.assertEqual(self.forecasters(), everyone)
         self.assertEqual(self.notice("WB_BRENT")["credit"], "Source: World Bank, Commodity Markets Outlook, October 2025 "
                                                             "edition. Licensed under CC BY 3.0 IGO.")
-        for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS"])}, "WB_US_GAS": {"us_gas": (True, ["NGHHUUS"])},
-                             "BREPUUS": {"brent": (False, ["WB_BRENT"])}, "NGHHUUS": {"us_gas": (False, ["WB_US_GAS"])}}.items():
+        # The newest round by the fixtures' day, as the ECB names it.
+        self.assertEqual(self.notice("ECB_SPF_BRENT")["credit"],
+                         "Source: ECB Survey of Professional Forecasters, First quarter of 2026 round.")
+        for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS", "ECB_SPF_BRENT"])},
+                             "ECB_SPF_BRENT": {"brent": (True, ["BREPUUS", "WB_BRENT"])},
+                             "WB_US_GAS": {"us_gas": (True, ["NGHHUUS"])},
+                             "BREPUUS": {"brent": (False, ["WB_BRENT", "ECB_SPF_BRENT"])},
+                             "NGHHUUS": {"us_gas": (False, ["WB_US_GAS"])}}.items():
             with self.subTest(series):
                 self.run_command("series", "off", series)
                 self.assertEqual(self.forecasters(), {**everyone, **left})
@@ -342,7 +348,7 @@ class SwitchOffTests(SeriesCase):
         stranger["prices"][0]["forecasters"][1]["series_id"] = "EXAMPLE_BANK"
         path.write_text(json.dumps(stranger))
         self.run_command("publish")
-        self.assertEqual(self.forecasters()["brent"], (True, ["BREPUUS"]))
+        self.assertEqual(self.forecasters()["brent"], (True, ["BREPUUS", "ECB_SPF_BRENT"]))
         good["prices"][0]["forecasters"][1]["editions"][0]["figures"][0]["named"] = 98.7654
         path.write_text(json.dumps(good))
         self.assertIn("forecasters.json cannot be read", self.run_command("publish"))

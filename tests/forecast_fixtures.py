@@ -8,7 +8,7 @@ statistics office and EIA give them, without October 2025, and US PCE prices fro
 second revising January 2026, and for the Interest rates page UK Bank Rate as the Bank of England Database collector
 saves it, with the Treasury's collected forecasts, and the Federal Reserve's real statements and projection pages to
 March 2026 (tests/fixtures/collectors/fed/held/), and for the Compare forecasters view the World Bank's real forecasts
-of 2025. WTI moves as Brent does, by a little less, so the two share a card.
+of 2025 and the ECB survey's real rounds published by April 2026. WTI moves as Brent does, by a little less, so the two share a card.
 Some editions list invented report passages (refs, page locators and links shaped like the real ones); April's lists
 none for Brent and WTI, as before a report is searched. Rewrite the files after a format change with
 `python -m tests.forecast_fixtures`; a test fails while they differ from what the builder writes.
@@ -31,7 +31,7 @@ from scripts.forecasters import store
 from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.files import write_files
-from scripts.ingestion.collectors import boe_database, world_bank
+from scripts.ingestion.collectors import boe_database, ecb_spf, world_bank
 from scripts.ingestion.storage import prepare_database, store_article
 from scripts.sources.cpi import MONTHS as MONTH_NAMES
 from tests import test_forecast_values as reader
@@ -40,6 +40,7 @@ from tests.test_forecast_values import steo_workbook
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web/src/forecast/fixtures"
 WORLD_BANK = Path(__file__).parent / "fixtures/collectors/world_bank"
+ECB_SPF = Path(__file__).parent / "fixtures/collectors/ecb_spf"
 BUILT_AT = "2026-04-08T03:30:00Z"
 
 # (edition, release day, last historical month)
@@ -259,6 +260,17 @@ def world_bank_forecasts(db):
         db.execute("INSERT INTO source_refresh_state VALUES ('world_bank', '2026-04-08'), ('eia_steo', '2026-04-08')")
 
 
+def ecb_survey(db):
+    """The ECB survey's rounds published by the fixtures' build day, from its real replies."""
+    found, _ = ecb_spf.figures((ECB_SPF / "spf-oil-avg-num-2025.csv").read_bytes(),
+                               (ECB_SPF / "all-releases.en.html").read_bytes(),
+                               "https://www.ecb.europa.eu/stats/ecb_surveys/survey_of_professional_forecasters/html/"
+                               "all-releases.en.html")
+    store.save(db, [figure for figure in found if figure["published_on"] <= BUILT_AT[:10]])
+    with db:
+        db.execute("INSERT INTO source_refresh_state VALUES ('ecb_spf', '2026-04-08')")
+
+
 def write_fixtures(out):
     with closing(sqlite3.connect(":memory:")) as db:
         fixture_archive(db)
@@ -269,6 +281,7 @@ def write_fixtures(out):
         bank_rate(db)
         federal_reserve(db)
         world_bank_forecasts(db)
+        ecb_survey(db)
         write_files(db, out, built_at=BUILT_AT, passages=passages(),
                     reports={edition: f"https://www.eia.gov/outlooks/steo/archives/{name}.pdf"
                              for edition, (_, name) in REPORTS.items()})
