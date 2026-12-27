@@ -26,17 +26,18 @@ export const EVENTS_FORMAT = "dated-events-file/1";
 export type EventsFile = { format: string; events: ApprovedEvent[]; withheld: string[] | null };
 
 export const LEVELS: Importance[] = ["major", "significant", "context"];
-export const LEVEL_NAMES: Record<Importance, string> = { major: "Major", significant: "Significant", context: "Context" };
+/** The one level the site names: an event that disrupted or changed oil or gas supply on a large scale, or that started,
+ * widened or ended a conflict that threatened it. The others are shown without a level. */
+export const isMajor = ({ importance }: Pick<ApprovedEvent, "importance">) => importance === "major";
 
-export type Visibility = "major" | "major_and_significant" | "all";
-// The selector's three choices and the levels each one shows.
+export type Visibility = "major" | "all";
+// The selector's two choices and the levels each one shows.
 const VISIBLE: Record<Visibility, Importance[]> = {
   major: ["major"],
-  major_and_significant: ["major", "significant"],
   all: LEVELS,
 };
 export const VISIBILITIES = Object.keys(VISIBLE) as Visibility[];
-export const DEFAULT_VISIBILITY: Visibility = "major_and_significant";
+export const DEFAULT_VISIBILITY: Visibility = "all";
 
 /** An event as a view shows it, and whether it was known on the view's day. */
 export type ShownEvent = { event: ApprovedEvent; knownThen: boolean };
