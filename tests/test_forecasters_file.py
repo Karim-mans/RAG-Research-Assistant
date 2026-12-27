@@ -183,6 +183,12 @@ class ForecastersFileTest(unittest.TestCase):
                     build_forecast_values(db)
                 self.assertIsNone(self.night("{}")[1])
 
+    def test_a_site_whose_archive_never_held_a_forecaster_is_rebuilt_with_the_figures_entered_by_hand_each_night(self):
+        staged, problem = self.night(None)
+        self.assertIsNone(problem)
+        self.assertEqual([f["series_id"] for f in self.staged_lines()], ["AU_REQ_BRENT", "IMF_WEO_OIL"])
+        self.assertEqual(self.night(staged), (staged, None))
+
     def test_the_nightly_step_keeps_the_served_file_when_the_figures_are_gone(self):
         staged, problem = self.night('{"served": 1}')
         self.assertEqual(staged, '{"served": 1}')

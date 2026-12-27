@@ -123,7 +123,7 @@ def build_forecasters(steps, out):
     try:
         with closing(sqlite3.connect(steps.paths.archive)) as db:
             written, left_out = _write_forecasters(db, out, figures, left_out)
-            if written and _from_archive(out / FORECASTERS) or not served.is_file():
+            if written and _from_archive(out / FORECASTERS) or not served.is_file() or not _from_archive(served):
                 return None, left_out
         raise ValueError("the archive no longer holds any forecaster's figures")
     except Exception as error:
@@ -155,9 +155,12 @@ def _write_forecasters(db, out, figures, left_out):
 
 
 def _from_archive(path):
-    """Whether the staged file holds a forecaster the archive gave, not only those entered by hand."""
-    lines = (each for price in json.loads(path.read_text(encoding="utf-8"))["prices"] for each in price["forecasters"])
-    return any(each["series_id"] not in entered.BY_HAND for each in lines)
+    """Whether a file holds a forecaster the archive gave, not only those entered by hand. One that cannot be read may."""
+    try:
+        lines = [each for price in json.loads(path.read_text(encoding="utf-8"))["prices"] for each in price["forecasters"]]
+        return any(each["series_id"] not in entered.BY_HAND for each in lines)
+    except (OSError, ValueError, LookupError, TypeError):
+        return True
 
 
 def keep_previous(current, out):
