@@ -69,15 +69,8 @@ test("the pages added since the assistant are described, each with a way to open
   }
 });
 
-test("Compare forecasters is described in plain words, without a link that could lead to a page not there", () => {
+test("How It Works says nothing of Compare forecasters while the view is not published", async () => {
   render(<HowItWorksPage />);
-  const page = within(screen.getByRole("main"));
-  const told = page.getByText(/^Compare forecasters, inside the Forecast Explorer,/).closest("p")!;
-  for (const text of [/one line per forecaster/, /a point on the day each edition was published/, /lowest, highest and the gap/,
-    /chosen date/, /real average/, /how far off each forecaster’s last forecast before the year was/,
-    /IMF’s figure is shown but not counted/, /ECB survey is an average/, /follow futures prices/,
-    /without AI/, /address can be shared/]) {
-    expect(told).toHaveTextContent(text);
-  }
-  expect(page.queryByRole("link", { name: /Compare forecasters/ })).toBeNull();
+  await Promise.resolve();
+  expect(within(screen.getByRole("main")).queryByText(/Compare forecasters/)).toBeNull();
 });

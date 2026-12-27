@@ -1,6 +1,8 @@
 import "./chart/chart.css";
 import "./how-it-works.css";
 import { RecordPage } from "./RecordPage";
+import { Part } from "./Part";
+import { CompareExplained } from "./forecasters/CompareExplained";
 import { REPOSITORY } from "./repository";
 import results from "./evaluation-headlines.json";
 
@@ -88,13 +90,7 @@ export function HowItWorksPage() {
             show official figures beside published forecasts and how past forecasts did, each with its source and date.</p>
           <p>The <a href="/replay">Forecast replay</a> steps through the editions that forecast one month, showing only what
             was known at each; what happened stays hidden until you ask.</p>
-          <p>Compare forecasters, inside the Forecast Explorer, draws one line per forecaster of what it expected a year’s
-            average price of Brent or US natural gas to be, with a point on the day each edition was published. Above the
-            chart, the lowest, highest and the gap between them are given at a chosen date. Once a year is over, the real
-            average is shown with how far off each forecaster’s last forecast before the year was. The IMF’s figure is shown
-            but not counted, as it is for a mix of crude oils. The ECB survey is an average of many forecasters, many of whom
-            follow futures prices. The figures are read from the publishers’ own files without AI, and the view’s address can
-            be shared.</p>
+          <Part fallback=""><CompareExplained /></Part>
           <p>The <a href="/briefings">Energy briefings</a> are one short account a day, written by AI from checked sources.
             Every sentence is checked against the quotes it rests on, which are shown with it. A correction is shown with a
             note, and on a quiet day the last briefing stays with its date.</p>

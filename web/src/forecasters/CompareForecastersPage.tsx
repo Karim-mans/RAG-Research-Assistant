@@ -7,6 +7,7 @@ import { NotPublished, useFile, usePublication, type Load } from "../publication
 import { dayName, dollars } from "../chart/model";
 import { CompareChart, LineSample } from "./CompareChart";
 import { HowFarOff } from "./HowFarOff";
+import { wellFormed } from "./wellFormed";
 import { notShown, useNotices } from "../forecast/notices";
 import { changeText, either, linesFor, missing, offered, readLate, openingYear, pointFacts, pointId, yearsOf, type Line, type LinePoint } from "./compare";
 import { Summary } from "./Summary";
@@ -22,7 +23,7 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
   const published = usePublication();
   const load = given ?? published.load;
   const { data: read, error } = useFile<ForecastersFile>(load, "forecasters.json");
-  const file = read?.format === "forecaster-figures/1" && Array.isArray(read.prices) ? read : undefined;
+  const file = wellFormed(read) ? read : undefined;
   const notices = useNotices(load);
   const [chosen, setChosen] = useState<CompareView>(readCompareView);
   const prices = file ? offered(file) : [];
@@ -54,12 +55,18 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
         <p>What each official forecaster expected a year’s average price to be, at each day it published.</p>
       </header>
       <div className="chart-page">
-        {error || (read && !file) ? (
+        {error || (read !== undefined && !file) ? (
           <p role="alert">The forecasters’ figures are not available at the moment. Please try again later.</p>
         ) : !price || !notices ? (
           <p>Loading the forecasters’ figures…</p>
         ) : (
           <>
+            {chosen.price && chosen.price !== price.id && (
+              <p role="status" className="price-unavailable">
+                {file?.prices.find((p) => p.id === chosen.price)?.label ?? "The price in this address"} can’t be compared at
+                the moment, so this shows {price.label} instead.
+              </p>
+            )}
             <div className="chart-controls explorer-controls">
               <label className="field">
                 Price

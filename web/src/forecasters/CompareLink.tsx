@@ -1,6 +1,7 @@
 // The way into Compare forecasters from another page. Like the page itself it is there only once two forecasters that count
 // have figures for a price, so it never leads to a page with nothing to compare; without the file it is not there either.
 import { offered } from "./compare";
+import { wellFormed } from "./wellFormed";
 import { compareAddress, COMPARE_PATH } from "./compareView";
 import type { ForecastersFile } from "./types";
 
@@ -8,7 +9,7 @@ import type { ForecastersFile } from "./types";
  * link opens on that price and is there only while it is offered; without, it names every price offered. */
 export function CompareLink({ file: data, price, className = "open-replay" }:
   { file?: ForecastersFile | null; price?: string; className?: string }) {
-  const all = data?.format === "forecaster-figures/1" && Array.isArray(data.prices) ? offered(data) : [];
+  const all = wellFormed(data) ? offered(data) : [];
   const prices = price ? all.filter((p) => p.id === price) : all;
   if (!prices.length) return null;
   const names = prices.map((p) => p.label);
