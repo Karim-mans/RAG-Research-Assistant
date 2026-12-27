@@ -1,11 +1,11 @@
 // The summary above the Compare forecasters chart: at a date the visitor chooses, the lowest and the highest forecast, the
 // gap between them and how it moved, and each forecaster's figure with its edition, age and latest change. It is worked
-// out from the whole file (summary.ts), so hiding a line on the chart leaves it as it was.
+// out from the whole file (summaryFigures.ts), so hiding a line on the chart leaves it as it was.
 import { dayName, dollars } from "../chart/model";
 import { changeText } from "./compare";
-import { ageText, chosenDate, dateOptions, gapChange, spreadOf, standingsAt, threeMonthsBefore, todayOf, type DateKey } from "./summary";
+import { ageText, chosenDate, dateOptions, gapChange, spreadOf, standingsAt, threeMonthsBefore, todayOf, type DateKey } from "./summaryFigures";
 import type { ForecasterPrice } from "./types";
-import type { GapChange } from "./summary";
+import type { GapChange } from "./summaryFigures";
 import "./summary.css";
 
 export function Summary({ price, year, date, onDate }:
