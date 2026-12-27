@@ -12,6 +12,7 @@ import unittest
 from scripts.forecasters.entered import EnteredError, figures
 from scripts.forecasters.registry import BY_SERIES
 from scripts.ingestion.storage import prepare_database
+from scripts.sources.permissions import permissions, switch
 
 # The figures Karim approved on 2026-12-27: (edition, published, target year, US dollars a barrel).
 APPROVED = {
@@ -139,6 +140,34 @@ class RepositoryFileTests(unittest.TestCase):
     def test_the_imfs_figures_are_shown_with_their_note_and_never_counted(self):
         imf = {BY_SERIES[row["series_id"]] for row in self.rows if row["source_id"] == "imf_weo"}
         self.assertEqual([(f.counted, "not Brent" in f.note) for f in imf], [(False, True)])
+
+
+class OffSwitchTests(unittest.TestCase):
+    """The owner's `series off ID` takes a forecaster off every page (scripts/sources/permissions.py)."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_each_hand_entered_series_is_shown_with_a_credit_until_switched_off_and_again_when_on(self):
+        for series in ("AU_REQ_BRENT", "IMF_WEO_OIL"):
+            with self.subTest(series):
+                self.assertTrue(permissions(self.root).may("show", series))
+                self.assertTrue(permissions(self.root).terms[series].credit)
+                switch(self.root, [series], off=True)
+                now = permissions(self.root)
+                self.assertFalse(now.may("show", series))
+                self.assertFalse(now.may("download", series))
+                # Another publisher's series: EIA's text stays searchable, and the other forecaster stays shown.
+                self.assertEqual(now.withheld_publishers(), frozenset())
+                other, = {"AU_REQ_BRENT", "IMF_WEO_OIL"} - {series}
+                self.assertTrue(now.may("show", other))
+                switch(self.root, [series], off=False)
+                self.assertTrue(permissions(self.root).may("show", series))
+
+    def test_neither_is_given_to_the_research_assistant_or_quoted(self):
+        for series in ("AU_REQ_BRENT", "IMF_WEO_OIL"):
+            self.assertFalse(permissions(self.root).may("model", series), series)
+            self.assertFalse(permissions(self.root).may("quote", series), series)
 
 
 if __name__ == "__main__":

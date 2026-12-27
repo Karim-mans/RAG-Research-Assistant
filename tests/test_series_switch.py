@@ -18,6 +18,7 @@ from scripts.deploy.publish import POINTER, is_public
 from scripts.economy import fed_projections, rates
 from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE
+from scripts.forecasters.entered import BY_HAND
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -694,7 +695,7 @@ class RegistryTests(SeriesCase):
         allowed = permissions()
         self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
                          | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE, rates.BANK_RATE, rates.UK_FORECASTS[1],
-                            rates.US_RATE, fed_projections.RATE, fed_projections.PCE})
+                            rates.US_RATE, fed_projections.RATE, fed_projections.PCE} | set(BY_HAND))
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
                          {f.series_id: f.api_series for f in FEEDS})
         for series in SERIES:
