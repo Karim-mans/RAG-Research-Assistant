@@ -204,7 +204,7 @@ uv run python -m scripts.ingestion.collectors.ecb_spf   # dry run: lists both re
 uv run python -m scripts.ingestion ecb_spf
 ```
 
-The data service gives no publication day, so each run also reads the ECB's list of survey releases: a round's day is the one listed with the link to its own page. A round the data service has and the list does not yet waits, unsaved, and the run notes it. The request asks for every year a round covers from the start, so a round never gains a year later.
+The data service gives no publication day, so each run also reads the ECB's list of survey releases: a round's day is the one listed with the link to its own page. A round the data service has and the list does not yet waits, unsaved, and the run notes it. The request asks for every year a round covers from the start, so a round never gains a year later. A changed number of forecasters with the same average is not saved: the count stays the one first collected with that average, since a second copy would show on the page as a corrected price that did not change.
 
 The source fails, and the saved figures stay, when a reply is over 1 MB, a figure is not in US dollars, is given twice, has an average without a count or the other way round, a count that is not a whole number above 0, or a price outside the range in `scripts/forecasters/registry.py`; when a round gives a year more than five after its own or lacks one of the next two; when the list dates a round outside its quarter or on two days; or when a round saved before is no longer in either reply, lacks a year it gave before or adds one.
 
