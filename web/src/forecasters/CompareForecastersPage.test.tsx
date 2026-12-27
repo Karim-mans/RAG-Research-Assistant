@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CompareForecastersPage } from "./CompareForecastersPage";
 import sample from "./fixtures/forecasters.json";
@@ -37,7 +37,7 @@ test("the address holds the price and the year, and opens that view again", asyn
   render(<CompareForecastersPage load={fromSample} />);
   expect(await chart()).toHaveAccessibleName("Forecasts of the 2027 average, US natural gas (Henry Hub), dollars per million Btu");
   await userEvent.selectOptions(screen.getByLabelText("Year"), "2028");
-  expect(location.search).toBe("?price=us_gas&year=2028");
+  await waitFor(() => expect(location.search).toBe("?price=us_gas&year=2028"));
 });
 
 test("each point gives the forecaster, edition, publication day, figure and change from its edition before", async () => {
@@ -79,7 +79,7 @@ test("a forecaster's line can be hidden and shown again, and the address keeps i
   await userEvent.click(screen.getByRole("checkbox", { name: /^World Bank/ }));
   expect(points()).toHaveLength(0);
   expect(screen.getAllByRole("button", { name: /^EIA, / }).length).toBeGreaterThan(0);
-  expect(new URLSearchParams(location.search).get("hide")).toBe("WB_BRENT");
+  await waitFor(() => expect(new URLSearchParams(location.search).get("hide")).toBe("WB_BRENT"));
   unmount();
   render(<CompareForecastersPage load={fromSample} />);
   await chart();
@@ -87,7 +87,7 @@ test("a forecaster's line can be hidden and shown again, and the address keeps i
   expect(points()).toHaveLength(0);
   await userEvent.click(screen.getByRole("checkbox", { name: /^World Bank/ }));
   expect(points()).toHaveLength(4);
-  expect(location.search).toBe("?price=brent&year=2026");
+  await waitFor(() => expect(location.search).toBe("?price=brent&year=2026"));
 });
 
 test("forecasts made during the year are told apart, and the EIA's say how many months were recorded", async () => {

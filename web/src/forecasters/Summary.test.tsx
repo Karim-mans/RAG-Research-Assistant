@@ -1,6 +1,6 @@
 // The summary above the Compare forecasters chart, as a visitor sees it, given the invented sample of forecasters.json.
 // Every expected figure is read off the sample by hand (web/src/forecasters/fixtures/forecasters.json).
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CompareForecastersPage } from "./CompareForecastersPage";
 import sample from "./fixtures/forecasters.json";
@@ -100,7 +100,7 @@ test("the visitor chooses the date: latest, the start of the year, or three or s
   expect(stat(summary, "Gap")).toHaveTextContent("Gap $9.32");
   expect(cells(row(summary, "World Bank"))).toEqual(
     ["$60.00", "October 2025", "29 October 2025", "64 days", "Unchanged from the April 2025 edition"]);
-  expect(new URLSearchParams(location.search).get("date")).toBe("start");
+  await waitFor(() => expect(new URLSearchParams(location.search).get("date")).toBe("start"));
 });
 
 test("the address holds the chosen date, and the latest is left out of it", async () => {
@@ -108,9 +108,9 @@ test("the address holds the chosen date, and the latest is left out of it", asyn
   expect(summary).toHaveAccessibleName("The forecasts on 1 July 2025");
   expect(dateChoice(/^6 months before/)).toBeChecked();
   await userEvent.click(dateChoice(/^3 months before/));
-  expect(location.search).toBe("?price=brent&year=2026&date=3m");
+  await waitFor(() => expect(location.search).toBe("?price=brent&year=2026&date=3m"));
   await userEvent.click(dateChoice(/^Latest/));
-  expect(location.search).toBe("?price=brent&year=2026");
+  await waitFor(() => expect(location.search).toBe("?price=brent&year=2026"));
 });
 
 test("a date still to come can't be chosen, and an address asking for one opens at the latest", async () => {
@@ -120,7 +120,7 @@ test("a date still to come can't be chosen, and an address asking for one opens 
   expect(dateChoice(/^Start of 2027/)).toHaveAccessibleName("Start of 2027 1 January 2027, still to come");
   expect(dateChoice(/^Latest/)).toBeChecked();
   expect(dateChoice(/^3 months before/)).toBeEnabled();
-  expect(location.search).toBe("?price=brent&year=2027");
+  await waitFor(() => expect(location.search).toBe("?price=brent&year=2027"));
 });
 
 test("once the year is over, the latest is its last day", async () => {
