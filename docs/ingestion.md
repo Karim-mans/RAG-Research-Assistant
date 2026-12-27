@@ -193,6 +193,23 @@ uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_f
 
 It refuses an archive at any version but 9.
 
+## Collect the ECB survey's expected oil price
+
+Each quarter the ECB's Survey of Professional Forecasters asks what the oil price will average in coming calendar years. The `ecb_spf` collector reads, from the ECB's data service, the average (`AVG`) and the number of forecasters who gave a figure (`NUM`) for each year of each round from 2025 on, for the [Compare forecasters file](forecast-files.md#the-compare-forecasters-file-forecastersjson). Only averages and counts are asked for; a reply that holds any other row, such as one forecaster's answer, is refused. The data's labels say only "oil price"; the ECB's description of the dataset defines it as "the price of a barrel of Brent crude oil in US dollars", so it is shown as Brent. The survey gives no figure for a round's own year, and one it gave would be left out: part of that year would already be known.
+
+The figures go to the archive's `forecaster_figures` table, each with its round, publication day, the round's page, its series key and the reply's digest, and with how many forecasters gave it. The reply is not saved, and nothing is indexed or searched. A changed figure is saved beside the first copy, never over it, and counts from the day it was collected (`scripts/forecasters/store.py`).
+
+```sh
+uv run python -m scripts.ingestion.collectors.ecb_spf   # dry run: lists both replies, sizes and figures, saves nothing
+uv run python -m scripts.ingestion ecb_spf
+```
+
+The data service gives no publication day, so each run also reads the ECB's list of survey releases: a round's day is the one listed with the link to its own page. A round the data service has and the list does not yet waits, unsaved, and the run notes it. The request asks for every year a round covers from the start, so a round never gains a year later.
+
+The source fails, and the saved figures stay, when a reply is over 1 MB, a figure is not in US dollars, is given twice, has an average without a count or the other way round, a count that is not a whole number above 0, or a price outside the range in `scripts/forecasters/registry.py`; when a round gives a year more than five after its own or lacks one of the next two; when the list dates a round outside its quarter or on two days; or when a round saved before is no longer in either reply, lacks a year it gave before or adds one.
+
+The nightly run has this source paused until its first collection is approved: `ecb_spf` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+
 ## The Federal Reserve's projections
 
 The `fed` collector saves each meeting's statement, minutes and projection page from the Fed's meeting calendar. One the archive does not hold is collected however late the calendar lists it. A page is saved only if it is the release its address stands for: a statement shows its release date, or speaks of the target range if it shows none, the projections have their tables, and the minutes name themselves. Another page in its place, such as a maintenance notice, fails the source for that night, after the night's other releases are saved, and is asked for again on the next run. A meeting that has ended without a statement on the calendar is noted in the run's email.
