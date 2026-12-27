@@ -36,7 +36,7 @@ class ForecastersFileTest(unittest.TestCase):
         with closing(sqlite3.connect(self.archive)) as db:
             prepare_database(db)
 
-    def outlook(self, *editions):
+    def outlook(self, *editions, build=True):
         """Save EIA editions, each (edition, release day, last recorded month, Brent's 24 months from January 2026)."""
         with closing(sqlite3.connect(self.archive)) as db:
             saver = unittest.TestCase()
@@ -45,7 +45,8 @@ class ForecastersFileTest(unittest.TestCase):
                 values = {code: [3.0] * 24 for code in reader.every_series(1.0)} | {"BREPUUS": brent}
                 reader.ForecastValuesTests.save(saver, edition, day, reader.steo_workbook(
                     edition, history, first="2026-01", values=values, months=24))
-            build_forecast_values(db)
+            if build:
+                build_forecast_values(db)
 
     def world_bank(self, *urls):
         with closing(sqlite3.connect(self.archive)) as db:
@@ -157,6 +158,20 @@ class ForecastersFileTest(unittest.TestCase):
         self.assertEqual(staged, '{"served": 1}')
         self.assertEqual(problem, "Compare forecasters not rebuilt, what is served is kept: ValueError: brent: WB_BRENT "
                                   "2026-10: 2027: 7.9 is no plausible price")
+
+    def test_the_nightly_step_keeps_the_served_file_when_eias_newest_workbook_was_not_read(self):
+        self.outlook(("2026-09", "2026-09-09", "2026-08", [60.0] * 24))
+        self.assertIsNone(self.night("{}")[1])
+        for unread in (("2026-10", "2026-10-07", "2026-09", [61.0] * 24),  # a new edition, then a re-issue
+                       ("2026-09", "2026-10-20", "2026-08", [62.0] * 24)):
+            with self.subTest(unread[:2]):
+                self.outlook(unread, build=False)
+                staged, problem = self.night('{"served": 1}')
+                self.assertEqual(staged, '{"served": 1}')
+                self.assertIn("are not those of the workbooks the archive holds", problem)
+                with closing(sqlite3.connect(self.archive)) as db:
+                    build_forecast_values(db)
+                self.assertIsNone(self.night("{}")[1])
 
     def test_the_nightly_step_keeps_the_served_file_when_the_figures_are_gone(self):
         staged, problem = self.night('{"served": 1}')

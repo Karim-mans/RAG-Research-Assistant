@@ -17,6 +17,7 @@ from datetime import date, datetime
 from hashlib import sha256
 from io import BytesIO
 import re
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
@@ -29,6 +30,7 @@ from ..common import endpoints, fetch, links, paced, parse_html
 SOURCE = "world_bank"
 REQUEST_INTERVAL = 2  # seconds between requests
 MAX_BYTES = 1_000_000  # the four spreadsheets so far have under 36,000
+MAX_UNPACKED = 10_000_000  # a spreadsheet is a zip file, and a small one can unpack to more than the server's memory
 MAX_ROWS = 300  # and 95 rows
 FILE = re.compile(r"https://thedocs\.worldbank\.org/en/doc/[0-9a-f]{32}-[0-9]{10}/related/"
                   r"CMO-(April|October)-(20[0-9]{2})-Forecasts\.(?:pdf|xlsx)")
@@ -54,11 +56,16 @@ def edition_of(url):
 
 def newest_file(page, url):
     """The newest edition's spreadsheet, by the forecasts file the page links."""
-    found = {link["url"] for link in links(parse_html(page), url) if FILE.fullmatch(link["url"])}
+    if len(page) > MAX_BYTES:
+        raise ValueError(f"The World Bank's commodity markets page is {len(page):,} bytes, over {MAX_BYTES:,}.")
+    found = {re.sub(r"\.pdf$", ".xlsx", link["url"]) for link in links(parse_html(page), url) if FILE.fullmatch(link["url"])}
     if not found:
         raise ValueError("The World Bank's commodity markets page links no file of price forecasts.")
-    newest = max(found, key=lambda each: edition_of(each)[0])
-    return re.sub(r"\.pdf$", ".xlsx", newest)
+    edition = max(edition_of(each) for each in found)
+    newest = sorted(each for each in found if edition_of(each) == edition)
+    if len(newest) > 1:  # nothing says which of them is right
+        raise ValueError(f"The World Bank's page links {len(newest)} files for the {edition[1]} edition: {', '.join(newest)}")
+    return newest[0]
 
 
 def parse(raw, url):
@@ -67,6 +74,9 @@ def parse(raw, url):
     if len(raw) > MAX_BYTES:
         raise ValueError(f"The World Bank's {name} spreadsheet is {len(raw):,} bytes, over {MAX_BYTES:,}.")
     try:
+        with ZipFile(BytesIO(raw)) as packed:
+            if (size := sum(each.file_size for each in packed.infolist())) > MAX_UNPACKED:
+                raise ValueError(f"it unpacks to {size:,} bytes, over {MAX_UNPACKED:,}")
         with closing(load_workbook(BytesIO(raw), read_only=True, data_only=True)) as book:
             sheet, = book.worksheets
             title, rows = sheet.title, [list(row) for row in sheet.iter_rows(max_row=MAX_ROWS, values_only=True)]
@@ -81,7 +91,8 @@ def _forecasts(rows, sheet, edition, common):
     # April's edition comes out late in the month, and could slip into the next.
     if not 0 <= (published.year * 12 + published.month) - (int(edition[:4]) * 12 + int(edition[5:])) <= 1:
         raise ValueError(f"it says it was released on {published}")
-    columns = _forecast_columns(_only([row for row in rows if row[0] == "Commodity"], "heading row"), edition)
+    n, heading = _only([(n, row) for n, row in enumerate(rows) if row[0] == "Commodity"], "heading row")
+    columns = _forecast_columns(heading, rows[n - 1], edition)
     figures = []
     for series, (label, unit) in ROWS.items():
         n, row = _only([(n, row) for n, row in enumerate(rows, 1)
@@ -97,9 +108,10 @@ def _forecasts(rows, sheet, edition, common):
     return figures
 
 
-def _forecast_columns(heading, edition):
-    """{column: year} of the prices forecast. The years after the unit are the prices; after a blank column the same
-    years come again, for percent changes and for the forecasts of the edition before."""
+def _forecast_columns(heading, above, edition):
+    """{column: year} of the prices forecast. The years after the unit are the prices, past ones first; after a blank
+    column the same years come again, for percent changes and for the forecasts of the edition before. Those groups have
+    a title in the row above, and no past year, so one that came first would be refused."""
     column = heading.index("Unit") + 1
     while heading[column] is None:
         column += 1
@@ -109,9 +121,11 @@ def _forecast_columns(heading, edition):
         column += 1
     if not all(re.fullmatch(r"20[0-9]{2}f?", year) for year in years.values()):
         raise ValueError(f"its first columns are headed {', '.join(years.values())}")
+    if titled := [above[column] for column in years if above[column] is not None]:
+        raise ValueError(f"its first columns are titled {titled[0]!r}, so they may not be this edition's prices")
     numbers = [int(year[:4]) for year in years.values()]
     ahead = {column: int(year[:4]) for column, year in years.items() if year.endswith("f")}
-    if numbers != list(range(numbers[0], numbers[0] + len(numbers))) or \
+    if numbers[0] >= int(edition[:4]) or numbers != list(range(numbers[0], numbers[0] + len(numbers))) or \
             list(ahead.values()) != list(range(int(edition[:4]), numbers[-1] + 1)):
         raise ValueError(f"its years are not this edition's: {', '.join(years.values())}")
     return ahead

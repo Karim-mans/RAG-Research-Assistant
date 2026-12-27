@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpyxl import load_workbook
 
@@ -32,6 +33,16 @@ def page(address=""):
     if real.count(LINKED) != 1:
         raise ValueError("The saved page does not link October 2026's forecasts once.")
     return real.replace(LINKED, address).encode()
+
+
+def swap_groups(sheet):
+    """Put the forecasts of the edition before first, under the same headings, and the edition's own last."""
+    for merged in [*sheet.merged_cells.ranges]:
+        sheet.unmerge_cells(str(merged))
+    for row in range(3, 95):
+        prices, earlier = ([sheet.cell(row, first + n).value for n in range(5)] for first in (9, 19))
+        for n in range(5):
+            sheet.cell(row, 9 + n).value, sheet.cell(row, 19 + n).value = earlier[n], prices[n]
 
 
 class WorldBank:
@@ -147,6 +158,14 @@ class WorldBankTest(unittest.TestCase):
         self.assertEqual(self.collect(date(2027, 1, 5)).observations, 0)
         self.assertEqual(self.collect(date(2027, 1, 6)).observations, 1)
 
+    def test_a_year_added_to_an_edition_already_saved_is_refused(self):
+        # It would count from October, when nobody could know it.
+        whole = self.site.pages[OCTOBER_26]
+        self.site.edit(OCTOBER_26, lambda sheet: sheet.__setitem__("M4", None))
+        self.collect()
+        self.site.pages[OCTOBER_26] = whole
+        self.refused("WB_BRENT for 2028 in the 2026-10 edition of world_bank was not there when the edition was saved")
+
     def test_a_changed_spreadsheet_is_refused_and_the_saved_figures_stay(self):
         self.collect()
         good = self.site.pages[OCTOBER_26]
@@ -161,6 +180,8 @@ class WorldBankTest(unittest.TestCase):
             "not this edition's: 2024, 2025, 2026, 2027f": lambda sheet: sheet.__setitem__("K4", 2026),
             "2028 in the 2026-10 edition of world_bank was saved before": lambda sheet: sheet.__setitem__("M4", None),
             "headed 2024, 2025, Q3 2026": lambda sheet: sheet.__setitem__("K4", "Q3 2026"),
+            r"titled 'April 2026 forecasts \(indexes\)'": swap_groups,
+            "not this edition's: 2026f, 2027f": lambda sheet: (swap_groups(sheet), sheet.__setitem__("I3", None)),
             "0 of its heading row": lambda sheet: sheet.__setitem__("A4", "Prices"),
             "0 of its release day": lambda sheet: sheet.__setitem__("T1", None),
             "released on 2026-06-28": lambda sheet: sheet.__setitem__("T1", "Released: June 28, 2026"),
@@ -175,6 +196,14 @@ class WorldBankTest(unittest.TestCase):
         self.refused("October 2026 spreadsheet cannot be read")
         self.site.pages[OCTOBER_26] = b"x" * (world_bank.MAX_BYTES + 1)
         self.refused("1,000,001 bytes, over 1,000,000")
+        packed = io.BytesIO()
+        with ZipFile(packed, "w", ZIP_DEFLATED) as file:
+            file.writestr("xl/sharedStrings.xml", b" " * (world_bank.MAX_UNPACKED + 1))
+        self.assertLess(len(packed.getvalue()), 100_000)
+        self.site.pages[OCTOBER_26] = packed.getvalue()
+        self.refused("unpacks to 10,000,001 bytes, over 10,000,000")
+        self.site.pages[PAGE] += b" " * world_bank.MAX_BYTES
+        self.refused("page is 1,0")
 
     def test_a_page_without_the_link_or_with_an_older_edition_fails_the_source(self):
         self.collect()
@@ -184,6 +213,8 @@ class WorldBankTest(unittest.TestCase):
         self.refused("links no file of price forecasts")
         self.site.pages[PAGE] = page(APRIL_26)
         self.refused("April 2026 edition, older than one saved before")
+        self.site.pages[PAGE] = page(LINKED) + page(LINKED.replace("2ac4", "0000"))
+        self.refused("links 2 files for the October 2026 edition")
 
     def test_an_edition_that_is_overdue_is_noted_once_its_next_month_is_over(self):
         self.assertEqual(self.collect().notes, [])
@@ -194,12 +225,13 @@ class WorldBankTest(unittest.TestCase):
         self.assertEqual(self.collect(date(2027, 6, 2)).notes, [])
 
     def test_the_dry_run_lists_every_file_and_figure_and_saves_nothing(self):
-        with redirect_stdout(io.StringIO()) as output:
+        with redirect_stdout(io.StringIO()) as output, patch.object(store, "save") as save, \
+                patch("sqlite3.connect") as connect:
             world_bank.dry_run(self.site)
         for line in (f"{len(self.site.pages[APRIL_25]):,} bytes  {APRIL_25}", "WB_BRENT 2027 = 79 (Forecast vs CMO!L27)",
                      "published 2026-10-28; 6 figures"):
             self.assertIn(line, output.getvalue())
-        self.assertFalse(self.archive.exists())
+        self.assertEqual((save.call_count, connect.call_count), (0, 0))
 
 
 if __name__ == "__main__":

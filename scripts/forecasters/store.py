@@ -30,7 +30,8 @@ def check(figures):
 
 def save(db, figures):
     """Save the figures of whole editions, all or none, and return how many are new or corrected. An edition that lacks
-    a year it gave before is refused: the saved figures stay."""
+    a year it gave before, or gives one it did not, is refused: the saved figures stay. A year added later would count
+    from the edition's publication, when nobody could know it."""
     check(figures)
     held = {}  # the newest copy of each figure
     for row in db.execute(f"SELECT {', '.join(COLUMNS)} FROM forecaster_figures ORDER BY copy"):
@@ -40,6 +41,9 @@ def save(db, figures):
     editions = {key[:3] for key in read}
     if lost := sorted(key for key in held.keys() - read.keys() if key[:3] in editions):
         raise ValueError(f"{_named(lost[0])} was saved before and is no longer there. The saved figures stay.")
+    known = {key[:3] for key in held}
+    if added := sorted(key for key in read.keys() - held.keys() if key[:3] in known):
+        raise ValueError(f"{_named(added[0])} was not there when the edition was saved. The saved figures stay.")
     now, today, rows = datetime.now(timezone.utc).isoformat(), _today().isoformat(), []
     for key, figure in read.items():
         copy, available_from = 1, figure["published_on"]

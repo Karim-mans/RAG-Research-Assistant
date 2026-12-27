@@ -6,7 +6,7 @@ from itertools import groupby
 
 from scripts.forecasts.changes import yearly_figures
 from scripts.forecasts.file_format import dump
-from scripts.forecasts.steo import NAMES, one_per_edition, registered_workbooks, reissued_editions
+from scripts.forecasts.steo import NAMES, one_per_edition, reissued_editions, steo_workbooks
 
 from .file_format import FILE, FORMAT, problems
 from .registry import FORECASTERS, PRICES
@@ -72,7 +72,12 @@ def _editions(rows):
 def _outlook(db):
     """{series: its editions, and the real price of each year} of EIA's outlook, from the yearly averages the Explorer
     shows. A year with all twelve months recorded is what happened, so it is a real price and no forecast."""
-    workbooks = {w["edition"]: w for w in one_per_edition(registered_workbooks(db))}
+    workbooks = {w["edition"]: w for w in one_per_edition(steo_workbooks(db))}
+    # The values are rebuilt whole or not at all, so after a workbook that could not be read they are still those of the
+    # workbooks before it: older than the days and links here would say.
+    read = set(db.execute("SELECT DISTINCT edition, snapshot_id FROM forecast_values"))
+    if read != {(edition, workbook["snapshot_id"]) for edition, workbook in workbooks.items()}:
+        raise ValueError("the saved values of EIA's outlook are not those of the workbooks the archive holds")
     reissued = reissued_editions(db)
     series = {price.outcome for price in PRICES}
     found = {each: {"editions": [], "real": []} for each in series}

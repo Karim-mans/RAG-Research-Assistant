@@ -11,8 +11,8 @@ A page whose Table 1 is not as expected is reported and nothing of it is kept: n
 meeting read before from an earlier copy keeps those figures. The rows are written again from every held page each time,
 so a later copy of a page replaces the earlier, and only when they differ from what is saved.
 
-The nightly run does this after collecting the Fed's pages, once `fed_projections` is no longer paused
-(scripts/daily/run.py). By hand, the command first shows what it would keep and saves nothing:
+The nightly run does this after collecting the Fed's pages, as the source `fed_projections` (scripts/daily/run.py).
+By hand, the command first shows what it would keep and saves nothing:
 
     python -m scripts.economy.fed_projections data/eia.sqlite3          # dry run, read-only
     python -m scripts.economy.fed_projections data/eia.sqlite3 --save   # write the rows
