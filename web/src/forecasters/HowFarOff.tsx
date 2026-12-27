@@ -66,8 +66,8 @@ export function HowFarOff({ price, year }: { price: ForecasterPrice; year: strin
             )}
             {scoring.scores.some((s) => s.forecaster.series_id === WORLD_BANK_BRENT) && (
               <li>
-                The World Bank forecasts the price of front-month Brent futures, while the real price here is EIA’s Brent spot
-                price, so the two are not quite the same price.
+                The World Bank says, since its October 2026 edition, that its Brent forecast is of front-month futures
+                prices, while the real price here is EIA’s Brent spot price, so the two are not quite the same price.
               </li>
             )}
             {scoring.notBefore.length > 0 && (

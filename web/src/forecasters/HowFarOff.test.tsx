@@ -43,7 +43,7 @@ test("the scores say which forecast is used, that the days differ, and name no o
   expect(scores.textContent).not.toMatch(/most accurate|best|winner|closest/i);
 });
 
-const MISMATCH = "The World Bank forecasts the price of front-month Brent futures, while the real price here is EIA’s Brent spot price, so the two are not quite the same price.";
+const MISMATCH = "The World Bank says, since its October 2026 edition, that its Brent forecast is of front-month futures prices, while the real price here is EIA’s Brent spot price, so the two are not quite the same price.";
 
 test("beside Brent's scores, the World Bank's futures price is told apart from the spot price; not for gas", async () => {
   const brent = await open("/forecasts/compare?price=brent&year=2026");
