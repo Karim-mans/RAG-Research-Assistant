@@ -640,7 +640,7 @@
           "format": "HTML",
           "url": "https://www.worldbank.org/en/research/commodity-markets",
           "authentication": "No key",
-          "verification": "Links the October 2026 price forecasts as a PDF, seen through a page reader (2026-12-27); not yet read by the collector",
+          "verification": "Direct GET 200, 56 KB, links the October 2026 price forecasts as a PDF (2026-12-27)",
           "usage": "One request a run, for the address of the newest edition's price forecasts. Its spreadsheet has the same address, ending in .xlsx."
         },
         {

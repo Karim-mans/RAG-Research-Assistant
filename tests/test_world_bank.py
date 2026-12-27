@@ -2,7 +2,7 @@
 and the saved figures stay, and a corrected figure is saved beside the first.
 
 tests/fixtures/collectors/world_bank/ holds the spreadsheets of all four editions since April 2025 as downloaded on
-2026-12-27. The page that links the newest is cut down to its links of 2026-12-26.
+2026-12-27, and page.html every link of the page that leads to the newest, as it was that day.
 """
 
 from contextlib import closing, redirect_stdout
@@ -23,19 +23,22 @@ from scripts.ingestion.collectors import world_bank
 SAMPLES = Path(__file__).parent / "fixtures" / "collectors" / "world_bank"
 PAGE = "https://www.worldbank.org/en/research/commodity-markets"
 APRIL_25, OCTOBER_25, APRIL_26, OCTOBER_26 = world_bank.EARLIER
-PINK_SHEET = "https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/"
+LINKED = OCTOBER_26.replace(".xlsx", ".pdf")
 
 
-def page(*addresses):
-    listed = (PINK_SHEET + "CMO-Pink-Sheet-December-2026.pdf", PINK_SHEET + "CMO-Historical-Data-Annual.xlsx", *addresses)
-    return "".join(f'<p><a href="{address}">Price forecasts</a></p>' for address in listed).encode()
+def page(address=""):
+    """The World Bank's page with this address as its link to the price forecasts."""
+    real = (SAMPLES / "page.html").read_text()
+    if real.count(LINKED) != 1:
+        raise ValueError("The saved page does not link October 2026's forecasts once.")
+    return real.replace(LINKED, address).encode()
 
 
 class WorldBank:
     """The page and the spreadsheets; anything else asked for is an error."""
 
     def __init__(self):
-        self.pages = {PAGE: page(OCTOBER_26.replace(".xlsx", ".pdf")),
+        self.pages = {PAGE: page(LINKED),
                       **{url: (SAMPLES / url.rsplit("/", 1)[1]).read_bytes() for url in world_bank.EARLIER}}
         self.requested = []
 
