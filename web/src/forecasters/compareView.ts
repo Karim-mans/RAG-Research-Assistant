@@ -1,6 +1,6 @@
 // The Compare forecasters view's address, /forecasts/compare?price=brent&year=2026&hide=WB_BRENT, so a visitor can share
 // exactly what they see. `hide` names the forecasters' series whose lines are off. `date` is the summary's chosen date:
-// start, 3m or 6m (summary.ts), and absent for the latest.
+// start, 3m or 6m (summaryFigures.ts), and absent for the latest.
 
 export interface CompareView {
   price: string | null;

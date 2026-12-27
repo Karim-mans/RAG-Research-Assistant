@@ -11,7 +11,7 @@ import { wellFormed } from "./wellFormed";
 import { notShown, useNotices } from "../forecast/notices";
 import { changeText, either, linesFor, missing, offered, readLate, openingYear, pointFacts, pointId, yearsOf, type Line, type LinePoint } from "./compare";
 import { Summary } from "./Summary";
-import { chosenDate, todayOf } from "./summary";
+import { chosenDate, todayOf } from "./summaryFigures";
 import { compareAddress, COMPARE_PATH, readCompareView, type CompareView } from "./compareView";
 import type { ForecasterPrice, ForecastersFile } from "./types";
 import type { SeriesNotice } from "../forecast/notices";
