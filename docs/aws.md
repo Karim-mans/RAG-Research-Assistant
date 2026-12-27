@@ -128,7 +128,7 @@ The server has room for only one copy of the API, so a deploy replaces the runni
 
 To roll back, open the `Deploy` workflow on GitHub, choose **Run workflow** and pick `rollback`: the server goes back to the images that ran before the last deploy. Running rollback again undoes it. From the Mac, `deploy/aws/site.sh rollback` does the same, and `deploy/aws/site.sh deploy` deploys the checked-out commit.
 
-**Rolling back past an archive upgrade.** A rollback changes the images, not the archive. A release that only knows schema version 7 keeps the site up on an archive at version 8, but its nightly run refuses that archive. So before going back to such a release, take the archive back to version 7 with the newer release's code ([command](ingestion.md#take-back-the-yearly-forecasts-table)), with a backup made and no nightly run under way. That release also does not know EIA's price index series (`CICPIUS`): if it is [switched off](forecast-files.md#permissions-and-the-off-switch), EIA's report text, withheld because of it, is published again after the rollback.
+**Rolling back past an archive upgrade.** Version 9 is the newest; [take it back](#taking-the-archive-back-from-version-9-on-the-server) first, before a release that only knows version 8 or 7. A rollback changes the images, not the archive. A release that only knows schema version 7 keeps the site up on an archive at version 8, but its nightly run refuses that archive. So before going back to such a release, take the archive back to version 7 with the newer release's code ([command](ingestion.md#take-back-the-yearly-forecasts-table)), with a backup made and no nightly run under way. That release also does not know EIA's price index series (`CICPIUS`): if it is [switched off](forecast-files.md#permissions-and-the-off-switch), EIA's report text, withheld because of it, is published again after the rollback.
 
 Once a new publisher's documents are in the index, a release from before that publisher was allowed in the public index refuses to start on it, so going back that far means first rolling the index back to a bundle without them ([below](#switching-the-live-index)).
 
@@ -383,6 +383,10 @@ The bucket holds the archive's nightly copies and visitors' runs for 7 days, but
 5. Run `deploy/aws/site.sh daily-run 1.00 allow-growth`: everything newer than the Mac's vector store is embedded again, which costs money and can pass the nightly limits. If the server was replaced too, switch the nightly run on again with `deploy/aws/site.sh daily-on`.
 
 These steps for a lost disk have not been rehearsed on the server.
+
+### Taking the archive back from version 9 on the server
+
+Version 9 adds the `forecaster_figures` table ([ingestion](ingestion.md#take-back-the-forecaster-figures-table)). Before going back to images from before it, follow the steps for version 8 below with two changes: name the copy `eia-at-version-9.sqlite3`, and use `revert_forecaster_figures` in the command. It refuses an archive at any version but 9 and changes nothing then. To go back further, run the version 8 command after it. This has been tested on small archives only, not on the server or on a copy of the live archive.
 
 ### Taking the archive back from version 8 on the server
 

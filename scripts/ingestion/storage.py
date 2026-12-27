@@ -109,6 +109,22 @@ YEARLY_FORECASTS_SQL = """CREATE TABLE IF NOT EXISTS yearly_forecasts (
     url TEXT NOT NULL, sha256 TEXT NOT NULL, locator TEXT NOT NULL, retrieved_at TEXT NOT NULL,
     PRIMARY KEY(source_id, series_id, edition, target_period, statistic))"""
 
+# What one publisher, or the average of a survey, expects a price to be on average in a calendar year: for the Compare
+# forecasters view (scripts/forecasters). A row is never changed: a corrected figure is a further copy beside the first.
+# `published_on` is the edition's own publication day. `available_from` is the day the figure could first be known:
+# the publication for copy 1, the day of collection for a later one. `contributors` is how many a survey's average is of.
+FORECASTER_FIGURES_SQL = """CREATE TABLE IF NOT EXISTS forecaster_figures (
+    source_id TEXT NOT NULL, series_id TEXT NOT NULL,
+    edition TEXT NOT NULL CHECK (edition GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'), edition_name TEXT NOT NULL,
+    target_year TEXT NOT NULL CHECK (target_year GLOB '[0-9][0-9][0-9][0-9]'),
+    copy INTEGER NOT NULL CHECK (typeof(copy) = 'integer' AND copy >= 1),
+    value REAL NOT NULL CHECK (typeof(value) = 'real'),
+    contributors INTEGER CHECK (contributors IS NULL OR typeof(contributors) = 'integer'),
+    published_on TEXT NOT NULL CHECK (published_on GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'),
+    available_from TEXT NOT NULL CHECK (available_from GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'),
+    url TEXT NOT NULL, sha256 TEXT NOT NULL, locator TEXT NOT NULL, retrieved_at TEXT NOT NULL,
+    PRIMARY KEY(source_id, series_id, edition, target_year, copy))"""
+
 
 def store_article(db, document, raw, *, retrieved_at=None, unrevised=()):
     """Save a snapshot unless it matches the latest one of its document; True if saved. Fields in `unrevised` are
@@ -316,7 +332,8 @@ def _add_yearly_forecasts(db):
 
 def revert_yearly_forecasts(db):
     """The way back from the version that added yearly_forecasts (8) to the one before, for code that only knows that
-    one. The collected forecasts are lost; nothing else changes."""
+    one. The collected forecasts are lost; nothing else changes. An archive at version 9 goes back through
+    revert_forecaster_figures first."""
     with db:
         db.execute("BEGIN IMMEDIATE")
         before = MIGRATIONS.index(_add_yearly_forecasts)
@@ -330,8 +347,29 @@ def revert_yearly_forecasts(db):
           "hmt_forecasts can collect them again for free.")
 
 
+def _add_forecaster_figures(db):
+    """Version 9: several forecasters' yearly prices, for the Compare forecasters view. The table arrives empty."""
+    db.execute(FORECASTER_FIGURES_SQL)
+    return 0
+
+
+def revert_forecaster_figures(db):
+    """The way back from version 9 to 8, for code that only knows version 8. The collected figures are lost; nothing
+    else changes."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if (version := schema_version(db)) != 9:
+            raise ValueError(f"The archive is at schema version {version}, not 9: forecaster_figures cannot be taken back")
+        lost = db.execute("SELECT count(*) FROM forecaster_figures").fetchone()[0]
+        db.execute("DROP TABLE forecaster_figures")
+        db.execute("PRAGMA user_version = 8")
+    print(f"The archive is back at schema version 8. Dropped forecaster_figures with {lost:,} collected figures. They can "
+          "be collected again for free, but a corrected figure's first copy cannot.")
+
+
 MIGRATIONS = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
-              _add_forecast_tables, _add_observation_versions, _add_yearly_forecasts)
+              _add_forecast_tables, _add_observation_versions, _add_yearly_forecasts,
+              _add_forecaster_figures)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

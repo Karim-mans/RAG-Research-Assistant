@@ -12,10 +12,15 @@ from unittest.mock import patch
 from scripts.ingestion import storage
 from scripts.ingestion.evidence import prepare_files
 from scripts.ingestion.storage import (MIGRATIONS, SCHEMA_VERSION, SOURCE_ASSETS_SQL, _add_document_summaries,
-                                       _add_forecast_tables, _add_observation_versions, _add_pdf_table_pages,
-                                       _add_refresh_state, _add_yearly_forecasts, _migrate_assets, _upgrade_snapshots,
-                                       prepare_database, revert_observation_versions, revert_yearly_forecasts,
+                                       _add_forecast_tables, _add_forecaster_figures, _add_observation_versions,
+                                       _add_pdf_table_pages, _add_refresh_state, _add_yearly_forecasts, _migrate_assets, _upgrade_snapshots,
+                                       prepare_database, revert_forecaster_figures,
+                                       revert_observation_versions, revert_yearly_forecasts,
                                        schema_version)
+
+FIGURE = f"INSERT INTO forecaster_figures VALUES ({', '.join('?' * 14)})"
+FIGURE_ROW = ("world_bank", "WB_BRENT", "2026-10", "October 2026", "2027", 1, 79.0, None, "2026-10-28", "2026-10-28",
+              "https://example.org", "aa", "Forecast!L27", "2026-10-28T03:40:00+00:00")
 
 
 class AssetMigrationTests(unittest.TestCase):
@@ -120,7 +125,7 @@ class SchemaTests(unittest.TestCase):
             prepare_database(db)
             self.assertEqual(self.objects(db), [
                 ("index", "snapshots_by_document"), ("index", "snapshots_by_url"), ("table", "document_summaries"),
-                ("table", "forecast_values"), ("table", "latest_observations"),
+                ("table", "forecast_values"), ("table", "forecaster_figures"), ("table", "latest_observations"),
                 ("table", "observation_versions"), ("table", "pdf_table_pages"), ("table", "snapshots"),
                 ("table", "source_assets"), ("table", "source_refresh_state"),
                 ("table", "yearly_forecasts"), ("view", "document_metadata")])
@@ -134,6 +139,7 @@ class SchemaTests(unittest.TestCase):
                 db.execute("DROP TABLE latest_observations")
                 db.execute("DROP TABLE observation_versions")
                 db.execute("DROP TABLE yearly_forecasts")
+                db.execute("DROP TABLE forecaster_figures")
                 db.execute("PRAGMA user_version = 5")
                 db.execute("INSERT INTO snapshots VALUES (1,'url','stamp','hash','{}',x'00')")
                 db.execute("INSERT INTO source_assets VALUES ('bls','pdf','url','digest','path','stamp','{}')")
@@ -145,7 +151,8 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(self.objects(db), sorted(before + [("table", "forecast_values"),
                                                                 ("table", "latest_observations"),
                                                                 ("table", "observation_versions"),
-                                                                ("table", "yearly_forecasts")]))
+                                                                ("table", "yearly_forecasts"),
+                                                                ("table", "forecaster_figures")]))
             self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
                               for table in ("snapshots", "source_assets", "document_summaries")], rows)
             self.assertEqual(db.execute("SELECT count(*) FROM forecast_values").fetchone()[0], 0)
@@ -158,7 +165,8 @@ class SchemaTests(unittest.TestCase):
             started = datetime.now(timezone.utc).isoformat()
             self.assertEqual(prepare_database(db), 0)
             self.assertEqual(self.objects(db), sorted(before + [("table", "observation_versions"),
-                                                                ("table", "yearly_forecasts")]))
+                                                                ("table", "yearly_forecasts"),
+                                                                ("table", "forecaster_figures")]))
             self.assertEqual(self.rows(db), rows)
             versions = db.execute("SELECT series_id, observed_on, frequency, value, request, first_seen "
                                   "FROM observation_versions ORDER BY observed_on").fetchall()
@@ -171,7 +179,8 @@ class SchemaTests(unittest.TestCase):
             self.version_six(db)
             before, rows = self.objects(db), self.rows(db)
             prepare_database(db)
-            self.take_back(db)  # the newest version first
+            self.take_back_figures(db)  # the newest version first
+            self.take_back(db)
             revert_observation_versions(db)
             self.assertEqual((self.objects(db), self.rows(db)), (before, rows))
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
@@ -183,7 +192,7 @@ class SchemaTests(unittest.TestCase):
     def test_taking_observation_versions_back_refuses_a_version_eight_archive_and_changes_nothing(self):
         with closing(sqlite3.connect(":memory:")) as db:
             self.version_six(db)
-            prepare_database(db)
+            self.prepare_version_eight(db)
             self.collect_yearly_forecasts(db)
             before = self.contents(db)
             with self.assertRaisesRegex(ValueError, "version 8, not 7"):
@@ -208,7 +217,7 @@ class SchemaTests(unittest.TestCase):
             versions = "SELECT * FROM observation_versions ORDER BY first_seen"
             before, rows, kept = self.objects(db), self.rows(db), db.execute(versions).fetchall()
             self.assertEqual(schema_version(db), 7)
-            prepare_database(db)
+            self.prepare_version_eight(db)
             self.assertEqual(schema_version(db), 8)
             self.assertEqual(self.objects(db), sorted(before + [("table", "yearly_forecasts")]))
             self.assertEqual((self.rows(db), db.execute(versions).fetchall()), (rows, kept))
@@ -218,6 +227,7 @@ class SchemaTests(unittest.TestCase):
         """An archive as it was before versions of a figure were kept, with a row in every kind of table."""
         prepare_database(db)
         with db:
+            db.execute("DROP TABLE forecaster_figures")
             db.execute("DROP TABLE yearly_forecasts")
             db.execute("DROP TABLE observation_versions")
             db.execute("PRAGMA user_version = 6")
@@ -234,7 +244,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_the_archive_before_yearly_forecasts_gains_only_their_table(self):
         with closing(sqlite3.connect(":memory:")) as db:
-            prepare_database(db)
+            self.prepare_version_eight(db)
             with db:
                 db.execute("DROP TABLE yearly_forecasts")
                 db.execute(f"PRAGMA user_version = {MIGRATIONS.index(_add_yearly_forecasts)}")
@@ -243,7 +253,7 @@ class SchemaTests(unittest.TestCase):
                            "('NGHHUUS','2026-11','2026-12',3.4,'forecast',1,'nov26_base.xlsx','2tab','D40')")
             before = self.objects(db)
             rows = [db.execute(f"SELECT * FROM {table}").fetchall() for table in ("snapshots", "forecast_values")]
-            prepare_database(db)
+            self.prepare_version_eight(db)
             self.assertEqual(self.objects(db), sorted(before + [("table", "yearly_forecasts")]))
             self.assertEqual([db.execute(f"SELECT * FROM {table}").fetchall()
                               for table in ("snapshots", "forecast_values")], rows)
@@ -252,19 +262,19 @@ class SchemaTests(unittest.TestCase):
     def test_the_way_back_from_yearly_forecasts_leaves_the_rest_and_can_be_upgraded_again(self):
         with closing(sqlite3.connect(":memory:")) as db:
             before = self.before_yearly_forecasts(db)
-            prepare_database(db)
+            self.prepare_version_eight(db)
             upgraded = self.contents(db)
             self.collect_yearly_forecasts(db)
             self.assertIn("2 collected forecasts", self.take_back(db))
             self.assertEqual(self.contents(db), before)
-            prepare_database(db)
+            self.prepare_version_eight(db)
             self.assertEqual(self.contents(db), upgraded)
 
     def test_the_way_back_refuses_any_other_version_and_changes_nothing(self):
         after = MIGRATIONS.index(_add_yearly_forecasts) + 1
         for version in (0, after - 1, after + 1):
             with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as db:
-                prepare_database(db)
+                self.prepare_version_eight(db)
                 self.collect_yearly_forecasts(db)
                 db.execute(f"PRAGMA user_version = {version}")
                 before = self.contents(db)
@@ -278,7 +288,7 @@ class SchemaTests(unittest.TestCase):
             return sqlite3.SQLITE_DENY if setting else sqlite3.SQLITE_OK
 
         with closing(sqlite3.connect(":memory:")) as db:
-            prepare_database(db)
+            self.prepare_version_eight(db)
             self.collect_yearly_forecasts(db)
             before = self.contents(db)
             db.set_authorizer(refuse_a_new_version)  # the table is gone by the time the version is set
@@ -288,16 +298,61 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(self.contents(db), before)
 
     def test_the_way_back_follows_its_migration_to_a_later_version(self):
-        moved = (*MIGRATIONS[:-1], lambda db: 0, _add_yearly_forecasts)
+        moved = (*MIGRATIONS[:MIGRATIONS.index(_add_yearly_forecasts)], lambda db: 0, _add_yearly_forecasts)
         with (patch.object(storage, "MIGRATIONS", moved), patch.object(storage, "SCHEMA_VERSION", len(moved)),
               closing(sqlite3.connect(":memory:")) as db):
             prepare_database(db)
             self.take_back(db)
             self.assertEqual(schema_version(db), len(moved) - 1)
 
+    def test_version_eight_archive_gains_only_forecaster_figures_and_can_go_back(self):
+        # Written out, not read from MIGRATIONS, for the reason given above for version 7.
+        to_eight = (_upgrade_snapshots, _migrate_assets, _add_refresh_state, _add_pdf_table_pages, _add_document_summaries,
+                    _add_forecast_tables, _add_observation_versions, _add_yearly_forecasts)
+        self.assertEqual(MIGRATIONS[:9], (*to_eight, _add_forecaster_figures))
+        with closing(sqlite3.connect(":memory:")) as db:
+            self.before_yearly_forecasts(db)
+            self.prepare_version_eight(db)
+            self.collect_yearly_forecasts(db)
+            objects, before = self.objects(db), self.contents(db)
+            prepare_database(db)
+            self.assertEqual((schema_version(db), self.objects(db)), (9, sorted([*objects, ("table", "forecaster_figures")])))
+            self.assertEqual(db.execute("SELECT count(*) FROM forecaster_figures").fetchone()[0], 0)
+            with self.assertRaisesRegex(ValueError, "version 9, not 8"):
+                self.take_back(db)
+            with db:
+                db.execute(FIGURE, FIGURE_ROW)
+            self.assertIn("with 1 collected figures", self.take_back_figures(db))
+            self.assertEqual(self.contents(db), before)
+            with self.assertRaisesRegex(ValueError, "version 8, not 9"):
+                self.take_back_figures(db)
+            self.assertEqual(self.contents(db), before)
+
+    def test_forecaster_figures_refuse_a_malformed_row(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            prepare_database(db)
+            db.execute(FIGURE, FIGURE_ROW)
+            for column, wrong in ((2, "October 2026"), (4, "2027-Q4"), (5, 0), (6, "n/a"), (7, 41.5), (8, "October 2026"),
+                                  (9, "2026-10")):
+                row = [*FIGURE_ROW]
+                row[5] = 2  # a second copy, so only the fault refuses it
+                row[column] = wrong
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(sqlite3.IntegrityError, "CHECK"):
+                    db.execute(FIGURE, row)
+
+    def prepare_version_eight(self, db):
+        """What the code from before forecaster figures did."""
+        with patch.object(storage, "MIGRATIONS", MIGRATIONS[:8]), patch.object(storage, "SCHEMA_VERSION", 8):
+            prepare_database(db)
+
+    def take_back_figures(self, db):
+        with redirect_stdout(StringIO()) as output:
+            revert_forecaster_figures(db)
+        return output.getvalue()
+
     def before_yearly_forecasts(self, db):
         """An archive as it was before yearly forecasts, with a row in every table. Returns its contents."""
-        prepare_database(db)
+        self.prepare_version_eight(db)
         with db:
             db.execute("DROP TABLE yearly_forecasts")
             db.execute(f"PRAGMA user_version = {MIGRATIONS.index(_add_yearly_forecasts)}")

@@ -164,7 +164,17 @@ To take an archive back from version 8 to 7, for a release that only knows versi
 uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
 ```
 
-It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+It refuses an archive at any version but 8; one at version 9 must have [`forecaster_figures` taken back](#take-back-the-forecaster-figures-table) first. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+
+### Take back the forecaster figures table
+
+Version 9 adds `forecaster_figures`, which holds what several forecasters expected Brent and US gas to cost ([the published file](forecast-files.md#the-compare-forecasters-file-forecastersjson)). To take an archive back from version 9 to 8, for a release that only knows version 8, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else, and prints how many figures were lost. They can be collected again for free, except a figure its publisher has since corrected: its first copy exists only here. Back the archive up first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_forecaster_figures as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
+```
+
+It refuses an archive at any version but 9.
 
 ## The Federal Reserve's projections
 
