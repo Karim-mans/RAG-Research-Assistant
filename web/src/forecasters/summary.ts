@@ -23,9 +23,11 @@ export function standingsAt(price: ForecasterPrice, year: string, day: string) {
   const standings: Standing[] = [];
   const leftOut: LeftOut[] = [];
   for (const forecaster of price.forecasters) {
-    const newest = forecaster.editions.filter((e) => e.published_on <= day)
-      .sort((a, b) => a.published_on.localeCompare(b.published_on)).at(-1) ?? null;
     const points = lines.find((line) => line.forecaster === forecaster)?.points ?? [];
+    // An edition whose figures could first be known after the day (a re-issue's kept copy) was not yet out on it.
+    const newest = forecaster.editions.filter((e) => e.published_on <= day
+      && !(e.figures.some((f) => f.year === year) && e.figures.every((f) => f.year !== year || f.available_from > day)))
+      .sort((a, b) => a.published_on.localeCompare(b.published_on)).at(-1) ?? null;
     const point = points.filter((p) => p.edition === newest && p.day <= day).at(-1);
     if (point) standings.push({ forecaster, point });
     else leftOut.push({ forecaster, newest });

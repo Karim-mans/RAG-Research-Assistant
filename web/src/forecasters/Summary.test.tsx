@@ -208,3 +208,14 @@ test("a forecaster taken off the site is in no number of the summary", async () 
   expect(summary).toHaveTextContent("2 forecasters counted: EIA and Australia.");
   expect(summary).not.toHaveTextContent("World Bank");
 });
+
+test("an edition whose figure was not yet known on the chosen date gives way to the edition before", async () => {
+  const file = structuredClone(sample) as ForecastersFile;
+  const december = file.prices[0].forecasters.find((f) => f.series_id === "BREPUUS")!.editions.find((e) => e.edition === "2026-12")!;
+  // Its kept copy could first be known after the visitor's today, as a re-issued edition's can be.
+  for (const figure of december.figures) figure.available_from = "2026-12-30";
+  const summary = await open("/forecasts/compare?price=brent&year=2026", file);
+  expect(cells(row(summary, "EIA"))).toEqual(
+    ["$94.85", "November 2026", "9 November 2026", "48 days", "Up $0.96 from the October 2026 edition"]);
+  expect(summary).not.toHaveTextContent("EIA is left out");
+});
