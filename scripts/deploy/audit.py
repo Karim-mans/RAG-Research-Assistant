@@ -39,7 +39,7 @@ from scripts.sources.permissions import permissions
 from scripts.sources.registry import REGISTRY, public_publishers, sources
 
 from . import bundle
-from .permitted import ECONOMY, EVENT_FIELDS, NOTICES, may_quote
+from .permitted import ECONOMY, EVENT_FIELDS, FORECASTERS, NOTICES, may_quote
 from .publish import DATES, FORECASTS, HEADLINES, NEWS, POINTER, STATUS
 
 PAUSED = "paused"  # left by deploy/aws/server/daily.sh while the run has stopped the API
@@ -51,6 +51,7 @@ FEATURES = {
                           "name_pattern": REPORT},
     "Latest changes": {"names": {"cards.json", "documents.json", NEWS}},
     "Economy pages": {"names": set(ECONOMY)},
+    "Compare forecasters": {"names": {FORECASTERS}},
     "Forecast replay events": {"names": {EVENTS}},
     "Section dates and credits": {"names": {DATES, NOTICES}},
     "The pointer to the current publication": {"paths": {f"{FORECASTS}/{POINTER}"}},

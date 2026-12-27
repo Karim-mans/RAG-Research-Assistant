@@ -61,6 +61,7 @@ class SiteSourcesTests(ApiCase):
             "fed": ("no", ["figures"]),
             "ons": ("yes", ["figures"]),
             "hmt_forecasts": ("no", ["figures"]),
+            "world_bank": ("no", ["figures"]),
             "boe_database": ("no", ["figures"]),
             "bls": ("no", ["figures"]),
             "bea": ("no", ["figures"]),
@@ -110,6 +111,18 @@ class SiteSourcesTests(ApiCase):
         self.assertEqual(self.listed(client)["eia_news"]["search"], "yes")
         self.switch(["DPCERG", "DPCCRG"], off=False)
         self.assertEqual((self.listed(client)["bea"]["shown"], self.listed(client)["bea"]["not_shown"]), (["figures"], []))
+
+    def test_the_world_bank_is_listed_for_its_forecasts_and_names_the_one_switched_off(self):
+        self.add_figures()
+        client = self.client(FakeAssistant(), **self.settings)
+        self.switch(["WB_BRENT"], off=True)
+        bank = self.listed(client)["world_bank"]
+        self.assertEqual((bank["shown"], bank["not_shown"]), (["figures"], ["World Bank forecast of the Brent price"]))
+        self.switch(["WB_US_GAS"], off=True)
+        self.assertEqual(self.listed(client)["world_bank"]["shown"], [])
+        # Before its first collection the file holds EIA's figures alone.
+        (self.forecasts / "forecasters.json").unlink()
+        self.assertNotIn("world_bank", self.listed())
 
     def test_with_one_of_eias_series_off_its_text_is_not_searched_and_no_headline_is_shown(self):
         self.add_figures()
