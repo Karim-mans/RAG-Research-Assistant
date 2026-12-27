@@ -64,6 +64,10 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
         that date or an earlier one with no sign of a later edit; a version edited before it was collected is not known.
         An event whose availability is unknown is never shown as known at the time, only when looking back.
       </p>
+      <p className="replay-note">
+        Photographs come from US government agencies and are free to use. Some are older than the event, and their captions
+        say so. The appearance of US Department of Defense images does not imply or constitute its endorsement.
+      </p>
     </section>
   );
 }

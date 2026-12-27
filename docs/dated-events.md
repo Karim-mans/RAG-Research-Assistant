@@ -54,5 +54,5 @@ A marker opens a card on the chart (`EventCard.tsx`): the event's name and day, 
 
 - They tell only what was public when EIA's document reported the event, so every other document is dated no later than EIA's (`EventCard.test.tsx` checks it), and they never say that an event moved a price. The card gives no forecast from before or after the event.
 - An official document (OPEC, a government, the International Energy Agency) or the company's own comes before a news report.
-- A photograph needs no licence, is stored with the site, and its caption says what it really shows where that is not the event. An event without a fitting one has none.
+- A photograph needs no licence, is stored with the site, and its caption says what it really shows where that is not the event. An event without a fitting one has none. The files are in `web/src/replay/photos/`, cropped to 720 by 405 and otherwise unchanged; all come from US government agencies (NASA, the White House, the Energy Department and the armed forces). The Department of Defense asks for the line on endorsement under the event list.
 - While EIA's text may not be quoted, the sentences and the photograph are left out with the quote. An event approved without a note shows EIA's sentence on its card.

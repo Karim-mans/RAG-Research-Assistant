@@ -3,6 +3,15 @@
 // without a note shows EIA's own sentence instead. A note tells only what was public when EIA's document reported the event,
 // so that the replay never tells of something later, and it never says that the event moved a price.
 
+import b2TakeOff from "./photos/b2-take-off.webp";
+import bigHill from "./photos/big-hill.webp";
+import covePoint from "./photos/cove-point.webp";
+import oilReservePipes from "./photos/oil-reserve-pipes.webp";
+import rasLaffan from "./photos/ras-laffan.webp";
+import straitOfHormuz from "./photos/strait-of-hormuz.webp";
+import tomahawkLaunch from "./photos/tomahawk-launch.webp";
+import versaillesSigning from "./photos/versailles-signing.webp";
+
 /** A document the sentences rest on besides EIA's own. */
 export type Source = { name: string; url: string; published_on: string };
 /** A photograph that needs no licence, with what it really shows when that is not the event itself. */
@@ -40,6 +49,12 @@ export const EVENT_NOTES: Record<string, EventNote> = {
   "5b92c55abf": {
     text: "The United States joined the conflict between Israel and Iran with air strikes on Iran.",
     sources: [],
+    photo: {
+      src: b2TakeOff, credit: "US Air Force, Senior Airman Bryce Moore",
+      alt: "A bomber taking off at night, seen from behind, its engines glowing",
+      caption: "A US B-2 bomber taking off from Missouri for the strikes, 21 June 2025.",
+      url: "https://www.dvidshub.net/image/9127323",
+    },
   },
   d36f117f48: {
     text: "Iran fired missiles at Al Udeid Air Base in Qatar in answer to the US strikes. Qatar said that it had intercepted them and that nobody was hurt. A ceasefire between Iran and Israel followed.",
@@ -77,6 +92,12 @@ export const EVENT_NOTES: Record<string, EventNote> = {
     text: "The United States and its partners began a large military operation against Iran, striking command centers, air defenses, and missile and drone launch sites.",
     sources: [{ name: "US Central Command", published_on: "2026-02-28",
       url: "https://www.centcom.mil/MEDIA/PUBLIC-RELEASES/Article/4418396/us-forces-launch-operation-epic-fury/" }],
+    photo: {
+      src: tomahawkLaunch, credit: "US Navy",
+      alt: "A burst of flame on a warship’s deck as a missile is launched",
+      caption: "A US Navy ship firing a missile during the operation, 28 February 2026.",
+      url: "https://www.dvidshub.net/image/9542618",
+    },
   },
   "067753b67d": {
     text: `${EIGHT} agreed to start raising output again, by 206,000 barrels a day in April 2026.`,
@@ -94,6 +115,12 @@ export const EVENT_NOTES: Record<string, EventNote> = {
       { name: "International Energy Agency", published_on: "2026-03-11",
         url: "https://www.iea.org/news/iea-member-countries-to-carry-out-largest-ever-oil-stock-release-amid-market-disruptions-from-middle-east-conflict" },
     ],
+    photo: {
+      src: oilReservePipes, credit: "US Energy Department",
+      alt: "A worker in a red helmet beside large white pipes",
+      caption: "Pipes of the US emergency oil reserve. The photo is older and carries no date.",
+      url: "https://www.energy.gov/hgeo/opr/strategic-petroleum-reserve",
+    },
   },
   "24da78164b": {
     text: "For 60 days, the United States let foreign ships carry goods between its own ports. The law known as the Jones Act normally allows only US ships to do that.",
@@ -102,6 +129,12 @@ export const EVENT_NOTES: Record<string, EventNote> = {
   "223cdeadf7": {
     text: "An attack damaged two production lines at Ras Laffan, Qatar’s plant for exporting liquefied natural gas (LNG). They make up 17% of the country’s export capacity.",
     sources: [],
+    photo: {
+      src: rasLaffan, credit: "Earth Science and Remote Sensing Unit, NASA Johnson Space Center, ISS016-E-21742",
+      alt: "A harbor and an industrial town on a desert coast, seen from space",
+      caption: "Ras Laffan and its harbor from the International Space Station, January 2008.",
+      url: "https://eol.jsc.nasa.gov/SearchPhotos/photo.pl?mission=ISS016&roll=E&frame=21742",
+    },
   },
   a1d2e6c33e: {
     text: "Golden Pass, a new plant in Texas owned by QatarEnergy and ExxonMobil, shipped its first liquefied natural gas (LNG). It is the ninth LNG export plant in the United States.",
@@ -111,11 +144,23 @@ export const EVENT_NOTES: Record<string, EventNote> = {
   "6280e06b11": {
     text: "The United States and Iran signed an agreement meant to get ships moving through the Strait of Hormuz again, among other things.",
     sources: [{ name: "The White House", url: "https://www.whitehouse.gov/releases/2026/06/president-trumps-iran-agreement-is-america-first-in-action/", published_on: "2026-06-19" }],
+    photo: {
+      src: versaillesSigning, credit: "White House, Daniel Torok",
+      alt: "Donald Trump signing a paper at a table while Emmanuel Macron looks on",
+      caption: "President Trump signing the memorandum at the Palace of Versailles, 17 June 2026.",
+      url: "https://www.whitehouse.gov/gallery/president-donald-j-trump-signs-a-memorandum-of-understanding-between-the-islamic-republic-of-iran-and-the-united-states-at-the-palace-of-versailles-france-on-june-17-2026/",
+    },
   },
   cd278e508c: {
     text: "Attacks on ships in the Strait of Hormuz started again, and far fewer ships carrying liquefied natural gas (LNG) went through. The US military said that Iran had attacked three commercial ships.",
     sources: [{ name: "US Central Command", published_on: "2026-07-07",
       url: "https://www.centcom.mil/MEDIA/PUBLIC-RELEASES/Article/4535772/us-forces-complete-new-round-of-retaliatory-strikes-against-iran/" }],
+    photo: {
+      src: straitOfHormuz, credit: "US Central Command",
+      alt: "A gray warship on a hazy sea with mountains behind it",
+      caption: "A US Navy ship as work to clear mines from the strait began, 11 April 2026, before these attacks.",
+      url: "https://www.dvidshub.net/image/9609002",
+    },
   },
   "433773cba4": {
     text: "Energia Costa Azul, a new plant on Mexico’s Pacific coast, shipped its first liquefied natural gas (LNG). It runs on gas from the United States.",
@@ -131,7 +176,22 @@ export const EVENT_NOTES: Record<string, EventNote> = {
     text: "The United States offered companies up to 40 million barrels from its emergency oil reserve, for delivery in November and December. They have to give the oil back later, with some extra.",
     sources: [{ name: "US Energy Department", published_on: "2026-09-29",
       url: "https://www.energy.gov/articles/united-states-energy-department-continues-execution-strategic-reserve-release-commitments" }],
+    photo: {
+      src: bigHill, credit: "US Energy Department",
+      alt: "Buildings, ponds and roads in a green clearing, seen from the air",
+      caption: "Big Hill in Texas, one of the reserve’s four storage sites. The photo is older and carries no date.",
+      url: "https://www.energy.gov/hgeo/opr/spr-storage-sites",
+    },
   },
-  "80f9ce1054": { text: "Cove Point LNG, a gas export plant in Maryland, finished planned maintenance.", sources: [] },
+  "80f9ce1054": {
+    text: "Cove Point LNG, a gas export plant in Maryland, finished planned maintenance.",
+    sources: [],
+    photo: {
+      src: covePoint, credit: "US Coast Guard, Donnie Brzuska",
+      alt: "A red gas tanker beside a pier, with a small Coast Guard boat in front",
+      caption: "A gas tanker arriving at Cove Point in July 2003.",
+      url: "https://www.dvidshub.net/image/1074290",
+    },
+  },
   "4ec3096d31": { text: "The International Energy Agency said that its members would send the rest of the emergency oil they had promised to the market.", sources: [] },
 };
