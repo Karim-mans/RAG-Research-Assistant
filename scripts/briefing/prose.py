@@ -4,8 +4,8 @@ releases by a title that says nothing of what they report.
 The words are read from the saved document's own text, never its tables or figures. A PDF's page is printed lines, so
 they are joined first; a bullet starts a new sentence, and three figures in a row are a table's row, which ends what
 stands before it. A sentence is kept only if it ends as one, has at least WORDS words and is not mostly figures, so a
-cover page, a contents list, a table read as text, a list of who attended and a contact line go. A document with none,
-such as a workbook, has no opening.
+cover page, a contents list, a table read as text, a list of who attended and a contact line go. A saved file's
+paragraphs are read, but no row of a workbook, a data file or a table. A document with no prose has no opening.
 """
 
 import re
@@ -36,11 +36,13 @@ def told(sentence):
 
 def sentences(doc):
     """The sentences of a saved document's text that tell something, in order."""
-    for section, texts, _ in evidence_sections(doc):
+    for section, texts, locations in evidence_sections(doc):
         if section.startswith("page-"):
             texts = [" ".join(texts)]
         elif section != "body":  # a table or a figure
             continue
+        elif locations:  # a file's blocks (evidence.file_blocks), of which only a web page's paragraphs are prose
+            texts = [text for location, text in zip(locations, texts) if location.startswith("Paragraph ")]
         for text in texts:
             text = re.sub(rf"{PDF_HYPHEN}\s*", "-", " ".join(text.split()))
             for part in _BREAK.split(text):

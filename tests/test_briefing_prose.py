@@ -2,8 +2,12 @@
 or lists of names."""
 
 import unittest
+from io import BytesIO
+
+from openpyxl import Workbook
 
 from scripts.briefing import prose
+from scripts.ingestion.evidence import file_blocks
 
 RISE = "The regulator raised its tariff for the northern region by 4% from the first of May."
 FALL = "Demand for heating fell again as the mild weather went on into a third week."
@@ -16,6 +20,12 @@ def html(*paragraphs, **more):
 def pdf(*pages):
     return {"source": "eia_steo", "title": "Outlook", "paragraphs": list(pages),
             "metadata": {"pdf_text_version": "1", "pdf_pages": list(pages)}}
+
+
+def saved_file(raw, name):
+    """A downloaded file other than a PDF, as its blocks are saved (evidence.file_blocks)."""
+    locations, paragraphs = zip(*file_blocks(raw, f"https://example.org/{name}"))
+    return {"source": "ofgem", "title": name, "paragraphs": list(paragraphs), "locations": list(locations)}
 
 
 class OpeningTest(unittest.TestCase):
@@ -56,12 +66,22 @@ class OpeningTest(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertEqual(prose.opening(html(sentence)), sentence)
 
-    def test_tables_and_figures_are_left_out_and_a_workbook_has_no_opening(self):
+    def test_a_saved_files_paragraphs_are_read_but_no_row_of_a_workbook_data_file_or_table(self):
+        book = Workbook()
+        for row in (["Region", 2030, 2031], [RISE], ["Note 1", FALL]):
+            book.active.append(row)
+        raw = BytesIO()
+        book.save(raw)
+        self.assertEqual(prose.opening(saved_file(raw.getvalue(), "tariffs.xlsx")), "")
+        self.assertEqual(prose.opening(saved_file(f'{{"note": "{RISE}"}}'.encode(), "tariffs.json")), "")
+        page = f"<main><h1>Tariffs</h1><p>{RISE}</p><table><tr><td>Note</td><td>{FALL}</td></tr></table></main>"
+        self.assertEqual(prose.opening(saved_file(page.encode(), "tariffs.html")), RISE)
+
+    def test_tables_and_figures_are_left_out(self):
         table = {"rows": [[{"text": "Region"}, {"text": RISE}]], "caption": FALL}
         visual = {"description": FALL, "caption_and_credit": None}
         self.assertEqual(prose.opening(html(RISE, tables=[], visuals=[visual])), RISE)
         self.assertEqual(prose.opening(html(tables=[table])), "")
-        self.assertEqual(prose.opening({"source": "hmt_forecasts", "title": "Forecasts"}), "")
 
     def test_a_long_document_is_cut_at_a_word_within_2000_characters(self):
         for extra in range(20):  # wherever the limit falls: in a word, at its end or after a space
