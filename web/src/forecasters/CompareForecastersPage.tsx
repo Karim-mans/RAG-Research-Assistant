@@ -8,6 +8,8 @@ import { dayName, dollars } from "../chart/model";
 import { CompareChart, LineSample } from "./CompareChart";
 import { notShown, useNotices } from "../forecast/notices";
 import { changeText, either, linesFor, missing, offered, readLate, openingYear, pointFacts, pointId, yearsOf, type Line, type LinePoint } from "./compare";
+import { Summary } from "./Summary";
+import { chosenDate, todayOf } from "./summary";
 import { compareAddress, COMPARE_PATH, readCompareView, type CompareView } from "./compareView";
 import type { ForecasterPrice, ForecastersFile } from "./types";
 import type { SeriesNotice } from "../forecast/notices";
@@ -33,7 +35,8 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
   const [selected, setSelected] = useState<string | null>(null);
   const picked = shown.flatMap((line) => line.points.map((point) => ({ line, point })))
     .find(({ line, point }) => pointId(line, point) === selected);
-  const address = price ? compareAddress({ price: price.id, year, hidden }) : null;
+  const date = chosenDate(chosen.date, year, todayOf()).key;
+  const address = price ? compareAddress({ price: price.id, year, hidden, date: date === "latest" ? null : date }) : null;
   useEffect(() => {
     // Replacing keeps each choice out of the visitor's Back history, as the Explorer does.
     if (address && location.pathname === COMPARE_PATH && address !== location.pathname + location.search) {
@@ -70,6 +73,8 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
                 </select>
               </label>
             </div>
+            <Part name="The summary"><Summary price={price} year={year} date={date}
+              onDate={(key) => setChosen({ ...chosen, price: price.id, year, hidden, date: key })} /></Part>
             <p className="compare-intro">
               Each point stands on the day an edition was published. The forecasters publish on different days, so a later
               point may know of news an earlier one could not.

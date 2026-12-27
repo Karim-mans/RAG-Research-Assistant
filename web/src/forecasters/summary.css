@@ -1,0 +1,59 @@
+/* The summary above the Compare forecasters chart, in the tokens of docs/design-system.md: a tinted panel, as the line
+   above a chart is, with the lowest, the highest and the gap as a row of figures, the date as a row of choices and each
+   forecaster in a table that becomes labelled blocks on a phone. */
+.ledger .compare-summary { margin: 0 0 24px; padding: 16px; background: var(--tint); border-radius: 2px; }
+.compare-summary h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.compare-summary .summary-of { margin: 0 0 12px; font-size: 14px; color: var(--soft); }
+
+/* The date: four choices, a pair to a row on a phone, each at least 44 px high. */
+.ledger .summary-dates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px;
+  padding: 0; border: 0; min-width: 0; }
+.ledger .summary-dates legend { padding: 0; margin-bottom: 4px; font-size: 14px; color: var(--soft); }
+.summary-dates label { position: relative; display: flex; align-items: center; min-height: 44px; padding: 6px 12px;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 2px; cursor: pointer; line-height: 1.3; }
+.summary-dates label > span { display: flex; flex-direction: column; }
+.summary-dates strong { font-size: 15px; font-weight: 600; }
+.summary-dates label span span { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.summary-dates input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.summary-dates label:has(input:checked) { background: var(--action); border-color: var(--action); color: #fff; }
+.summary-dates label:has(input:checked) span span { color: #fff; }
+.summary-dates label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.summary-dates label:has(input:disabled) { cursor: default; background: transparent; border-style: dashed; color: var(--soft); }
+@media (max-width: 600px) { .ledger .summary-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.compare-summary .summary-count { margin: 0 0 8px; font-size: 15px; }
+
+/* The lowest, the highest and the gap. */
+.ledger .summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 0 0 16px; }
+.summary-stats > div { min-width: 0; padding-top: 8px; border-top: 1px solid var(--rule); }
+.summary-stats dt { font-size: 14px; color: var(--soft); }
+.summary-stats dd { margin: 0; font-size: 14px; }
+.summary-stats dt + dd { font-size: 30px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .ledger .summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-stats > div:last-child { grid-column: 1 / -1; }
+  .summary-stats dt + dd { font-size: 26px; }
+}
+
+/* Each forecaster. */
+.ledger .summary-forecasters { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ledger .summary-forecasters caption { text-align: left; font-weight: 600; margin-bottom: 4px; }
+.ledger .summary-forecasters th, .ledger .summary-forecasters td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule);
+  text-align: left; vertical-align: top; }
+.ledger .summary-forecasters thead th { font-size: 14px; color: var(--soft); font-weight: 600; }
+.ledger .summary-forecasters tbody th { font-weight: 600; white-space: nowrap; }
+.summary-forecasters .not-counted { display: block; font-size: 14px; color: var(--soft); }
+@media (max-width: 600px) {
+  .ledger .summary-forecasters, .ledger .summary-forecasters caption, .ledger .summary-forecasters tbody,
+  .ledger .summary-forecasters tr { display: block; }
+  .ledger .summary-forecasters thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ledger .summary-forecasters tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px;
+    padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .ledger .summary-forecasters th, .ledger .summary-forecasters td { display: block; padding: 0; border: 0; }
+  .ledger .summary-forecasters tbody th { grid-column: 1 / -1; white-space: normal; font-size: 16px; }
+  .ledger .summary-forecasters td:last-child { grid-column: 1 / -1; }
+  .ledger .summary-forecasters td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--soft); }
+}
+
+.compare-summary .summary-left-out { margin: 12px 0 0; padding-left: 20px; font-size: 15px; }
+.compare-summary .summary-note { margin: 12px 0 0; max-width: 70ch; font-size: 14px; color: var(--soft); }
