@@ -4,7 +4,7 @@
     research  the Research Assistant answers each pick's question, one at a time (research.py)
     writing   one model call writes the items from the verified claims and figures (writing.py)
     checking  every finished sentence is checked against what it names, by code and then one model call per item;
-              a failing item is repaired once, then dropped (checking.py)
+              a failing item is repaired once, then keeps only the sentences that pass, or is dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
 no item written, no item left after checking. The last briefing then stays. An item checking could not check (out of

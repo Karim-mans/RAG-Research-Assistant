@@ -6,10 +6,15 @@ when a source was published. A word that places a thing by tonight ("today", "th
 stands for the days it means on the night the briefing is for, and one of the support's dates must fall in them; the
 support's own such words are read by when its sources were published, so what a source of November calls "this month" is
 "last month" in December. "Latest" needs such a word in the support, or something new tonight.
+
+The day a source was published may be given as that, though no claim states it: "On 10 February, EIA reported", "EIA
+said on 10 February", "its 10 February story", "a roundup published on 10 February" (publication_days). Only its
+publisher says so on that day: the same day given to an event, or to what someone else said, is held to the support.
 """
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 import re
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -94,11 +99,12 @@ def month_year_problem(stated, support):
 
 @dataclass(frozen=True)
 class Tonight:
-    """When a sentence is read and what it rests on: the night's day, the days its sources were published, and whether
-    any of it is new tonight."""
+    """When a sentence is read and what it rests on: the night's day, the days its sources were published, whether any
+    of it is new tonight, and the names its sources' publishers go by, as the code check reads them."""
     day: date | None = None
     published: tuple[date, ...] = ()
     new: bool = False
+    publishers: tuple[str, ...] = ()
 
 
 def nearest_year(month, day, published):
@@ -123,6 +129,47 @@ def date_problem(stated, support, tonight):
         return None
     return (f"the date {MONTHS[month - 1]} {day}{f' {year}' if year else ''} is not in the claims or figures it names"
             + (", which give that day no year" if None in held else ""))
+
+
+# The official publishers' names as the code check reads them (wording.py); a claim does not say whose it is.
+OFFICIAL_PUBLISHERS = ("EIA", "Fed", "Fed Board", "FOMC", "BLS", "BEA", "Bureau of Economic Analysis", "ONS", "Ofgem",
+                       "Bank of England", "Bank of England Database", "HM Treasury", "Treasury",
+                       "House of Commons Library", "Department for Energy Security and Net Zero", "DESNZ")
+_DOCUMENT = (r"(?:report|story|article|roundup|bulletin|release(?! of\b| from\b)|outlook|STEO|edition|statement|"
+             r"research briefing|analysis|post|publication|minutes)\b")
+_KIND = (r"(?i:new|weekly|monthly|quarterly|annual|daily|short-term|online|press|news|market|energy|natural|gas|oil|"
+         r"petroleum|status|storage|inflation|consumer|price|prices|monetary|policy|statistical)")
+_SAID = (r"(?:(?:also|first|then|had) )?(?:reported|said|wrote|noted|stated|announced|published|released|issued|posted|"
+         r"forecast|projected|estimated|showed|found)\b")
+
+
+@lru_cache
+def _publication_forms(publishers):
+    """[(what stands before the day, what stands after it)]: the ways a sentence gives a day as the one on which one of
+    `publishers` published something."""
+    names = "|".join(map(re.escape, publishers))
+    name = rf"(?<![\w-])(?:[Tt]he )?(?:US |UK )?(?:{names})(?: \((?:{names})\))?"  # "Energy Information ... (EIA)"
+    kinds = rf"(?:(?:{name}|{_KIND}) ){{0,5}}"
+    document = rf"(?:\b(?i:the|an?|its|their|this) |{name}'s ){kinds}{_DOCUMENT}"
+    who = rf"(?:{document}|{name})"
+    return tuple((re.compile(before + "$"), re.compile("^" + after)) for before, after in (
+        (rf"{who} {_SAID}(?: (?:in )?{document})? on ", ""),
+        (r"(?:^|[.!?;:] )On ", rf",? {who} {_SAID}(?!,)"),
+        (rf"(?:\b(?i:the|an?|its|their|this)|{name}'s) ", rf",? {kinds}{_DOCUMENT}"),
+        (rf"{_DOCUMENT},? \(?(?:(?:which|that) )?(?:(?:was|were|is) )?(?:published|released|issued|posted|dated)"
+         rf"(?: by {name})?(?: on)? ", "")))
+
+
+def publication_days(sentence, tonight):
+    """The spans of the sentence's dated days that it gives as the day one of its sources was published. A day with no
+    year is the nearest one to tonight, so an old source's day needs its year."""
+    if not tonight.publishers:
+        return []
+    return [(start, end) for (start, end), (month, day, year) in dated_days(sentence)
+            if any((each.month, each.day) == (month, day)
+                   and each.year == (year or nearest_year(month, day, tonight.day)) for each in tonight.published)
+            and any(before.search(sentence[:start]) and after.search(sentence[end:])
+                    for before, after in _publication_forms(tonight.publishers))]
 
 
 def years_named(text):

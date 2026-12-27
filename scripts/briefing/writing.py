@@ -6,7 +6,8 @@ or as background (research.py). Nothing else: no list, no passage, no question. 
 (screening.py).
 
 It answers with one item per development, each a few sentences, and every sentence names the ids of the claims and
-figures it rests on. Code then rejects:
+figures it rests on. Ids go beside the text, never in it: code takes out a bracket that holds nothing but the item's
+own ("(claim-1-1)"). Code then rejects:
 
 - an item for a pick it was not given, or a second item for the same pick;
 - a sentence with no text, or one that names no id;
@@ -15,10 +16,11 @@ figures it rests on. Code then rejects:
 
 An item left with no sentence is dropped. Whether each kept sentence says only what its claims say is checked after
 this (checking.py: code checks of numbers, units, dates, places and names, then one model check per item, with one
-repair before an item is dropped).
+repair before its failing sentences are left out or the item is dropped).
 """
 
 from hashlib import sha256
+import re
 
 from .outlets import claim_origin
 from .screening import AS_DATA, answered_list, for_model, model_input
@@ -27,20 +29,21 @@ INSTRUCTIONS = f"""You write tonight's briefing. The input JSON gives developmen
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
 
 A claim with "reported_by" rests on that news outlet and on no official source. A sentence that rests only on such
-claims names the outlet ("Clean Energy Wire reported that ..."). If the claims' "reporting" is "relayed" or "roundup", the
+claims names the outlet ("Clean Energy Wire reported that ..."), the second such sentence of an item as much as the
+first: "the report" or "the same roundup" does not name it. If the claims' "reporting" is "relayed" or "roundup", the
 outlet is passing on what others reported, and the sentence also names who that was, from "credits" ("Handelsblatt
 reported that ..., according to Clean Energy Wire"), and calls a roundup one ("Reuters reported that ..., according to
-a Clean Energy Wire roundup"). Credit others in "credits" for what the claim says is theirs. Take a
-number from a claim without "reported_by", or from a figure, whenever one states it. Never call an outlet official.
+a Clean Energy Wire roundup"). Credit others in "credits" for what the claim says is theirs. Take a number from a claim
+without "reported_by", or from a figure, whenever one states it. Never call an outlet official.
 
 A claim or figure with "new": true is tonight's news. One with "new": false is background: use it to explain the news,
 never as the news itself. An item with no sentence that rests on something new is dropped.
 
 Write one short item per development: what is new and why it matters, in plain words, in two or three sentences.
-Use only the claims and figures given for that development, and tell each fact in one item only. Each sentence names the ids of the claims and figures it
-rests on, and says nothing they do not say: no other facts, no cause they do not state, no arithmetic of your own, a
-forecast called a forecast and a past figure a past figure, and the day a price or storage figure is for. Leave out a
-development its claims do not support.
+Use only the claims and figures given for that development, and tell each fact in one item only. Each sentence names the
+ids of the claims and figures it rests on, in "rests_on" only, never in "text", and says nothing they do not say: no
+other facts, no cause they do not state, no arithmetic of your own, a forecast called a forecast and a past figure a
+past figure, and the day a price or storage figure is for. Leave out a development its claims do not support.
 
 "tonight" is the day the briefing is for. Say when a thing happened by the date its claim or figure gives, not by
 "today", "yesterday" or "this week", and add no year they do not give. Call a thing a record, the largest, the latest or
@@ -84,6 +87,28 @@ def writer_input(picks, research, figure_texts, origins=None, *, day):
     return {"tonight": day.isoformat(), "developments": developments}, screened_out
 
 
+_GROUP = re.compile(r"\s*(?:\(([^()\[\]]*)\)|\[([^()\[\]]*)\])")
+
+
+def without_ids(text, given):
+    """A sentence without the ids the writer put in its text: each bracketed group that holds nothing but ids `given`
+    for the item, with the space before it ("in 2024 (claim-1-1)." is "in 2024."). Any other group stays."""
+    def left(group):
+        ids = re.findall(r"[^\s,;]+", group[1] or group[2] or "")
+        return "" if ids and all(each in given for each in ids) else group.group()
+    return _GROUP.sub(left, text).strip()
+
+
+def read_sentence(sentence, given):
+    """(an answered sentence as it is checked and kept, None), or (None, why it is rejected). `given` are its item's
+    claims and figures by id. The repair's sentences are read the same way (checking.py)."""
+    if isinstance(sentence, dict) and isinstance(sentence.get("text"), str):
+        sentence = {**sentence, "text": without_ids(sentence["text"], given)}
+    if reason := sentence_problem(sentence, given):
+        return None, reason
+    return {"text": sentence["text"], "rests_on": list(dict.fromkeys(sentence["rests_on"]))}, None
+
+
 def sentence_problem(sentence, given):
     if not isinstance(sentence, dict) or not isinstance(sentence.get("text"), str) or not sentence["text"].strip():
         return "has no text"
@@ -115,10 +140,11 @@ def checked_items(answer, payload):
         sentences = []
         answered = item.get("sentences")
         for sentence in answered if isinstance(answered, list) else ():
-            if reason := sentence_problem(sentence, given[pick]):
+            read, reason = read_sentence(sentence, given[pick])
+            if reason:
                 rejected.append({"item": number, "pick": pick, "answer": sentence, "reason": reason})
             else:
-                sentences.append({"text": sentence["text"].strip(), "rests_on": list(dict.fromkeys(sentence["rests_on"]))})
+                sentences.append(read)
         if not sentences:
             rejected.append({"item": number, "pick": pick, "reason": "no sentence left"})
         elif not tells_news(sentences, given[pick]):

@@ -14,8 +14,9 @@ The money is split into shares, one per stage, that the stages cannot take from 
     picking   $0.008   the one picking call
     research  $0.060   the questions, one at a time
     writing   $0.012   the one writing call
-    checking  $0.020   one check per item, its one repair and the repaired item's check (never spent on anything else;
-                       an item whose check or repair no longer fits is dropped, never kept unchecked)
+    checking  $0.020   one check per item, its one repair, the repaired item's check and that of each shorter item made
+                       of it (never spent on anything else; an item whose check or repair no longer fits is dropped,
+                       never kept unchecked)
 
 Writing's and checking's shares are set aside before anything is spent, so no picking or research can use them. A
 question is planned at the most a Research Assistant answer can cost,
