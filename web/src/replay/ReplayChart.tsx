@@ -40,15 +40,19 @@ export function EventMark({ major, x, y, later = false }: { major: boolean; x: n
   return <circle className={className} cx={x} cy={y} r={5} />;
 }
 
-/** Each event's row: the first with room beside the one before it, else the one with most. */
-function rowsOf(lefts: number[], rows: number) {
+/** Where each event's marker stands: on its day, in the first row with room beside the one before it. With no such row it
+ * moves aside in the one with most, so that no marker ever covers another. */
+export function placesOf(days: number[], rows: number, limit: number) {
   const ends = Array<number>(rows).fill(-Infinity);
-  return lefts.map(left => {
-    const free = ends.findIndex(end => left - end >= ROW);
+  const places = days.map(day => {
+    const free = ends.findIndex(end => day - end >= ROW);
     const row = free >= 0 ? free : ends.indexOf(Math.min(...ends));
-    ends[row] = left;
-    return row;
+    return { row, left: ends[row] = Math.max(day, ends[row] + ROW) };
   });
+  // Those pushed past the chart's edge push back.
+  const starts = Array<number>(rows).fill(limit + ROW);
+  for (const place of [...places].reverse()) place.left = starts[place.row] = Math.min(place.left, starts[place.row] - ROW);
+  return places;
 }
 
 /** What a small pop-up on the chart tells of: a step's point or an event's marker. */
@@ -81,7 +85,7 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
   const narrow = width < 520;
   const innerWidth = width - MARGIN.left - MARGIN.right;
   const innerHeight = narrow ? PLOT.narrow : PLOT.wide;
-  const rows = narrow ? 3 : 2;
+  const rows = narrow ? 4 : 3;
   const top = rows * ROW + MARGIN.top;
   const height = top + innerHeight + MARGIN.bottom;
   const spots = (toward ? [...reached, toward] : reached).map(({ edition, value }) => ({
@@ -105,8 +109,10 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
   // An event before the first step's release, or after the axis's end, has no place on it: the list still gives it.
   const placed = events.filter(({ event }) => time(event.day) >= points[0].at && time(event.day) <= end)
     .sort((a, b) => a.event.day.localeCompare(b.event.day));
-  const row = rowsOf(placed.map(({ event }) => x(time(event.day))), rows);
-  const marked = placed.map((each, i) => ({ ...each, left: x(time(each.event.day)), up: row[i] * ROW - top + ROW / 2 + 4 }));
+  const days = placed.map(({ event }) => x(time(event.day)));
+  const places = placesOf(days, rows, innerWidth + MARGIN.right - 12);
+  // `left` is the event's day, where its dotted line stands; `at` is its marker, beside it where others are too close.
+  const marked = placed.map((each, i) => ({ ...each, left: days[i], at: places[i].left, up: places[i].row * ROW - top + ROW / 2 + 4 }));
 
   function keys(press: KeyboardEvent, i: number) {
     if (press.key === "Escape") return hold(null);
@@ -220,7 +226,7 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     const [left, up] = [place.x - MARGIN.left, place.y - top];
     const closest = <T,>(all: T[], far: (each: T) => number) =>
       all.map(each => ({ each, far: far(each) })).sort((a, b) => a.far - b.far)[0];
-    const marker = closest(marked, each => Math.hypot(each.left - left, each.up - up));
+    const marker = closest(marked, each => Math.hypot(each.at - left, each.up - up));
     if (up < 8 - MARGIN.top) return marker && (pressed || marker.far < 24) ? { kind: "event", id: marker.each.event.id } : null;
     const near = closest(points, p => Math.hypot(x(p.at) - left, y(p.value) - up));
     const rule = closest(marked, each => Math.abs(each.left - left));
@@ -281,21 +287,22 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
               <line className="outcome" x1={0} x2={innerWidth} y1={y(outcome)} y2={y(outcome)} role="img"
                 aria-label={`What happened: ${format(outcome)}`} />
             )}
-            {marked.map(({ event, left, up }) => (
-              <line key={event.id} className={`event-rule${event.id === picked ? " picked" : subject?.id === event.id ? " told" : ""}`} x1={left} x2={left} y1={up} y2={innerHeight} />
+            {marked.map(({ event, left, at, up }) => (
+              <polyline key={event.id} className={`event-rule${event.id === picked ? " picked" : subject?.id === event.id ? " told" : ""}`}
+                points={`${at},${up} ${left},${CARD_TOP} ${left},${innerHeight}`} />
             ))}
             {marked.length > 0 && (
               <rect className="event-rows" x={-MARGIN.left} y={-top} width={width} height={rows * ROW + 8} />
             )}
             <g ref={markers}>
-              {marked.map(({ event, knownThen, left, up }, i) => (
+              {marked.map(({ event, knownThen, at, up }, i) => (
                 <g key={event.id} role="button" aria-pressed={event.id === picked}
                   tabIndex={event.id === stop ? 0 : -1} onKeyDown={press => keys(press, i)}
                   onClick={(press) => { press.stopPropagation(); setByKeys(false); choose(event.id); }}
                   onFocus={focus => byKeyboard(focus.currentTarget, { kind: "event", id: event.id })} onBlur={() => hold(null)}
                   className={`event-marker${subject?.kind === "event" && subject.id === event.id ? " told" : ""}`} aria-label={`${isMajor(event) ? "Major event" : "Event"}, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
-                  <circle className="event-ring" cx={left} cy={up} r={11} />
-                  <EventMark major={isMajor(event)} x={left} y={up} later={!knownThen} />
+                  <circle className="event-ring" cx={at} cy={up} r={11} />
+                  <EventMark major={isMajor(event)} x={at} y={up} later={!knownThen} />
                 </g>
               ))}
             </g>
