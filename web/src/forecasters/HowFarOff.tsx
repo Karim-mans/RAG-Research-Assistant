@@ -77,7 +77,7 @@ export function HowFarOff({ price, year }: { price: ForecasterPrice; year: strin
               </li>
             )}
             {scoring.leftOut.map((f) => (
-              <li key={f.series_id}>{f.name} is not counted, so it is not scored.{f.note && ` ${f.note}`}</li>
+              <li key={f.series_id}>{f.name}: not scored. {f.note ?? "It is not counted."}</li>
             ))}
           </ul>
         </>

@@ -57,7 +57,7 @@ test("beside Brent's scores, the World Bank's futures price is told apart from t
 test("a forecaster that is not counted is left out of the scores and says why", async () => {
   const scores = await open("/forecasts/compare?price=brent&year=2026");
   expect(within(scores).queryByRole("rowheader", { name: "IMF" })).toBeNull();
-  expect(scores).toHaveTextContent("IMF is not counted, so it is not scored. The average of several crude oils, not Brent alone, so it is shown but not counted.");
+  expect(scores).toHaveTextContent("IMF: not scored. The average of several crude oils, not Brent alone, so it is shown but not counted.");
 });
 
 test("a counted forecaster that published nothing for the year before it began is named as not scored", async () => {
