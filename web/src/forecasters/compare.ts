@@ -31,6 +31,8 @@ export interface LinePoint {
   value: number;
   edition: ForecasterEdition;
   corrected: boolean;
+  /** Which copy of the edition's figure it is, the first being 0. */
+  copy: number;
   /** What it changed from: the edition before's figure, or for a corrected copy its first copy. */
   change: { from: number; edition: string | null } | null;
   recordedMonths: number;
@@ -60,6 +62,7 @@ export function linesFor(price: ForecasterPrice, year: string): Line[] {
           value: figure.value,
           edition,
           corrected: figure.corrected === true || copy > 0,
+          copy,
           change: copy > 0 ? { from: copies[copy - 1].value, edition: null }
             : before ? { from: before.value, edition: before.edition.name } : null,
           recordedMonths: figure.recorded_months ?? 0,
@@ -72,9 +75,8 @@ export function linesFor(price: ForecasterPrice, year: string): Line[] {
   });
 }
 
-/** A point's name on the page: the forecaster's series, the day and the copy. */
-export const pointId = (line: Line, point: LinePoint) =>
-  `${line.forecaster.series_id}-${point.day}${point.corrected ? "-corrected" : ""}`;
+/** A point's name on the page: the forecaster's series, the edition and the copy, which no other point shares. */
+export const pointId = (line: Line, point: LinePoint) => `${line.forecaster.series_id}-${point.edition.edition}-${point.copy}`;
 
 /** "up $26.00 from the October 2025 edition", or for a corrected copy from its first copy. */
 export function changeText(point: LinePoint, year: string, format: (value: number) => string) {

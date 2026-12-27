@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { CompareForecastersPage } from "./CompareForecastersPage";
 import sample from "./fixtures/forecasters.json";
 import { NotPublished } from "../publication";
+import type { ForecastersFile } from "./types";
 
 // The invented sample of forecasters.json (tests/forecaster_sample.py), served as the site serves the real file. Every
 // other file is not published, as in a bundle from before the series notices.
@@ -117,7 +118,7 @@ const notice = (id: string, label: string, shown = true) =>
 const NOTICES = [notice("BREPUUS", "EIA Brent forecast"), notice("WB_BRENT", "World Bank Brent forecast"),
   notice("ECB_SPF_BRENT", "ECB survey Brent forecast"), notice("AU_REQ_BRENT", "Australia Brent forecast"),
   notice("IMF_WEO_OIL", "IMF crude oil assumption")];
-const withNotices = (notices: object[], file = structuredClone(sample)) => (name: string) =>
+const withNotices = (notices: object[], file: object = structuredClone(sample)) => (name: string) =>
   name === "series.json" ? Promise.resolve({ format: "series-notices/1", series: notices })
     : name === "forecasters.json" ? Promise.resolve(file) : Promise.reject(new NotPublished(name));
 
@@ -202,4 +203,17 @@ test("the page is not there until two counted forecasters have figures for a pri
   render(<CompareForecastersPage load={(name) => Promise.reject(new NotPublished(name))} />);
   expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("corrected copies of two editions collected on the same day are each their own point", async () => {
+  const file = structuredClone(sample) as ForecastersFile;
+  const editions = file.prices[0].forecasters.find((f) => f.series_id === "WB_BRENT")!.editions;
+  const october = editions.find((e) => e.edition === "2026-10")!;
+  october.figures.splice(2, 0, { year: "2027", value: 80, locator: "B9", available_from: "2026-11-02", corrected: true });
+  editions.find((e) => e.edition === "2026-04")!.figures.find((f) => f.corrected)!.available_from = "2026-11-02";
+  history.replaceState(null, "", "/forecasts/compare?price=brent&year=2027");
+  render(<CompareForecastersPage load={withNotices([], file)} />);
+  await chart();
+  await userEvent.click(screen.getByRole("button", { name: /^World Bank, October 2026 edition, corrected/ }));
+  expect(screen.getByRole("region", { name: "World Bank, October 2026 edition" })).toHaveTextContent("$80.00");
 });
