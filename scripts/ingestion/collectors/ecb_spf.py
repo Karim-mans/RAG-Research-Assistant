@@ -31,7 +31,8 @@ REQUEST_INTERVAL = 2  # seconds between requests
 MAX_BYTES = 1_000_000  # the data service's reply had 43,253 and the list of releases 175,922 (2026-12-27)
 FIRST_ROUND = "2025-Q1"  # where the EIA's archive on the site begins
 KINDS = {"AVG": "average", "NUM": "number of forecasters"}
-COLUMNS = {"KEY", "FCT_HORIZON", "FCT_SOURCE", "TIME_PERIOD", "OBS_VALUE", "UNIT"}
+COLUMNS = {"KEY", "FCT_HORIZON", "FCT_SOURCE", "TIME_PERIOD", "OBS_VALUE", "UNIT", "UNIT_MULT"}
+AVERAGE = re.compile(r"[0-9]+(\.[0-9]+)?")  # as every average so far; float() would also read 1_00, 1e2 or " 100"
 QUARTERS = ("First", "Second", "Third", "Fourth")
 PAGE = re.compile(r"https://www\.ecb\.europa\.eu/stats/ecb_surveys/survey_of_professional_forecasters/html/"
                   r"ecb\.spf(20[0-9]{2})q([1-4])(?:~[0-9a-f]+)?\.en\.html")
@@ -67,6 +68,9 @@ def parse(raw):
             continue
         if row["UNIT"] != "USD":
             raise _refused(f"the {KINDS[kind]} for {year} in the round {survey_round} is in {row['UNIT']}, not USD")
+        if row["UNIT_MULT"] != "0":  # the power of ten the figure is in: 0 in every row so far
+            raise _refused(f"the {KINDS[kind]} for {year} in the round {survey_round} has a unit multiplier of "
+                           f"{row['UNIT_MULT']!r}, not 0")
         figure = found.setdefault(survey_round, {}).setdefault(year, {})
         if kind in figure:
             raise _refused(f"the {KINDS[kind]} for {year} in the round {survey_round} is given twice")
@@ -98,13 +102,11 @@ def _round(survey_round, years):
         if "AVG" not in rows:
             raise _refused(f"the round {survey_round} gives the number of forecasters for {year} without an average")
         average, count = rows["AVG"]["OBS_VALUE"], rows["NUM"]["OBS_VALUE"]
-        try:
-            value = float(average)
-        except ValueError:
-            raise _refused(f"the average for {year} in the round {survey_round} is {average!r}") from None
+        if not AVERAGE.fullmatch(average):
+            raise _refused(f"the average for {year} in the round {survey_round} is {average!r}")
         if not re.fullmatch(r"[1-9][0-9]*", count):
             raise _refused(f"the number of forecasters for {year} in the round {survey_round} is {count!r}")
-        found[year] = (value, int(count), rows["AVG"]["KEY"])
+        found[year] = (float(average), int(count), rows["AVG"]["KEY"])
     return found
 
 

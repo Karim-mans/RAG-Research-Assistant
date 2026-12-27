@@ -215,7 +215,7 @@ class ECBSurveyTest(unittest.TestCase):
         self.refused("list of survey releases is 1,000,001 bytes, over 1,000,000")
         self.site.pages[RELEASES] = (SAMPLES / "all-releases.en.html").read_bytes()
         header = good.split(b"\r\n")[0] + b"\r\n"
-        for reply in (b"<html>Service unavailable</html>", b"", header, header.replace(b"OBS_VALUE", b"VALUE"),
+        for reply in (b"<html>Service unavailable</html>", b"", header, header.replace(b"OBS_VALUE", b"VALUE"), good.replace(b",UNIT_MULT", b",MULT"),
                       header + b"".join(line.encode() for line in self.site.rows("LT", "2026-Q4")), b"\xff\xfe"):
             with self.subTest(reply[:40]):
                 self.site.pages[DATA] = reply
@@ -237,8 +237,17 @@ class ECBSurveyTest(unittest.TestCase):
                 lambda: site.change("2027", "2026-Q4", "AVG", UNIT="EUR"),
             r"2027 in the 2026-10 edition of ecb_spf is 7\.97, no plausible price":
                 lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE="7.97"),
-            r"2027 in the 2026-10 edition of ecb_spf is nan, no plausible price":
-                lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE="NaN"),
+            "average for 2027 in the round 2026-Q4 is 'NaN'": lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE="NaN"),
+            "average for 2027 in the round 2026-Q4 is '7_9.70'":
+                lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE="7_9.70"),
+            "average for 2027 in the round 2026-Q4 is ' 79.70'":
+                lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE=" 79.70"),
+            "average for 2027 in the round 2026-Q4 is '7.97e1'":
+                lambda: site.change("2027", "2026-Q4", "AVG", OBS_VALUE="7.97e1"),
+            "average for 2027 in the round 2026-Q4 has a unit multiplier of '3', not 0":
+                lambda: site.change("2027", "2026-Q4", "AVG", UNIT_MULT="3"),
+            "number of forecasters for 2027 in the round 2026-Q4 has a unit multiplier of '', not 0":
+                lambda: site.change("2027", "2026-Q4", "NUM", UNIT_MULT=""),
             "a row other than an average or a count: SPF.Q.U2.ASSU.OIL.2027.Q.MED":
                 lambda: site.change("2027", "2026-Q4", "AVG", KEY="SPF.Q.U2.ASSU.OIL.2027.Q.MED", FCT_SOURCE="MED"),
             "a row other than an average or a count: SPF.Q.U2.ASSU.OIL.P12M.Q.ID001":
