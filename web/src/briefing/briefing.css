@@ -21,7 +21,7 @@
   min-height: 44px; padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
   color: var(--forecast); background: var(--panel); font: inherit; font-weight: 600;
 }
-.briefing-items button[type="submit"] { min-width: 96px; color: #fff; background: var(--band); }
+.briefing-items button[type="submit"] { min-width: 96px; color: #fff; background: var(--action); }
 .briefing-items button:disabled { color: var(--soft); background: var(--bg); border-color: var(--rule); cursor: default; }
 .briefing-items button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
 .briefing-items textarea {

@@ -1,0 +1,38 @@
+/* The chart in the headline band (HeadlineChart.tsx), drawn in the band's own text colour with the newest forecast in
+   yellow, or in ink where the band is yellow itself (ledger.css has --on-band). */
+.headline { --newest: #ffd84a; min-width: 0; min-height: 326px; }
+[data-topic="electricity"] .headline { --newest: var(--on-band); }
+.topic .headline { min-height: 420px; }
+.ledger .band:has(.headline) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 48px;
+                               align-items: center; padding-block: 32px 28px; }
+.ledger .band:has(.headline) h1 { font-size: clamp(34px, 4.6vw, 58px); line-height: 1; }
+.headline svg { display: block; overflow: visible; }
+.headline text { fill: var(--on-band); font-size: 13px; }
+.headline-grid line { stroke: var(--on-band); stroke-opacity: 0.22; }
+.headline-earlier { fill: none; stroke: var(--on-band); stroke-opacity: 0.6; stroke-width: 1.5; }
+.headline-history { fill: none; stroke: var(--on-band); stroke-width: 3.5; stroke-linejoin: round; }
+.headline-forecast { fill: none; stroke: var(--newest); stroke-width: 4; stroke-dasharray: 9 5; }
+.headline-now { fill: var(--on-band); }
+.headline .headline-end { fill: var(--newest); font-size: 22px; font-weight: 800; }
+.headline-key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.headline-key i { display: inline-block; width: 22px; margin-right: 8px; vertical-align: middle; border-top: 3px solid var(--on-band); }
+.headline-key .earlier-line { border-top-width: 1.5px; opacity: 0.6; }
+.headline-key .forecast-line { border-top: 4px dashed var(--newest); }
+.ledger .band .headline p { max-width: none; margin-top: 8px; font-size: 14px; }
+.headline dl { display: flex; flex-wrap: wrap; gap: 8px 36px; margin: 16px 0 0; }
+.headline dt { font-size: 14px; }
+.headline dd { margin: 0; font-size: 30px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; }
+.headline .next-year dd { color: var(--newest); }
+/* The earlier forecasts draw themselves once as the page opens; everything else is there at once. */
+@media (prefers-reduced-motion: no-preference) {
+  .headline-earlier { stroke-dasharray: 1; animation: headline-draw 1.1s ease-out backwards; }
+  @keyframes headline-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+}
+@media (max-width: 760px) {
+  .ledger .band:has(.headline) { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 24px; }
+  .headline { min-height: 294px; }
+  .topic .headline { min-height: 452px; }
+  .headline dl { gap: 8px 24px; }
+  .headline dd { font-size: 22px; }
+  .headline dt { font-size: 13px; }
+}

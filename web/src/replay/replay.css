@@ -2,13 +2,13 @@
 .ledger .replay-title { margin: 24px 0 12px; font-size: 20px; font-weight: 600; }
 .replay-buttons { display: flex; gap: 8px; }
 .replay-buttons button, .replay-end button {
-  min-width: 120px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
-  background: var(--panel); color: var(--forecast); font-weight: 600;
+  min-width: 120px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--action); border-radius: 2px;
+  background: var(--action); color: #fff; font-weight: 600;
 }
-.replay-buttons button[aria-disabled="true"] { border-color: var(--rule); color: var(--soft); cursor: default; }
+.replay-buttons button[aria-disabled="true"] { border-color: var(--rule); background: var(--bg); color: var(--soft); cursor: default; }
 /* Three equal buttons, so that "Play" turning into "Play again" moves none of them. */
 @media (max-width: 600px) { .replay-buttons button { flex: 1 1 0; min-width: 0; padding-inline: 8px; } }
-.replay-step { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 2px; background: var(--panel); }
+.replay-step { margin: 16px 0; padding: 16px; border-radius: 2px; background: var(--tint); }
 .replay-step p { margin: 0 0 8px; max-width: 68ch; }
 .replay-step .source { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
 .replay-step a, .replay-steps a { color: var(--forecast); text-underline-offset: 3px; }

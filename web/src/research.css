@@ -13,7 +13,7 @@
   border: 1px solid var(--forecast); border-radius: 2px; min-height: 44px;
   color: var(--forecast); background: var(--panel); font-weight: 600; padding: 8px 16px;
 }
-.record button[type="submit"] { background: var(--band); color: white; min-width: 96px; }
+.record button[type="submit"] { background: var(--action); color: white; min-width: 96px; }
 .record button:disabled { background: var(--bg); border-color: var(--rule); color: var(--soft); cursor: default; }
 .record button:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
 .record button.link { border: none; text-decoration: underline; }
@@ -64,10 +64,10 @@
 .viewer-source { margin: 0; color: var(--soft); font-size: 14px; }
 .viewer h2 { margin: 4px 0 16px; }
 .passage { white-space: pre-wrap; }
-.passage mark { background: var(--band); color: white; padding: 0 2px; }
+.passage mark { background: var(--action); color: white; padding: 0 2px; }
 .viewer-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .viewer-table td { padding: 8px; border-bottom: 1px solid var(--rule); }
-.viewer-table .cited-row td { background: var(--bg); border-left: 3px solid var(--outcome); }
+.viewer-table .cited-row td { background: var(--tint); border-left: 3px solid var(--outcome); }
 @media (max-width: 40rem) {
   .viewer-backdrop { padding: 0; grid-template-rows: minmax(0, 1fr); }
   .viewer { height: 100%; max-height: none; border-radius: 0; }

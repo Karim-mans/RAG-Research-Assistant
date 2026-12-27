@@ -15,7 +15,7 @@
 .latest .move { display: flex; flex-direction: column; }
 .latest .change-values { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-variant-numeric: tabular-nums; }
 .latest .change-values span { color: var(--soft); }
-.latest .change-values b { font-size: 22px; }
+.latest .change-values b { font-size: 30px; line-height: 1.2; }
 .latest .chart { width: 100%; min-width: 0; overflow: hidden; }
 .latest .chart-key { margin-bottom: 12px; }
 .latest .chart-key i { display: inline-block; width: 20px; vertical-align: middle; margin-right: 6px; border-top: 2px solid var(--earlier); }

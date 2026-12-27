@@ -1,24 +1,38 @@
-/* Shared palette and headline band from docs/design-system.md. */
-:root, .ledger, .site-nav, .site-footer {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --soft: #4f5761; --rule: #c9ced6; --band: #174a7c;
-  --band-soft: #dce7f2; --focus: #2f6fb2; --forecast: #2f6fb2; --earlier: #7590ab; --outcome: #b42318; --observed: #6b4fa1;
+/* Shared palette and headline band from docs/design-system.md. The site's own blue stands for every page but the topic
+   and Economy pages, which take their colour from the data-topic round them (Site.tsx); Home's links to them do too. */
+:root {
+  --bg: #ffffff; --panel: #ffffff; --ink: #1b1f24; --soft: #4f5761; --rule: #cfd6df;
+  --band: #0f4c9c; --on-band: #ffffff; --tint: #e8f0fb; --accent: #0f4c9c; --action: #0f4c9c;
+  --focus: #1f66b8; --forecast: #1f66b8; --earlier: #7590ab; --outcome: #b42318; --observed: #b07a00;
+  --footer: #16283f; --on-footer: #dbe4ef;
   --gutter: clamp(16px, 4vw, 40px);
-  font-family: var(--font);
 }
+[data-topic="oil"] { --band: #8a3f12; --tint: #fbeee4; --accent: #8a3f12; }
+[data-topic="gas"] { --band: #0b6464; --tint: #e1f2f0; --accent: #0b6464; }
+[data-topic="electricity"] { --band: #f4b912; --on-band: #1b1f24; --tint: #fff5d6; --accent: #8a6500; }
+[data-topic="renewables"] { --band: #23713d; --tint: #e5f3e8; --accent: #23713d; }
+[data-topic="economy"] { --band: #7c2d5e; --tint: #f8eaf2; --accent: #7c2d5e; }
 @media (prefers-color-scheme: dark) {
-  :root, .ledger, .site-nav, .site-footer {
-    --bg: #11161c; --panel: #1a2129; --ink: #e8edf2; --soft: #a7b1bc; --rule: #2e3843; --band: #123a61;
-    --band-soft: #c9d8e8; --focus: #6fa3dc; --forecast: #6fa3dc; --earlier: #5f7b98; --outcome: #ff7b6b; --observed: #b39ddb;
+  :root {
+    --bg: #11161c; --panel: #1a2129; --ink: #e8edf2; --soft: #a7b1bc; --rule: #2e3843;
+    --band: #123f7d; --tint: #16263a; --accent: #6fa3dc; --action: #2a6abb;
+    --focus: #6fa3dc; --forecast: #6fa3dc; --earlier: #5f7b98; --outcome: #ff7b6b; --observed: #f0c04a;
+    --footer: #0b1420;
   }
+  [data-topic="oil"] { --band: #79380f; --tint: #2c2018; --accent: #e79a66; }
+  [data-topic="gas"] { --band: #0b5555; --tint: #12292a; --accent: #5cc0b8; }
+  [data-topic="electricity"] { --band: #d3a017; --tint: #2b2614; --accent: #f0bf3a; }
+  [data-topic="renewables"] { --band: #1d5f34; --tint: #16291c; --accent: #6cc488; }
+  [data-topic="economy"] { --band: #6b2751; --tint: #2c1a26; --accent: #e08ab8; }
 }
 .ledger :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 /* The band's words start where the page's content starts: the content column is at most 1240 px wide, centred. */
-.ledger .band { background: var(--band); color: #fff; padding: 32px var(--gutter) 28px;
+.ledger .band { background: var(--band); color: var(--on-band); padding: 40px var(--gutter) 36px;
                 padding-inline: max(var(--gutter), calc((100% - 1240px) / 2 + var(--gutter))); }
 /* A page is one main landmark holding its band, so the global reading column does not apply to it. */
 main.ledger { max-width: none; margin: 0; padding: 0; }
 .ledger .band h1 { margin: 0 0 12px; max-width: 24ch; font-size: clamp(30px, 4.2vw, 46px); line-height: 1.06; font-weight: 800; }
-.ledger .band p { margin: 0; max-width: 62ch; color: var(--band-soft); font-size: 17px; }
+.ledger .band p { margin: 0; max-width: 62ch; font-size: 17px; }
 
 .ledger { background: var(--bg); color: var(--ink); line-height: 1.55; min-height: 100vh; }
 /* Room for what is loading, so nothing below it is on screen to be pushed down when it arrives. */
@@ -29,15 +43,11 @@ main.ledger { max-width: none; margin: 0; padding: 0; }
 /* Under a question box: that the question may be listed (MAY_BE_SHARED in home/AskBox.tsx). */
 .may-be-shared { margin: 0; font-size: 14px; color: var(--soft); }
 .site-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 16px;
-               padding: 16px var(--gutter); font-size: 14px; border-top: 1px solid var(--rule);
-               background: var(--panel); color: var(--soft); }
-.site-footer a, .record a { color: var(--forecast); text-underline-offset: 3px; }
+               padding: 16px var(--gutter); font-size: 14px; background: var(--footer); color: var(--on-footer); }
+.site-footer a { color: #fff; text-underline-offset: 3px; }
+.record a { color: var(--forecast); text-underline-offset: 3px; }
 .site-footer a, .sources a, .record-body > p a { display: inline-flex; max-width: 100%; align-items: center; min-height: 44px; }
-.site-footer a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-/* The band blue is too dark to mark the current tab on a dark bar, open menu included. */
-@media (prefers-color-scheme: dark) {
-  header.site-nav li [aria-current] { border-bottom-color: var(--focus); border-left-color: var(--focus); }
-}
+.site-footer a:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 
 main.record { max-width: none; padding: 0; overflow-wrap: anywhere; }
 .record .band > div, .record-body { max-width: 44rem; margin: auto; }
