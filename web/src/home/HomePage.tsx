@@ -5,10 +5,12 @@ import { useLayoutEffect, useState } from "react";
 import { BriefingBlock, useLatestBriefing } from "../briefing/LatestBriefing";
 import { useInvestigations } from "../forecast/investigations";
 import { Move, Status, useCards, Withheld } from "../latest/LatestPage";
+import { HomeHeadline } from "../headline/HomeHeadline";
 import { News } from "../news/News";
 import { Part } from "../Part";
 import { useHas } from "../publication";
 import { SectionDate } from "../SectionDate";
+import { TopicIcon } from "../topic/TopicIcon";
 import { TOPICS } from "../topic/topics";
 import { AskBox } from "./AskBox";
 import { Featured } from "./Featured";
@@ -34,9 +36,12 @@ export function HomePage() {
   return (
     <main className="ledger home">
       <header className="band">
-        <h1>How energy forecasts change, and why</h1>
-        <p>See what moved in the EIA’s newest Short-Term Energy Outlook, look back through earlier editions, and ask
-          questions answered with cited sources.</p>
+        <div>
+          <h1>How energy forecasts change, and why</h1>
+          <p>See what moved in the EIA’s newest Short-Term Energy Outlook, look back through earlier editions, and ask
+            questions answered with cited sources.</p>
+        </div>
+        <HomeHeadline />
       </header>
       <div className="chart-page">
         <ForecastPages />
@@ -60,8 +65,10 @@ function ForecastPages() {
   return (
     <nav className="forecast-pages" aria-label="Forecast pages">
       <ul>
-        {Object.entries(TOPICS).map(([path, { title }]) => <li key={path}><a href={path}>{title}</a></li>)}
-        <li><a href="/replay">Replay a forecast</a></li>
+        {Object.entries(TOPICS).map(([path, { title }]) => (
+          <li key={path} data-topic={path.slice(1)}><a href={path}><TopicIcon name={path.slice(1)} />{title}</a></li>
+        ))}
+        <li><a href="/replay"><TopicIcon name="replay" />Replay a forecast</a></li>
       </ul>
     </nav>
   );

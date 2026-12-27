@@ -21,7 +21,8 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 .dashboard th:first-child, .dashboard td:first-child { text-align: left; }
 .dashboard caption { text-align: left; padding: 0 0.75rem; }
 .dashboard .measurements td { white-space: nowrap; }
-/* The navigation bar: the site name on the left, the tabs on the right, the current tab underlined in the band blue.
+/* The navigation bar: the site name on the left, the tabs on the right, the current tab underlined in the
+   page's own colour.
    A menu's button looks like a tab with an arrow, and its list hangs below it. Below 1180 px the tabs sit behind the
    Menu button and open as a full-width list, where a menu's pages open in place under its button. On a wide screen
    nothing in the bar wraps, so its height stays put while fonts load and while the pages that need files appear. */
@@ -39,7 +40,7 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
 .nav-group > button::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0;
                              transform: translateY(-2px) rotate(45deg); }
 .nav-group > button[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
-.site-nav li [aria-current] { border-bottom-color: var(--band); }
+.site-nav li [aria-current] { border-bottom-color: var(--accent); }
 .site-nav a:focus-visible, .site-nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .menu-button { display: none; }
 @media (min-width: 1180px) {
@@ -58,7 +59,7 @@ button { align-self: flex-start; font: inherit; padding: 0.5rem 1.25rem; cursor:
                     padding: 8px var(--gutter); background: var(--panel); border-bottom: 1px solid var(--rule);
                     box-shadow: 0 8px 16px rgb(0 0 0 / 0.12); }
   .site-nav li a, .nav-group > button { width: 100%; border-width: 0 0 0 3px; border-style: solid; border-color: transparent; }
-  .site-nav li [aria-current] { border-left-color: var(--band); }
+  .site-nav li [aria-current] { border-left-color: var(--accent); }
   .nav-group > ul:not([hidden]) { display: block; padding-left: 16px; }
 }
 

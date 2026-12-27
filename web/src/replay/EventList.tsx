@@ -1,15 +1,16 @@
-// The dated events of one step: the view and level controls, each event with its level, availability and EIA's own
-// sentence, and what the page can and cannot say about them. It is given only the events eventsAt kept for the step, so
-// nothing in it (a count, an option or an empty place) can tell of a later one.
+// The dated events of one step: the view and events controls, each event with what happened, its availability and EIA's
+// own sentence, and what the page can and cannot say about them. It is given only the events eventsAt kept for the step,
+// so nothing in it (a count, an option or an empty place) can tell of a later one.
 import { dayName } from "../chart/model";
-import { LEVEL_NAMES, VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
+import { isMajor, VISIBILITIES, type ApprovedEvent, type ShownEvent, type Visibility } from "../datedEvents";
+import { EVENT_NOTES } from "./eventNotes";
 import { EventMark } from "./ReplayChart";
 
 /** A series' events, or why there are none to give. */
 export type EventsState = ApprovedEvent[] | "loading" | "missing" | "failed";
 
 const CHOICES: Record<Visibility, string> = {
-  major: "Major only", major_and_significant: "Major and significant", all: "All events",
+  major: "Major only", all: "All events",
 };
 const NOT_READY = {
   loading: "Loading the dated events…",
@@ -51,7 +52,7 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
       </p>
       {status !== "ready" ? <p>{NOT_READY[status]}</p>
         : shown.length ? <ul className="replay-event-list" aria-label="Events shown">{shown.map(each => <EventItem key={each.event.id} {...each} />)}</ul>
-        : <p>{lookingBack ? "No dated event at the levels chosen." : "No dated event at the levels chosen had been reported by this step."}</p>}
+        : <p>{lookingBack ? visibility === "major" ? "No major dated event." : "No dated event." : `No ${visibility === "major" ? "major " : ""}dated event had been reported by this step.`}</p>}
       {few && <p className="replay-note">Few dated events have been approved for this series so far.</p>}
       <p className="replay-note">
         An event shown near a change in the forecast did not necessarily cause it: timing alone is not a cause. An event is
@@ -63,18 +64,22 @@ export function EventList({ status, shown, few, lookingBack, visibility, onChang
         that date or an earlier one with no sign of a later edit; a version edited before it was collected is not known.
         An event whose availability is unknown is never shown as known at the time, only when looking back.
       </p>
+      <p className="replay-note">
+        Photographs come from US government agencies and are free to use. Some are older than the event, and their captions
+        say so. The appearance of US Department of Defense images does not imply or constitute its endorsement.
+      </p>
     </section>
   );
 }
 
-function Mark({ importance, later = false }: { importance: ApprovedEvent["importance"]; later?: boolean }) {
-  return <svg width={20} height={20} aria-hidden="true"><EventMark importance={importance} x={10} y={10} later={later} /></svg>;
+function Mark({ major, later = false }: { major: boolean; later?: boolean }) {
+  return <svg width={20} height={20} aria-hidden="true"><EventMark major={major} x={10} y={10} later={later} /></svg>;
 }
 
 const EventName = ({ event, knownThen }: ShownEvent) => (
   <span className="event-name">
-    <Mark importance={event.importance} later={!knownThen} />
-    <span><strong>{event.label}</strong>, {dayName(event.day)}. {LEVEL_NAMES[event.importance]}.</span>
+    <Mark major={isMajor(event)} later={!knownThen} />
+    <span><strong>{event.label}</strong>, {dayName(event.day)}.{isMajor(event) && " Major."}</span>
   </span>
 );
 
@@ -87,23 +92,10 @@ function EventItem(each: ShownEvent) {
           <EventName {...each} />
           {!each.knownThen && <span className="event-later">{laterText(each.event)}</span>}
         </summary>
+        {each.event.quote && EVENT_NOTES[each.event.id] && <p>{EVENT_NOTES[each.event.id].text}</p>}
         <EventSource event={each.event} />
       </details>
     </li>
-  );
-}
-
-/** The event whose marker was chosen, in full under the chart. */
-export function PickedEvent({ each, onClose }: { each: ShownEvent; onClose: () => void }) {
-  return (
-    <section className={each.knownThen ? "picked-event" : "picked-event event later"} aria-label="Chosen event">
-      <div role="status">
-        <EventName {...each} />
-        {!each.knownThen && <p className="event-later">{laterText(each.event)}</p>}
-      </div>
-      <EventSource event={each.event} />
-      <button type="button" onClick={onClose}>Close</button>
-    </section>
   );
 }
 

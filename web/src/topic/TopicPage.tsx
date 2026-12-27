@@ -9,9 +9,10 @@ import { dayName, estimates, monthName } from "../chart/model";
 import { AccuracyPanel } from "../forecast/AccuracyPanel";
 import { asChartEdition, unitFormat } from "../forecast/display";
 import { editionPath } from "../forecast/explorerView";
-import { isOff, notShown, readNotices, type SeriesNotice } from "../forecast/notices";
+import { notShown } from "../forecast/notices";
 import { OBSERVATION_SCOPE } from "../forecast/observations";
-import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
+import type { ForecastSeriesFile } from "../forecast/types";
+import { HeadlineChart, HeadlineSpace } from "../headline/HeadlineChart";
 import { LatestBriefing } from "../briefing/LatestBriefing";
 import { News } from "../news/News";
 import { Part } from "../Part";
@@ -20,58 +21,10 @@ import { replayLink } from "../replay/replay";
 import { SectionDate } from "../SectionDate";
 import { Headlines } from "./Headlines";
 import { NewsMeter } from "./NewsMeter";
+import { readSeries, type Read, type Shown } from "./series";
 import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 import { summary } from "./summary";
-import { known } from "../known";
-
-/** Daily or weekly values with the credit they are shown under. */
-type Recent = { file: ObservationFile; credit: string };
-
-/** A series with the newest edition that holds it, its daily or weekly values if there are any, and otherwise why a chart
- * that should have them does not. */
-type Shown = { file: ForecastSeriesFile; edition: SeriesEdition; recent: Recent | null; withoutRecent?: string };
-
-/** What the page shows, the names of its series that were taken off the site, and the day the files were built. */
-type Read = { shown: Shown[]; off: string[]; built: string | null };
-
-/** Whether a file has what the chart reads, so that a damaged one costs the page its daily line and nothing else. */
-function isDrawable(file: ObservationFile | null): file is ObservationFile {
-  return Boolean(file?.series?.frequency) && Array.isArray(file?.values) && file.values.length > 0
-    && file.values.every((v) => typeof v?.date === "string" && typeof v.value === "number");
-}
-
-/** None without a credit: the values are never shown uncredited. */
-async function readRecent(notice: SeriesNotice | undefined, load: Load): Promise<Recent | null> {
-  if (!notice?.shown || !notice.credit) return null;
-  const file = await load(`${notice.id}.json`).catch(() => null) as ObservationFile | null;
-  return isDrawable(file) ? { file, credit: notice.credit } : null;
-}
-
-/** Why a chart that should have daily or weekly values has none: a line that is missing without a word looks like a fault. */
-function missingRecent({ label, shown, credit }: SeriesNotice) {
-  if (!shown) return notShown(label);
-  return `${label}: ${credit ? "not available at the moment" : "not collected yet"}, so this chart has monthly values only.`;
-}
-
-/** The topic's series, in its order. One whose file is missing is left out; without the index there are none. */
-async function readSeries(topic: Topic, load: Load): Promise<Read> {
-  const [index, notices] = await Promise.all([load("index.json") as Promise<ForecastIndex>, readNotices(load)]);
-  const readOne = async (id: string) => {
-    const entry = index.series.find((s) => s.id === id);
-    if (!entry || isOff(notices, id)) return [];
-    const notice = notices.find((n) => n.explorer_series === id);
-    const [file, recent] = await Promise.all([
-      load(entry.file).catch(() => null) as Promise<ForecastSeriesFile | null>, readRecent(notice, load)]);
-    const edition = file?.series.id === id ? file.editions.find((e) => e.edition === file.updated.edition) : undefined;
-    if (file) known(file.series.label);
-    return file && edition ? [{ file, edition, recent, withoutRecent: notice && !recent ? missingRecent(notice) : undefined }] : [];
-  };
-  // A damaged file costs the page its own series, like one that is missing.
-  const read = await Promise.all(topic.series.map((id) => readOne(id).catch(() => [])));
-  return { shown: read.flat(), off: notices.filter((n) => topic.series.includes(n.id) && !n.shown).map((n) => n.label),
-    built: index.built_at };
-}
 
 export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load }) {
   // Every file from one published version; a page whose version is gone reads them all again (publication.ts).
@@ -81,11 +34,11 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   useEffect(() => {
     let current = true;
     setRead(null);
-    readSeries(topic, load).catch(() => ({ shown: [], off: [], built: null })).then((series) => current && setRead(series));
+    readSeries(topic.series, load).catch(() => ({ shown: [], off: [], built: null })).then((series) => current && setRead(series));
     return () => { current = false; };
   }, [topic, load]);
 
-  if (!read) return <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
+  if (!read) return <TopicLayout topic={topic} headline={<HeadlineSpace />} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p className="loading">Loading the forecast data…</p>} />;
   const { shown, off, built } = read;
   if (!shown.length && !off.length) return (
     <TopicLayout topic={topic} briefing={<LatestBriefing topic={topic.news} />} news={<News topic={topic.news} />} charts={<p role="alert">The forecast data is not available yet. Please try again later.</p>}
@@ -94,10 +47,11 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   return (
     <TopicLayout
       topic={topic}
+      headline={shown[0] && <HeadlineChart {...shown[0]} figures />}
       charts={<>
         <SectionDate section="explorer" built={built} />
-        {shown.map((series) => (
-          <Part key={series.file.series.id} name={series.file.series.label}><SeriesChart {...series} /></Part>
+        {shown.map((series, i) => (
+          <Part key={series.file.series.id} name={series.file.series.label}><SeriesChart {...series} told={i === 0} /></Part>
         ))}
         {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
@@ -113,7 +67,8 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   );
 }
 
-function SeriesChart({ file, edition, recent, withoutRecent }: Shown) {
+/** `told`: the headline gives the series' newest value and yearly figures already. */
+function SeriesChart({ file, edition, recent, withoutRecent, told }: Shown & { told: boolean }) {
   const [point, setPoint] = useState<string | null>(null);
   const [monthlyOnly, setMonthlyOnly] = useState(false);
   const { id, label, unit } = file.series;
@@ -132,7 +87,7 @@ function SeriesChart({ file, edition, recent, withoutRecent }: Shown) {
   const frequency = daily?.file.series.frequency;
   const dailyName = `${frequency === "weekly" ? "Weekly" : "Daily"} values${covering}`;
   const newest = daily?.file.values.at(-1);
-  const line = summary(file, edition, recent?.file ?? null);
+  const line = told ? "" : summary(file, edition, recent?.file ?? null);
   return (
     <section className="topic-chart" aria-labelledby={heading}>
       <h2 id={heading}>{label}</h2>

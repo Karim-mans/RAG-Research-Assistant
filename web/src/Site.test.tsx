@@ -295,3 +295,14 @@ describe("when a look for a published file fails", () => {
     expect(screen.getByRole("heading", { name: "Related energy forecasts" })).toBeVisible();
   });
 });
+
+test.each([
+  ["/oil", "oil"], ["/gas", "gas"], ["/electricity", "electricity"], ["/renewables", "renewables"], ["/inflation", "economy"],
+  ["/interest-rates", "economy"], ["/", null], ["/replay", null], ["/forecasts", null],
+])("%s takes its own colour, the menu bar included (%s)", (path, color) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+  render(<Site path={path} />);
+  const page = screen.getByRole("navigation", { name: "Site" }).closest(".site-nav")!.parentElement!;
+  expect(page).toContainElement(screen.getByRole("main"));
+  expect(page.getAttribute("data-topic")).toBe(color);
+});

@@ -91,7 +91,7 @@
 }
 .ledger .change-options button[aria-pressed=true], .ledger .change-options button:hover,
 .ledger .edition-report button:hover, .ledger .edition-track button:enabled:hover {
-  background: var(--band); color: white; border-color: var(--forecast);
+  background: var(--action); color: white; border-color: var(--action);
 }
 .ledger .edition-changes h2, .ledger .edition-report h2 { margin: 0 0 8px; font-size: 19px; }
 .ledger .edition-report button { margin: 4px 8px 4px 0; }
@@ -116,7 +116,7 @@
 .investigate select, .investigate textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px;
   background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; border: 1px solid var(--rule); }
 .investigate button { min-height: 44px; font: inherit; cursor: pointer; }
-.investigate > button, .investigate > form > button { padding: 8px 14px; color: white; background: var(--band); border: 0; }
+.investigate > button, .investigate > form > button { padding: 8px 14px; color: white; background: var(--action); border: 0; }
 /* The answer's own buttons (its passages, sharing, feedback) are secondary to the panel's filled ones. */
 .investigate :is(.answer, .share, .feedback) button { padding: 8px 16px; border: 1px solid var(--forecast); border-radius: 2px;
   color: var(--forecast); background: var(--panel); font-weight: 600; }

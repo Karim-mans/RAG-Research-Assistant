@@ -5,8 +5,10 @@ import "../forecast/explorer.css";
 import "./topic.css";
 
 /** The one order every topic page has. A part with nothing to show takes no room. */
-export function TopicLayout({ topic, charts, briefing, news, accuracy, related, headlines }: {
+export function TopicLayout({ topic, headline, charts, briefing, news, accuracy, related, headlines }: {
   topic: Pick<Topic, "title" | "opening" | "note">;
+  /** The chart beside the page's title. */
+  headline?: ReactNode;
   charts: ReactNode;
   /** The briefing's items about this topic. */
   briefing?: ReactNode;
@@ -21,8 +23,11 @@ export function TopicLayout({ topic, charts, briefing, news, accuracy, related, 
   return (
     <main className="ledger topic">
       <header className="band">
-        <h1>{topic.title}</h1>
-        <p>{topic.opening}</p>
+        <div>
+          <h1>{topic.title}</h1>
+          <p>{topic.opening}</p>
+        </div>
+        {headline}
       </header>
       <div className="chart-page">
         {topic.note && <p className="topic-note">{topic.note}</p>}
