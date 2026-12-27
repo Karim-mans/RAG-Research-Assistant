@@ -226,6 +226,15 @@ class ECBSurveyTest(unittest.TestCase):
                 change()
                 self.refused(message)
 
+    def test_a_saved_round_that_gains_a_year_is_refused_and_the_saved_figures_stay(self):
+        # The request asks for every year from the start, so a year added later would count from the round's day.
+        self.collect()
+        self.assertEqual(self.saved("target_year", "edition = '2025-01'"), [("2026",), ("2027",), ("2029",)])
+        self.site.add(*(row.replace(",2027,", ",2028,").replace(".2027.", ".2028.")
+                        for row in self.site.rows("2027", "2025-Q1")))
+        self.refused("ECB_SPF_BRENT for 2028 in the 2025-01 edition of ecb_spf was not there when the edition was saved",
+                     date(2026, 12, 29))
+
     def test_a_changed_list_of_releases_is_refused_and_the_saved_figures_stay(self):
         self.collect()
         good, site = self.site.pages[RELEASES], self.site
