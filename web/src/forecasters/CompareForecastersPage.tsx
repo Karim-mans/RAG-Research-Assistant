@@ -67,6 +67,11 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
                 the moment, so this shows {price.label} instead.
               </p>
             )}
+            {chosen.year && chosen.year !== year && (chosen.price ?? price.id) === price.id && (
+              <p role="status" className="year-unavailable">
+                Fewer than two forecasters that count have a figure for {chosen.year}, so this shows {year} instead.
+              </p>
+            )}
             <div className="chart-controls explorer-controls">
               <label className="field">
                 Price

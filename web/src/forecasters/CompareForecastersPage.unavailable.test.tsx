@@ -41,3 +41,24 @@ test.each(damaged)("%s says the figures are not available, without breaking the 
   render(<CompareForecastersPage load={serving(damage(copy()))} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("The forecasters’ figures are not available at the moment.");
 });
+
+test("a year only one forecaster that counts gives a figure for is not offered, and a shared address for it says so", async () => {
+  const file = copy();
+  const ecb = file.prices[0].forecasters.find((f) => f.series_id === "ECB_SPF_BRENT")!;
+  ecb.editions.at(-1)!.figures.push({ year: "2031", value: 70, locator: "made up", available_from: ecb.editions.at(-1)!.published_on });
+  const imf = file.prices[0].forecasters.find((f) => f.series_id === "IMF_WEO_OIL")!;
+  imf.editions.at(-1)!.figures.push({ year: "2030", value: 70, locator: "made up", available_from: imf.editions.at(-1)!.published_on });
+  history.replaceState(null, "", "/forecasts/compare?price=brent&year=2031");
+  render(<CompareForecastersPage load={serving(file)} />);
+  expect(await screen.findByText("Fewer than two forecasters that count have a figure for 2031, so this shows 2026 instead."))
+    .toBeVisible();
+  expect([...(screen.getByLabelText("Year") as HTMLSelectElement).options].map((o) => o.text))
+    .toEqual(["2025", "2026", "2027", "2028", "2029"]);
+});
+
+test("an address for a year that can be compared says nothing more", async () => {
+  history.replaceState(null, "", "/forecasts/compare?price=brent&year=2029");
+  render(<CompareForecastersPage load={serving(copy())} />);
+  await screen.findByRole("group", { name: /^Forecasts of the 2029 average/ });
+  expect(screen.queryByText(/Fewer than two forecasters/)).toBeNull();
+});
