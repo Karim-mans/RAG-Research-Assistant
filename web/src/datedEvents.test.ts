@@ -12,10 +12,9 @@ const shown = (...args: Parameters<typeof eventsAt>) => eventsAt(...args).map(({
 
 const levels = [event("war", { importance: "major" }), event("quota"), event("upkeep", { importance: "context" })];
 
-test("the selector shows major and significant events unless asked for fewer or for all", () => {
-  expect(shown(levels, { asOf: "2026-04-07" })).toEqual(["war", "quota"]);
+test("the selector shows every event unless asked for the major ones only", () => {
+  expect(shown(levels, { asOf: "2026-04-07" })).toEqual(["war", "quota", "upkeep"]);
   expect(shown(levels, { asOf: "2026-04-07", visibility: "major" })).toEqual(["war"]);
-  expect(shown(levels, { asOf: "2026-04-07", visibility: "all" })).toEqual(["war", "quota", "upkeep"]);
 });
 
 test("an event stays out until its document was published, whatever its level and however long ago it happened", () => {
@@ -25,7 +24,7 @@ test("an event stays out until its document was published, whatever its level an
 });
 
 test("looking back adds later events, marked, and the selector still applies", () => {
-  expect(shown(levels, { asOf: "2026-03-10", lookingBack: true })).toEqual(["war, not known then", "quota, not known then"]);
+  expect(shown(levels, { asOf: "2026-03-10", lookingBack: true, visibility: "major" })).toEqual(["war, not known then"]);
   expect(shown(levels, { asOf: "2026-04-07", lookingBack: true, visibility: "all" })).toEqual(["war", "quota", "upkeep"]);
 });
 

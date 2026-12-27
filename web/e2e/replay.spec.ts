@@ -44,7 +44,7 @@ test("events appear only once reported, looking back adds the later ones marked,
     await expect(page.locator("main")).not.toContainText(later);
   }
   // Both happened before the first step's release, so they are in the list but have no place on the axis.
-  await expect(page.getByRole("button", { name: /^Significant event, 20 October 2025: Invented quota cut/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Event, 20 October 2025: Invented quota cut/ })).toHaveCount(0);
   await expect(page.locator(".event-marker")).toHaveCount(0);
   await button(page, "Next").click();
   await button(page, "Next").click();
@@ -54,17 +54,22 @@ test("events appear only once reported, looking back adds the later ones marked,
   const marker = (await page.getByRole("button", { name: "Major event, 2 March 2026: Invented strait closure" }).boundingBox())!;
   await page.mouse.click(marker.x + marker.width / 2 - 20, marker.y + marker.height / 2);
   const chosen = page.getByRole("region", { name: "Chosen event" });
-  await expect(chosen).toContainText("Invented strait closure, 2 March 2026. Major.");
-  await expect(page.locator(".event-card")).toContainText("Invented strait closure");
-  await expect(chosen.getByRole("link", { name: "Read it at the EIA" })).toBeVisible();
+  await expect(chosen).toContainText("Invented strait closure");
+  await expect(chosen).toContainText("Major event 2 March 2026");
+  // The way from the marker to the card's links leaves it open.
+  await chosen.getByRole("link", { name: "EIA" }).hover();
+  await expect(chosen.getByRole("link", { name: "EIA" })).toBeVisible();
+  await chosen.getByRole("button", { name: "Close" }).click();
+  await expect(chosen).toHaveCount(0);
   await page.getByRole("combobox", { name: /^View/ }).selectOption("Looking back");
   await expect(events).toContainText("Published later, on 2 May 2026.");
   await expect(events).toContainText("Not known at the time: its availability is unknown.");
-  await page.getByRole("combobox", { name: /^Events/ }).selectOption("All events");
   await expect(events).toContainText("Invented refinery upkeep");
-  await expect(page).toHaveURL(/view=looking-back&events=all/);
+  await page.getByRole("combobox", { name: /^Events/ }).selectOption("Major only");
+  await expect(events).not.toContainText("Invented refinery upkeep");
+  await expect(page).toHaveURL(/view=looking-back&events=major/);
   await page.reload();
-  await expect(events).toContainText("Invented ceasefire");
+  await expect(events).toContainText("Invented strait closure");
   await expect(page.locator("main")).not.toContainText("came in at");
 });
 

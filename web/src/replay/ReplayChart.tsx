@@ -10,9 +10,9 @@ import { LinePath } from "@visx/shape";
 import { ChartKey } from "../chart/ChartKey";
 import { overlaps, TIP_CHAR, TIP_LINE, useWidth, type Box } from "../chart/ForecastChart";
 import { dayName, monthName } from "../chart/model";
-import { LEVEL_NAMES, LEVELS, type Importance, type ShownEvent } from "../datedEvents";
+import { isMajor, type ApprovedEvent, type ShownEvent } from "../datedEvents";
 import { EventCard } from "./EventCard";
-import { useGlide } from "./glide";
+import { STEP_MS, useGlide } from "./glide";
 import type { ReplayStep } from "./replay";
 
 const MARGIN = { top: 24, right: 16, bottom: 34, left: 44 };
@@ -30,15 +30,14 @@ function following(month: string) {
   return new Date(Date.UTC(year, number, 1)).toISOString().slice(0, 7);
 }
 
-/** An event's marker: its level shows by size and shape as well as colour, so colour is never the only sign. One not
+/** An event's marker: a major one shows by size and shape as well as colour, so colour is never the only sign. One not
  * known at the step is drawn hollow. */
-export function EventMark({ importance, x, y, later = false }: { importance: Importance; x: number; y: number; later?: boolean }) {
-  const className = `event-mark ${importance}${later ? " later" : ""}`;
-  if (importance === "major") {
+export function EventMark({ major, x, y, later = false }: { major: boolean; x: number; y: number; later?: boolean }) {
+  const className = `event-mark${major ? " major" : ""}${later ? " later" : ""}`;
+  if (major) {
     return <polygon className={className} points={`${x},${y - 8} ${x + 8},${y} ${x},${y + 8} ${x - 8},${y}`} />;
   }
-  if (importance === "significant") return <rect className={className} x={x - 5} y={y - 5} width={10} height={10} />;
-  return <circle className={className} cx={x} cy={y} r={3.5} />;
+  return <circle className={className} cx={x} cy={y} r={5} />;
 }
 
 /** Each event's row: the first with room beside the one before it, else the one with most. */
@@ -61,9 +60,9 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
   toward: ReplayStep | null;
   /** The events the view shows at this step. */
   events: ShownEvent[];
-  /** The ID of the event whose marker was chosen. */
+  /** The ID of the event whose marker was pressed: its card stays open. */
   picked: string | null;
-  onPick: (id: string) => void;
+  onPick: (id: string | null) => void;
   month: string;
   /** What happened, once the visitor has asked for it. */
   outcome: number | null;
@@ -108,20 +107,18 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     .sort((a, b) => a.event.day.localeCompare(b.event.day));
   const row = rowsOf(placed.map(({ event }) => x(time(event.day))), rows);
   const marked = placed.map((each, i) => ({ ...each, left: x(time(each.event.day)), up: row[i] * ROW - top + ROW / 2 + 4 }));
-  // One marker is in the tab order; arrow keys move between them, as between the points of the site's other charts.
-  const stop = marked.find(({ event }) => event.id === picked)?.event.id ?? marked[0]?.event.id;
 
   function keys(press: KeyboardEvent, i: number) {
     if (press.key === "Escape") return hold(null);
     if (press.key === "Enter" || press.key === " ") {
       press.preventDefault();
+      setByKeys(true);
       return choose(marked[i].event.id);
     }
     const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: marked.length - 1 }[press.key];
     if (to === undefined) return;
     press.preventDefault();
     if (!marked[to]) return;
-    onPick(marked[to].event.id);
     (markers.current?.children[to] as SVGGElement | undefined)?.focus();
   }
 
@@ -131,7 +128,32 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
   const [held, hold] = useState<Subject | null>(null);
   useEffect(() => hold(null), [reached.length]);
   const subject = over ?? held;
-  const event = subject?.kind === "event" ? marked.find(each => each.event.id === subject.id) : undefined;
+  // An event's card stays open once pressed, while the pop-ups of other markers and of the points still come and go.
+  const chosen = marked.find(({ event }) => event.id === picked);
+  const event = (subject?.kind === "event" && marked.find(each => each.event.id === subject.id)) || chosen;
+  const [byKeys, setByKeys] = useState(false);
+  // One marker is in the tab order; arrow keys move between them, as between the points of the site's other charts.
+  const stop = (held?.kind === "event" && marked.find(each => each.event.id === held.id) || chosen || marked[0])?.event.id;
+  function close() {
+    const marker = marked.findIndex(({ event }) => event.id === picked);
+    onPick(null);
+    hold(null);
+    // Back to the marker, so that the keyboard does not lose its place with the card.
+    if (byKeys) (markers.current?.children[marker] as SVGGElement | undefined)?.focus();
+  }
+  // As the replay plays, a major event's name shows for a moment when its marker comes, without being asked for.
+  const known = useRef(new Set(marked.map(({ event }) => event.id)));
+  const [named, setNamed] = useState<{ id: string; more: number } | null>(null);
+  useEffect(() => {
+    const fresh = marked.filter(({ event }) => !known.current.has(event.id));
+    known.current = new Set(marked.map(({ event }) => event.id));
+    const major = fresh.filter(({ event }) => isMajor(event));
+    if (!playing || !major.length) return setNamed(null);
+    setNamed({ id: major[0].event.id, more: major.length - 1 });
+    const gone = setTimeout(() => setNamed(null), STEP_MS - 200);
+    return () => clearTimeout(gone);
+  }, [reached.length]);
+  const naming = !event && marked.find(({ event }) => event.id === named?.id);
   const point = subject?.kind === "point" ? points.find(p => p.id === subject.id) : undefined;
   // The figure stands where the line, and the way it is on, runs through it least: left of its point if it can. It is
   // placed by the axes at rest, so that it does not hop about while they slide.
@@ -152,10 +174,24 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     const crossed = along.filter(on => on.left > box.left && on.left < box.right && on.up > box.top - 2 && on.up < box.bottom + 2).length;
     return { left: left as boolean, down: down as number, crossed: box.left < 0 || box.right > innerWidth + MARGIN.right ? Infinity : crossed };
   }).reduce((best, each) => each.crossed < best.crossed ? each : best);
-  const tipLines = point && [format(point.value), point.name];
+  const tipLines = point && pointLines(points.indexOf(point));
   const tipBox = point && tipLines && beside(x(point.at), y(point.value), tipLines);
   const covered = tipBox && overlaps(tipBox, figureBox(spot.left, spot.down, x(current.at), y(current.value)));
 
+  // A step's price and its change, its edition and release day, and the events since the edition before: only when they
+  // happened, as the heading says, not that they moved the price.
+  function pointLines(i: number) {
+    const { value, move, edition } = { ...reached[i], value: reached[i].value.value };
+    const shift = move === null ? "" : move === 0 ? ", unchanged" : `, ${move > 0 ? "up" : "down"} ${amount(move, format)}`;
+    const before = reached[i - 1]?.edition;
+    const since = before ? marked.filter(({ event, knownThen }) => knownThen && event.day > before.released_on && event.day <= edition.released_on) : [];
+    const named = since.slice(0, 2).map(({ event }) => event.label);
+    return [
+      `${format(value)}${shift}`, points[i].name, `Released ${dayName(edition.released_on)}`,
+      ...(named.length ? [`Since the ${monthName(before!.edition)} edition:`, ...named] : []),
+      ...(since.length > 2 ? [`and ${since.length - 2} more`] : []),
+    ];
+  }
   // A point's pop-up always touches its point: above it, below, right or left, wherever it fits and hides least of the line.
   function beside(left: number, up: number, lines: string[]): Box {
     const wide = Math.max(...lines.map(line => line.length)) * TIP_CHAR + 16;
@@ -163,14 +199,16 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     const from = Math.max(0, Math.min(left - wide / 2, innerWidth - wide));
     const boxes = [[from, up - high - 12], [from, up + 12], [left + 14, up - high / 2], [left - 14 - wide, up - high / 2]]
       .map(([start, startUp]) => ({ left: start, right: start + wide, top: startUp, bottom: startUp + high }))
-      .filter(box => box.left >= 0 && box.right <= innerWidth + MARGIN.right && box.top >= -top && box.bottom <= innerHeight);
-    return clearest(boxes);
+      .filter(box => box.left >= 0 && box.right <= innerWidth + MARGIN.right && box.top >= -top && box.bottom <= innerHeight + MARGIN.bottom);
+    // Over the months' names only where there is no other room.
+    const clear = boxes.filter(box => box.bottom <= innerHeight);
+    return clearest(clear.length ? clear : boxes);
   }
   // An event's card hangs under the markers, on the side of its dotted line where it hides less of the forecast.
-  const cardWidth = Math.min(290, innerWidth);
+  const cardWidth = Math.min(300, innerWidth);
   const cardLeft = event && clearest([event.left + 12, event.left - 12 - cardWidth].map((start) => {
     const from = Math.max(0, Math.min(start, innerWidth - cardWidth));
-    return { left: from, right: from + cardWidth, top: CARD_TOP, bottom: CARD_TOP + 150 };
+    return { left: from, right: from + cardWidth, top: CARD_TOP, bottom: CARD_TOP + 240 };
   })).left;
 
   // What the mouse is over: in the events' rows the marker beside it; in the plot a point close by, else an event's
@@ -186,13 +224,15 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
     if (up < 8 - MARGIN.top) return marker && (pressed || marker.far < 24) ? { kind: "event", id: marker.each.event.id } : null;
     const near = closest(points, p => Math.hypot(x(p.at) - left, y(p.value) - up));
     const rule = closest(marked, each => Math.abs(each.left - left));
-    if (near.far > 14 && rule && rule.far < 6 && up < innerHeight) return { kind: "event", id: rule.each.event.id };
+    // With a card open, the way to its links must not open another.
+    if (near.far > 14 && rule && rule.far < 6 && up < innerHeight && (pressed || !chosen)) return { kind: "event", id: rule.each.event.id };
     return { kind: "point", id: closest(points, p => Math.abs(x(p.at) - left)).each.id };
   }
   function press(pointer: MouseEvent<SVGElement>) {
     const subject = subjectAt(pointer, true);
     hold(subject);
-    if (subject?.kind === "event") onPick(subject.id);
+    setByKeys(false);
+    onPick(subject?.kind === "event" ? subject.id : null);
   }
   function choose(id: string) {
     hold({ kind: "event", id });
@@ -251,11 +291,11 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
               {marked.map(({ event, knownThen, left, up }, i) => (
                 <g key={event.id} role="button" aria-pressed={event.id === picked}
                   tabIndex={event.id === stop ? 0 : -1} onKeyDown={press => keys(press, i)}
-                  onClick={(press) => { press.stopPropagation(); choose(event.id); }}
+                  onClick={(press) => { press.stopPropagation(); setByKeys(false); choose(event.id); }}
                   onFocus={focus => byKeyboard(focus.currentTarget, { kind: "event", id: event.id })} onBlur={() => hold(null)}
-                  className={`event-marker${subject?.kind === "event" && subject.id === event.id ? " told" : ""}`} aria-label={`${LEVEL_NAMES[event.importance]} event, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
+                  className={`event-marker${subject?.kind === "event" && subject.id === event.id ? " told" : ""}`} aria-label={`${isMajor(event) ? "Major event" : "Event"}, ${dayName(event.day)}: ${event.label}${knownThen ? "" : ", not known at this step"}`}>
                   <circle className="event-ring" cx={left} cy={up} r={11} />
-                  <EventMark importance={event.importance} x={left} y={up} later={!knownThen} />
+                  <EventMark major={isMajor(event)} x={left} y={up} later={!knownThen} />
                 </g>
               ))}
             </g>
@@ -281,28 +321,43 @@ export function ReplayChart({ reached, toward, events, picked, onPick, month, ou
             )}
           </Group>
         </svg>
-        {event && <EventCard event={event.event} knownThen={event.knownThen} left={MARGIN.left + cardLeft!} top={top + CARD_TOP} width={cardWidth} />}
+        {naming && (
+          <p className="event-naming" aria-hidden="true" style={{ top: top + CARD_TOP, ...(naming.left > innerWidth / 2
+            ? { right: width - MARGIN.left - naming.left } : { left: MARGIN.left + naming.left }) }}>
+            {naming.event.label}{named!.more > 0 && ` and ${named!.more} more`}
+          </p>
+        )}
+        {event && (
+          <EventCard event={event.event} knownThen={event.knownThen} held={event === chosen} focused={byKeys} onClose={close}
+            left={MARGIN.left + cardLeft!} top={top + CARD_TOP} width={cardWidth} />
+        )}
       </div>
       {children}
       <ChartKey
         marks={["forecast", ...(target !== null ? ["edition-marker" as const] : []), ...(outcome !== null ? ["outcome" as const] : [])]}
         names={{ forecast: "Forecast, on the day each edition came out", "edition-marker": `Start of ${monthName(month)}` }}
       />
-      {marked.length > 0 && <EventKey levels={LEVELS.filter(level => marked.some(({ event }) => event.importance === level))} />}
+      {marked.length > 0 && <EventKey events={marked.map(({ event }) => event)} />}
     </>
   );
 }
 
-/** The levels drawn, by marker: size and shape say it as well as colour. */
-function EventKey({ levels }: { levels: Importance[] }) {
+/** The size of a change; one smaller than the last digit shown is still a change. */
+export function amount(move: number, format: (value: number) => string) {
+  const shown = format(Math.abs(move));
+  return shown === format(0) ? "slightly" : shown;
+}
+
+/** The markers drawn: size and shape tell a major event as well as colour. */
+function EventKey({ events }: { events: ApprovedEvent[] }) {
   return (
     <ul className="event-key" aria-label="Event markers">
-      {levels.map(level => (
-        <li key={level}>
-          <svg width={20} height={20} aria-hidden="true"><EventMark importance={level} x={10} y={10} /></svg>{LEVEL_NAMES[level]} event
+      {[true, false].filter(major => events.some(event => isMajor(event) === major)).map(major => (
+        <li key={String(major)}>
+          <svg width={20} height={20} aria-hidden="true"><EventMark major={major} x={10} y={10} /></svg>{major ? "Major event" : "Event"}
         </li>
       ))}
-      <li>Point at a marker to see what happened; press it for the source.</li>
+      <li>Point at a marker to see what happened; press it to keep it open.</li>
     </ul>
   );
 }

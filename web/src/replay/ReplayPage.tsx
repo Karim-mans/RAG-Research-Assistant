@@ -16,9 +16,9 @@ import { ViewLink } from "../forecast/ViewLink";
 import { attempt, Part } from "../Part";
 import { NotPublished, useFile, usePublication, type Load } from "../publication";
 import { PRESS_MS, STEP_MS, still } from "./glide";
-import { EventList, PickedEvent, type EventsState } from "./EventList";
+import { EventList, type EventsState } from "./EventList";
 import { readReplay, REPLAY_SERIES, replayPath, resolveReplay, type Place, type ReplayStep } from "./replay";
-import { ReplayChart } from "./ReplayChart";
+import { amount, ReplayChart } from "./ReplayChart";
 import { finite, known } from "../known";
 import "../chart/chart.css";
 import "../forecast/explorer.css";
@@ -148,7 +148,8 @@ function Replay({ file, found, place, events, onChange }: {
   const recorded = revealed ? file.outcomes.find(o => o.period === month) : undefined;
   const outcome = recorded && asChartOutcome(recorded);
   // The buttons and the chart are one view: a press brings the rest of it on screen, and only a press does.
-  const press = (act: () => void) => { act(); player.current?.scrollIntoView?.({ block: "nearest" }); };
+  // It closes an event's card too, which would lie over what the press is meant to show.
+  const press = (act: () => void) => { act(); pick(null); player.current?.scrollIntoView?.({ block: "nearest" }); };
   const previous = () => press(() => { setMoving(null); go(at - 1); });
   // A second press while the line is on its way reaches that step at once and sets off for the one after.
   const next = () => press(() => {
@@ -166,8 +167,11 @@ function Replay({ file, found, place, events, onChange }: {
   const reasons = ({ edition, move }: ReplayStep) => move === null ? [] : shown.flatMap(({ event, knownThen }) => !knownThen ? [] : event.reasons
     .filter(r => r.series === series && r.edition === edition.edition && r.published_on <= step.edition.released_on)
     .map(reason => ({ event, reason })));
-  // Going back to a step before an event was known drops the chosen one with the rest.
-  const chosen = shown.find(({ event }) => event.id === picked);
+  // Pressing a marker is a wish to read: the line finishes its way to the next step and rests there.
+  function choose(id: string | null) {
+    pick(id);
+    if (id !== null && playing) setMoving(still() ? null : "step");
+  }
   return (
     <>
       <h2 className="replay-title">{file.series.label} for {monthName(month)}</h2>
@@ -180,13 +184,12 @@ function Replay({ file, found, place, events, onChange }: {
           </button>
           <button type="button" aria-disabled={last} onClick={next}>Next</button>
         </div>
-        <ReplayChart key={`${series} ${month}`} playing={playing} reached={reached} toward={toward} events={shown} picked={picked} onPick={pick} month={month} outcome={outcome?.value ?? null}
+        <ReplayChart key={`${series} ${month}`} playing={playing} reached={reached} toward={toward} events={shown} picked={picked} onPick={choose} month={month} outcome={outcome?.value ?? null}
           label={`${file.series.label}, ${file.series.unit}`} format={format} axis={axis}>
           <p className="replay-now" role="status" aria-label="Current step">
             {stepName(step)}: <strong>{format(step.value.value)}</strong>{moveText(reached, at, format)}
           </p>
-          <p className="replay-points">Each point is one report’s forecast for {monthName(month)}.</p>
-          {chosen && <PickedEvent each={chosen} onClose={() => pick(null)} />}
+          <p className="replay-points">Each point is one edition (monthly report) and its forecast for {monthName(month)}.</p>
         </ReplayChart>
       </div>
       <section className="replay-step" aria-label="This step">
@@ -261,9 +264,7 @@ function moveText(steps: ReplayStep[], at: number, format: (value: number) => st
   if (size === null) return "";
   const from = `from the ${monthName(steps[at - 1].edition.edition)} edition`;
   if (size === 0) return `, unchanged ${from}`;
-  // A move smaller than the last digit shown is still a move.
-  const shown = format(Math.abs(finite(size)));
-  return `, ${size > 0 ? "up" : "down"} ${shown === format(0) ? "slightly" : shown} ${from}`;
+  return `, ${size > 0 ? "up" : "down"} ${amount(finite(size), format)} ${from}`;
 }
 
 function gapText({ skipped }: ReplayStep) {

@@ -120,9 +120,9 @@ test("each step gives its edition, release day, value, move and workbook cell, a
 
 test("the page says that the month chosen is the one being forecast", async () => {
   await open("?series=BREPUUS&month=2026-03");
-  expect(screen.getByText("Each point is one report’s forecast for March 2026.")).toBeInTheDocument();
+  expect(screen.getByText("Each point is one edition (monthly report) and its forecast for March 2026.")).toBeInTheDocument();
   await userEvent.selectOptions(screen.getByLabelText("Month being forecast"), "June 2026");
-  expect(screen.getByText("Each point is one report’s forecast for June 2026.")).toBeInTheDocument();
+  expect(screen.getByText("Each point is one edition (monthly report) and its forecast for June 2026.")).toBeInTheDocument();
 });
 
 test("a re-issued edition is marked and stands at its own date, after the edition it precedes", async () => {
@@ -245,7 +245,7 @@ test("the steps work from the keyboard, and a button that can do no more keeps t
 test("play goes one step at a time, pauses, and stops at the last step without revealing", async () => {
   await open("?series=BREPUUS&month=2026-03");
   vi.useFakeTimers();
-  const wait = () => act(() => vi.advanceTimersToNextTimer());
+  const wait = () => act(() => vi.advanceTimersByTime(1_800));
   fireEvent.click(button("Play"));
   wait();
   expect(reached()).toHaveLength(2);
@@ -271,18 +271,18 @@ test("a view or events choice changed while the replay plays is kept by the step
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
   act(() => vi.advanceTimersByTime(300)); // part of the way to the next step
-  fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "all" } });
-  act(() => vi.advanceTimersToNextTimer());
+  fireEvent.change(screen.getByRole("combobox", { name: "Events" }), { target: { value: "major" } });
+  act(() => vi.advanceTimersByTime(1_800));
   expect(reached()).toHaveLength(2);
-  expect(address()).toMatchObject({ step: "2025-11", view: "normal", events: "all" });
+  expect(address()).toMatchObject({ step: "2025-11", view: "normal", events: "major" });
   act(() => vi.advanceTimersByTime(1_000));
   fireEvent.change(screen.getByLabelText("View"), { target: { value: "looking-back" } });
-  act(() => vi.advanceTimersToNextTimer());
+  act(() => vi.advanceTimersByTime(1_800));
   expect(reached()).toHaveLength(3);
-  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
-  act(() => vi.advanceTimersToNextTimer());
+  expect(address()).toMatchObject({ view: "looking-back", events: "major" });
+  act(() => vi.advanceTimersByTime(1_800));
   expect(reached()).toHaveLength(4);
-  expect(address()).toMatchObject({ view: "looking-back", events: "all" });
+  expect(address()).toMatchObject({ view: "looking-back", events: "major" });
 });
 
 const lineEnd = (container: HTMLElement) =>
@@ -358,29 +358,30 @@ const chart = (container: HTMLElement) => container.querySelector(".replay-playe
 // jsdom has no layout: the chart is 720 px wide with its corner at 0, 0, its plot 44 px in and 64 px down.
 const place = (left: number, up: number) => ({ clientX: 44 + left, clientY: 64 + up });
 
-test("pointing at the plot shows the nearest point's price and edition, and a press keeps it until the next step", async () => {
+test("pointing at the plot shows the nearest point's price, change, edition and events since the one before, and a press keeps it until the next step", async () => {
   const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-01");
   expect(popup(container)).toEqual([]);
   const [left, up] = ring(container);
   fireEvent.pointerMove(chart(container), place(left + 3, up + 3));
-  expect(popup(container)).toEqual(["$53.33", "January 2026 edition"]);
+  expect(popup(container)).toEqual(["$53.33, down $11.89", "January 2026 edition", "Released 13 January 2026",
+    "Since the November 2025 edition:", "Invented refinery upkeep"]);
   fireEvent.pointerMove(chart(container), place(5, 200));
-  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition", "Released 7 October 2025"]);
   fireEvent.pointerLeave(chart(container));
   expect(popup(container)).toEqual([]);
   fireEvent.click(chart(container), place(5, 200));
-  expect(popup(container)).toEqual(["$60.11", "October 2025 edition"]);
+  expect(popup(container)).toEqual(["$60.11", "October 2025 edition", "Released 7 October 2025"]);
   await userEvent.click(button("Next"));
   expect(popup(container)).toEqual([]);
 });
 
-test("pointing at an event's marker or its dotted line names it on the chart, and a press opens its sentence too", async () => {
+test("pointing at an event's marker or its dotted line names it on the chart, and a press keeps it open with its source", async () => {
   const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-03");
   const marker = screen.getByRole("button", { name: /Invented strait closure/ });
   const [left, up] = ["cx", "cy"].map(name => Number(marker.querySelector(".event-ring")!.getAttribute(name)));
   for (const over of [place(left + 4, up), place(left + 2, 200)]) {
     fireEvent.pointerMove(chart(container), over);
-    expect(card(container)).toEqual(["Invented strait closure", "Major event, 2 March 2026", `“${event("inv-strait").quote}”`]);
+    expect(card(container)).toEqual(["Invented strait closure", "Major event 2 March 2026", `“${event("inv-strait").quote}”`]);
     expect(screen.queryByRole("region", { name: "Chosen event" })).toBeNull();
     fireEvent.pointerLeave(chart(container));
   }
@@ -445,7 +446,7 @@ test("another series chosen while the replay plays stays chosen, at its first st
   await open("?series=BREPUUS&month=2026-03", invented({ "NGHHUUS.json": { ...BRENT, series: { ...BRENT.series, id: "NGHHUUS" } } }));
   vi.useFakeTimers();
   fireEvent.click(button("Play"));
-  act(() => vi.advanceTimersToNextTimer());
+  act(() => vi.advanceTimersByTime(1_800));
   fireEvent.change(screen.getByLabelText("Series"), { target: { value: "NGHHUUS" } });
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(address()).toMatchObject({ series: "NGHHUUS", step: "2025-10" });
@@ -530,7 +531,7 @@ const eventNames = () => eventItems().map(item => item.querySelector("strong")!.
 const markers = (container: HTMLElement) => [...container.querySelectorAll("svg[role=group] .event-marker")];
 
 test("at every step of the normal view no event first available later is on the page, in any text, label, count or marker", async () => {
-  const { container } = await open("?series=BREPUUS&month=2026-03&events=all");
+  const { container } = await open("?series=BREPUUS&month=2026-03");
   for (let at = 0; at < 5; at++) {
     const everything = container.innerHTML + document.title;
     for (const [id, from] of Object.entries(FROM)) {
@@ -548,7 +549,7 @@ test("at every step of the normal view no event first available later is on the 
 });
 
 test("looking back adds what was published later, marked with its day, and keeps the steps and the outcome hidden", async () => {
-  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back&events=all");
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11&view=looking-back");
   expect(reached()).toHaveLength(2);
   const list = eventList();
   expect(list).toHaveAccessibleName("Dated events, looking back");
@@ -565,7 +566,7 @@ test("looking back adds what was published later, marked with its day, and keeps
   expect(list).toHaveTextContent("Few dated events have been approved for this series so far.");
   expect(container.querySelectorAll(".event-mark.later").length).toBeGreaterThan(0);
   expect(document.body).not.toHaveTextContent("124.77");
-  await waitFor(() => expect(address()).toMatchObject({ step: "2025-11", view: "looking-back", events: "all" }));
+  await waitFor(() => expect(address()).toMatchObject({ step: "2025-11", view: "looking-back" }));
   // Back to the normal view, the later ones go.
   await userEvent.selectOptions(within(list).getByLabelText("View"), "As known at this step");
   expect(eventItems()).toHaveLength(2);
@@ -573,29 +574,26 @@ test("looking back adds what was published later, marked with its day, and keeps
   expect(address()).toMatchObject({ view: "normal" });
 });
 
-test("the selector narrows the levels, major and significant by default, and its choice is in the address", async () => {
+test("the selector shows every event unless asked for major ones only, and its choice is in the address", async () => {
   await open("?series=BREPUUS&month=2026-03&step=2026-01");
-  expect(within(eventList()).getByLabelText("Events")).toHaveDisplayValue("Major and significant");
+  expect(within(eventList()).getByLabelText("Events")).toHaveDisplayValue("All events");
   expect(within(within(eventList()).getByLabelText("Events")).getAllByRole("option").map(o => o.textContent))
-    .toEqual(["Major only", "Major and significant", "All events"]);
-  expect(eventNames()).toEqual(["Invented pipeline fire", "Invented quota cut"]);
+    .toEqual(["Major only", "All events"]);
+  expect(eventNames()).toEqual(["Invented pipeline fire", "Invented quota cut", "Invented refinery upkeep"]);
   await userEvent.selectOptions(within(eventList()).getByLabelText("Events"), "Major only");
   expect(eventNames()).toEqual(["Invented pipeline fire"]);
-  expect(address()).toMatchObject({ events: "major" });
-  await userEvent.selectOptions(within(eventList()).getByLabelText("Events"), "All events");
-  expect(eventNames()).toEqual(["Invented pipeline fire", "Invented quota cut", "Invented refinery upkeep"]);
   // Moving on keeps the choice.
   await userEvent.click(button("Next"));
-  expect(address()).toMatchObject({ step: "2026-03", events: "all" });
+  expect(address()).toMatchObject({ step: "2026-03", events: "major" });
 });
 
-test("no event of the levels chosen says so without telling of later ones", async () => {
+test("no major event says so without telling of later ones", async () => {
   await open("?series=BREPUUS&month=2026-03&events=major", invented({ "events.json": { ...EVENTS, events: [event("inv-strait")] } }));
-  expect(eventList()).toHaveTextContent("No dated event at the levels chosen had been reported by this step.");
+  expect(eventList()).toHaveTextContent("No major dated event had been reported by this step.");
   expect(markers(document.body)).toHaveLength(0);
 });
 
-test("each event shows its level, its availability in words, EIA's sentence and its document", async () => {
+test("each event shows whether it is major, its availability in words, EIA's sentence and its document", async () => {
   await open("?series=BREPUUS&month=2026-03&step=2025-11");
   const [fire, quota] = eventItems();
   expect(fire).toHaveTextContent("Invented pipeline fire, 14 September 2025. Major.");
@@ -604,39 +602,72 @@ test("each event shows its level, its availability in words, EIA's sentence and 
   expect(quota).toHaveTextContent(`“${event("inv-quota").quote}”`);
   expect(quota).toHaveTextContent("Invented article 2, published 28 October 2025.");
   expect(within(quota).getByRole("link", { name: "Read it at the EIA" })).toHaveAttribute("href", event("inv-quota").url);
-  // The level by shape as well as colour: a diamond for major, a square for significant.
+  expect(quota).toHaveTextContent("Invented quota cut, 20 October 2025.");
+  expect(eventList()).not.toHaveTextContent(/significant/i);
+  // By shape as well as colour: a diamond for a major one, a circle for any other.
   expect(fire.querySelector("polygon.event-mark.major")).not.toBeNull();
-  expect(quota.querySelector("rect.event-mark.significant")).not.toBeNull();
-  expect(screen.getByRole("button", { name: "Significant event, 20 October 2025: Invented quota cut" })).toBeInTheDocument();
+  expect(quota.querySelector("circle.event-mark")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Event, 20 October 2025: Invented quota cut" })).toBeInTheDocument();
   expect(eventList()).toHaveTextContent("timing alone is not a cause");
   expect(eventList()).toHaveTextContent("collected later, often long after it was published");
 });
 
-test("a marker chosen by press or by keyboard shows its event in full under the chart, and going back drops it", async () => {
-  await open("?series=BREPUUS&month=2026-03&step=2026-03&events=all");
+test("a marker pressed keeps its event's card open, and the replay's buttons, a press elsewhere or Close take it away", async () => {
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2026-03");
   const chosen = () => screen.queryByRole("region", { name: "Chosen event" });
   expect(chosen()).toBeNull();
   const strait = screen.getByRole("button", { name: /Invented strait closure/ });
   await userEvent.click(strait);
   expect(strait).toHaveAttribute("aria-pressed", "true");
-  expect(chosen()).toHaveTextContent("Invented strait closure, 2 March 2026. Major.");
+  expect(chosen()).toHaveTextContent("Invented strait closureMajor event 2 March 2026");
   expect(chosen()).toHaveTextContent(event("inv-strait").quote!);
-  expect(within(chosen()!).getByRole("link", { name: "Read it at the EIA" })).toHaveAttribute("href", event("inv-strait").url);
-  strait.focus();
-  await userEvent.keyboard("{Home}");
-  const quota = screen.getByRole("button", { name: /Invented quota cut/ });
-  expect(quota).toHaveFocus();
-  expect(chosen()).toHaveTextContent("Invented quota cut");
-  await userEvent.keyboard("{End}");
-  expect(strait).toHaveFocus();
-  // One stop for the tab key, however many markers there are.
-  expect(markers(document.body).filter(each => each.getAttribute("tabindex") === "0")).toEqual([strait]);
+  expect(within(chosen()!).getByRole("link", { name: "EIA" })).toHaveAttribute("href", event("inv-strait").url);
+  await userEvent.click(within(chosen()!).getByRole("button", { name: "Close" }));
+  expect(chosen()).toBeNull();
+  await userEvent.click(strait);
+  fireEvent.click(chart(container), place(5, 200));
+  expect(chosen()).toBeNull();
+  await userEvent.click(strait);
   await userEvent.click(button("Previous"));
   expect(chosen()).toBeNull();
   expect(document.body).not.toHaveTextContent("Invented strait closure");
   await userEvent.click(button("Next"));
-  await userEvent.click(within(chosen()!).getByRole("button", { name: "Close" }));
   expect(chosen()).toBeNull();
+});
+
+test("the arrow keys move between markers, Enter opens a card and goes to it, and Escape comes back", async () => {
+  await open("?series=BREPUUS&month=2026-03&step=2026-03");
+  const strait = screen.getByRole("button", { name: /Invented strait closure/ });
+  act(() => strait.focus());
+  await userEvent.keyboard("{Home}");
+  const quota = screen.getByRole("button", { name: /Invented quota cut/ });
+  expect(quota).toHaveFocus();
+  expect(quota).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByRole("region", { name: "Chosen event" })).toHaveFocus();
+  // One stop for the tab key, however many markers there are.
+  expect(markers(document.body).filter(each => each.getAttribute("tabindex") === "0")).toEqual([quota]);
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("region", { name: "Chosen event" })).toBeNull();
+  expect(quota).toHaveFocus();
+});
+
+test("a major event's name shows for a moment as the replay plays to it, and pressing a marker lets the replay rest", async () => {
+  motion(false);
+  const { container } = await open("?series=BREPUUS&month=2026-03&step=2025-11");
+  const naming = () => container.querySelector(".event-naming")?.textContent;
+  vi.useFakeTimers();
+  fireEvent.click(button("Play"));
+  pass(1_800); // January: the refinery's upkeep is no major event
+  expect(reached()).toHaveLength(3);
+  expect(naming()).toBeUndefined();
+  pass(1_800);
+  expect(naming()).toBe("Invented strait closure");
+  fireEvent.click(screen.getByRole("button", { name: /Invented quota cut/ }));
+  expect(naming()).toBeUndefined();
+  pass(10_000);
+  expect(button("Play again")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Chosen event" })).toHaveTextContent("Invented quota cut");
 });
 
 test("markers close in time stand in rows apart, and the chart keeps its height as they come", async () => {
