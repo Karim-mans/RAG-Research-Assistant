@@ -328,7 +328,7 @@ class SwitchOffTests(SeriesCase):
                                                             "edition. Licensed under CC BY 3.0 IGO.")
         # The newest round by the fixtures' day, as the ECB names it.
         self.assertEqual(self.notice("ECB_SPF_BRENT")["credit"],
-                         "Source: ECB Survey of Professional Forecasters, First quarter of 2026 round.")
+                         "Source: ECB Survey of Professional Forecasters (First quarter of 2026 round)")
         for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS", "ECB_SPF_BRENT"])},
                              "ECB_SPF_BRENT": {"brent": (True, ["BREPUUS", "WB_BRENT"])},
                              "WB_US_GAS": {"us_gas": (True, ["NGHHUUS"])},

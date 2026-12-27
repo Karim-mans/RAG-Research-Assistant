@@ -672,7 +672,7 @@
         {
           "id": "ECB_SPF_BRENT",
           "label": "ECB Survey of Professional Forecasters, average expected oil price",
-          "credit": "Source: ECB Survey of Professional Forecasters, {date} round.",
+          "credit": "Source: ECB Survey of Professional Forecasters ({date} round)",
           "show": true,
           "download": true,
           "quote": false,
