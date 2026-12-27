@@ -141,7 +141,8 @@ function SeriesChart({ file, edition, recent, withoutRecent, told, forecasters }
         Open {label} in the Forecast Explorer
       </a>
       {replay && <a className="open-explorer" href={replay.href}>Replay how its forecast moved</a>}
-      {COMPARED[id] && <CompareLink file={forecasters} price={COMPARED[id]} className="open-explorer" />}
+      {/* Its own part: a damaged forecasters.json takes away the link only, not the chart. */}
+      {COMPARED[id] && <Part fallback=""><CompareLink file={forecasters} price={COMPARED[id]} className="open-explorer" /></Part>}
     </section>
   );
 }

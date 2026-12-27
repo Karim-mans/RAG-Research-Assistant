@@ -273,11 +273,14 @@ test("there is no link to the forecasters compared until two that count have fig
   const brentAlone = structuredClone(sample);
   brentAlone.prices[0].forecasters = brentAlone.prices[0].forecasters.filter((f) => ["BREPUUS", "IMF_WEO_OIL"].includes(f.series_id));
   for (const [path, file] of [["/oil", brentAlone], ["/oil", new NotPublished("forecasters.json")], ["/gas", new Error("503")],
-    ["/gas", { format: "forecaster-figures/0" }], ["/electricity", sample]] as const) {
+    ["/gas", { format: "forecaster-figures/0" }], ["/gas", { format: "forecaster-figures/1", prices: [{ id: "us_gas" }] }],
+    ["/electricity", sample]] as const) {
     const { unmount } = render(<TopicPage topic={TOPICS[path]} load={withForecasters(file)} />);
     await screen.findAllByRole("group", { name: /^April 2026 edition, / });
     await screen.findAllByRole("link", { name: /^Open .* in the Forecast Explorer$/ });
     expect(compareLinks()).toEqual([]);
+    // A damaged file takes away the link only, never the chart beside it.
+    expect(screen.queryByRole("alert"), `${path} ${JSON.stringify(file)}`).toBeNull();
     unmount();
   }
 });
