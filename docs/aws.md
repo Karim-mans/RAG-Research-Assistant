@@ -386,7 +386,7 @@ These steps for a lost disk have not been rehearsed on the server.
 
 ### Taking the archive back from version 9 on the server
 
-Version 9 adds the `forecaster_figures` table ([ingestion](ingestion.md#take-back-the-forecaster-figures-table)). Before going back to images from before it, follow the steps for version 8 below with two changes: name the copy `eia-at-version-9.sqlite3`, and use `revert_forecaster_figures` in the command. It refuses an archive at any version but 9 and changes nothing then. To go back further, run the version 8 command after it. This has been tested on small archives only, not on the server or on a copy of the live archive.
+Version 9 adds the `forecaster_figures` table ([ingestion](ingestion.md#take-back-the-forecaster-figures-table)). Before going back to images from before it, follow the steps for version 8 below with two changes: name the copy `eia-at-version-9.sqlite3`, and use `revert_forecaster_figures` in the command. It refuses an archive at any version but 9 and changes nothing then. To go back further, run the version 8 command after it. This worked on a copy of the live archive of 22 December 2026; it has not been rehearsed on the server.
 
 ### Taking the archive back from version 8 on the server
 
