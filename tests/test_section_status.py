@@ -18,13 +18,14 @@ from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
-from scripts.ingestion.collectors import bea, hmt_forecasts, world_bank
+from scripts.ingestion.collectors import bea, ecb_spf, hmt_forecasts, world_bank
 from scripts.ingestion.storage import store_article
 from scripts.sources.permissions import switch
 from tests import test_daily_run
 from tests.test_bea import KEY, FakeBea
 from tests.forecast_fixtures import uk_inflation
 from tests.test_daily_run import article
+from tests.test_ecb_spf import ECB, RELEASES
 from tests.test_fed_projections import held
 from tests.test_forecast_files import edition
 from tests.test_hmt_forecasts import NAMED, GovUk
@@ -33,6 +34,7 @@ from tests.test_world_bank import PAGE, WorldBank, page as world_bank_page
 ROOT = Path(__file__).resolve().parents[1]
 ECONOMY = ("hmt_forecasts", "fed_projections", "bea")
 collect_treasury, collect_bea, collect_world_bank = hmt_forecasts.collect, bea.collect, world_bank.collect  # the real ones, which the nights' fakes replace
+collect_survey = ecb_spf.collect
 
 
 def projections_page():
@@ -371,6 +373,54 @@ daily.run(steps)
         self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
         self.assertIn("links no file of price forecasts", report.alert(record)[1])
         self.assertEqual(self.forecasters(), {"BREPUUS": 2, "WB_BRENT": 4})
+        self.assertEqual(self.section("forecasters")[0], "partly_updated")
+        self.assertEqual([self.section(name)[0] for name in ("explorer", "inflation")], ["updated", "updated"])
+
+    def forecaster(self, series):
+        """One forecaster of Brent as a visitor's comparison holds it."""
+        forecasts = self.paths.public / "forecasts"
+        version = json.loads((forecasts / "current.json").read_text())["version"]
+        brent = json.loads((forecasts / version / "forecasters.json").read_text())["prices"][0]
+        return next(f for f in brent["forecasters"] if f["series_id"] == series)
+
+    def test_the_ecb_surveys_forecasts_reach_the_comparison_and_a_night_it_fails_changes_nothing_else(self):
+        site = ECB()  # the data service's reply and the list of releases as downloaded on 2026-12-27
+        self.enterContext(patch.object(cli, "fetch", site))
+        self.enterContext(patch.object(ecb_spf, "REQUEST_INTERVAL", 0))
+        self.first_night()
+        tonight = "2026-12-15T03:30:00Z"
+        with patch.object(ecb_spf, "collect", collect_survey):
+            record = self.night(15)
+            self.assertEqual(record["status"], "succeeded", self.problems)
+            self.assertEqual(record["added"]["ecb_spf"], {"documents": 0, "checked": 8, "files": 1, "observations": 24})
+            self.assertEqual(self.forecasters(), {"BREPUUS": 1, "ECB_SPF_BRENT": 8})
+            self.assertEqual(self.section("forecasters"), ("updated", tonight, tonight))
+            survey = self.forecaster("ECB_SPF_BRENT")
+            self.assertEqual((survey["name"], survey["publication"], survey["counted"]),
+                             ("ECB survey", "Survey of Professional Forecasters", True))
+            self.assertIn("The survey covers next year and later, not the current year.", survey["note"])
+            editions = {edition["edition"]: edition for edition in survey["editions"]}
+            self.assertEqual({edition: each["published_on"] for edition, each in editions.items()},
+                             {"2025-01": "2025-01-31", "2025-04": "2025-04-22", "2025-07": "2025-07-25",
+                              "2025-10": "2025-10-31", "2026-01": "2026-02-06", "2026-04": "2026-05-04",
+                              "2026-07": "2026-07-24", "2026-10": "2026-10-30"})
+            first, last = (next(f for f in editions[edition]["figures"] if f["year"] == "2026")
+                           for edition in ("2025-01", "2025-10"))
+            self.assertEqual((first["value"], first["contributors"], first["available_from"]),
+                             (72.4705693918975, 40, "2025-01-31"))
+            self.assertEqual((last["value"], last["contributors"], last["available_from"]),
+                             (64.38353232721904, 42, "2025-10-31"))
+            # Each figure says how many forecasters gave it, and none is for the round's own year.
+            self.assertTrue(all("contributors" in f for each in editions.values() for f in each["figures"]))
+            self.assertEqual([f["year"] for f in editions["2026-01"]["figures"]], ["2027", "2028", "2030"])
+            self.assertFalse([f for edition, each in editions.items() for f in each["figures"] if f["year"] <= edition[:4]])
+            site.pages[RELEASES] = site.pages[RELEASES].replace(b"/ecb.spf", b"/ecb.")  # it links no round's page
+            self.workbook("2026-12", "2026-12-08", [2.] * 13)
+            record = self.night(16)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        self.assertIn("lists no round of the survey from 2025-Q1 on", report.alert(record)[1])
+        self.assertEqual(self.forecasters(), {"BREPUUS": 2, "ECB_SPF_BRENT": 8})
+        self.assertEqual(self.forecaster("ECB_SPF_BRENT")["editions"], survey["editions"])
         self.assertEqual(self.section("forecasters")[0], "partly_updated")
         self.assertEqual([self.section(name)[0] for name in ("explorer", "inflation")], ["updated", "updated"])
 
