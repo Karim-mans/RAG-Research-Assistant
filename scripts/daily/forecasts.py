@@ -121,9 +121,11 @@ def build_forecasters(steps, out):
                 return None
         raise ValueError("the archive no longer holds any forecaster's figures")
     except Exception as error:
-        if served.is_file():
+        kept = served.is_file()
+        if kept:
             shutil.copyfile(served, out / FORECASTERS)
-        return f"Compare forecasters not rebuilt, what is served is kept: {type(error).__name__}: {error}"
+        return (f"Compare forecasters {'not rebuilt, what is served is kept' if kept else 'not built'}: "
+                f"{type(error).__name__}: {error}")
 
 
 def keep_previous(current, out):

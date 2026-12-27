@@ -142,13 +142,20 @@ class ForecastersFileTest(unittest.TestCase):
         self.assertIsNone(self.written())
 
     def night(self, served):
-        """Stage the file for a site that serves `served`; returns what was staged and what went wrong."""
+        """Stage the file for a site that serves `served`, or nothing for None; returns what was staged and what went wrong."""
         for name in ("served", "out"):
             (self.folder / name).mkdir(exist_ok=True)
-        (self.folder / "served" / "forecasters.json").write_text(served)
+        if served is not None:
+            (self.folder / "served" / "forecasters.json").write_text(served)
         steps = SimpleNamespace(served_files=self.folder / "served", paths=SimpleNamespace(archive=self.archive))
         problem = build_forecasters(steps, self.folder / "out")
-        return (self.folder / "out" / "forecasters.json").read_text(), problem
+        staged = self.folder / "out" / "forecasters.json"
+        return staged.read_text() if staged.exists() else None, problem
+
+    def test_a_first_night_that_cannot_build_the_file_does_not_say_that_one_is_kept(self):
+        self.outlook(("2026-09", "2026-09-09", "2026-08", [60.0] * 24), build=False)
+        self.assertEqual(self.night(None), (None, "Compare forecasters not built: ValueError: the saved values of EIA's "
+                                                  "outlook are not those of the workbooks the archive holds"))
 
     def test_the_nightly_step_keeps_the_served_file_when_a_figure_cannot_be_right(self):
         self.world_bank()
