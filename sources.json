@@ -654,6 +654,52 @@
       ]
     },
     {
+      "id": "ecb_spf",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "ESCB statistics reuse policy: free reuse with the source quoted",
+      "credit": "Source: ECB Survey of Professional Forecasters.",
+      "publisher": "European Central Bank · Survey of Professional Forecasters",
+      "source_type": "Price forecasts",
+      "coverage": "The average oil price the forecasters the ECB surveys expect in each calendar year from next year on, and how many gave one, by quarterly round.",
+      "pilot_use": "Compare forecasters view only; not indexed or searched.",
+      "archive_coverage": "Not collected yet. Eight rounds, first quarter of 2025 to fourth quarter of 2026, can be read.",
+      "publication_and_updates": "Quarterly, in January or February, April or May, July and October. The data service gives no publication day, so each round's is taken from the ECB's list of survey releases. A corrected figure is saved beside the first copy, not over it.",
+      "public_use": "The ESCB's policy on the reuse of its statistics (read 2026-12-27): publicly released statistics may be reused free of charge, commercially or not, on the condition that the source is quoted (e.g. \"Source: ECB statistics.\") and that the statistics, metadata included, are not modified. Only the averages and counts the ECB publishes are taken, never one forecaster's answer.",
+      "terms_url": "https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html",
+      "series": [
+        {
+          "id": "ECB_SPF_BRENT",
+          "label": "ECB Survey of Professional Forecasters, average expected oil price",
+          "credit": "Source: ECB Survey of Professional Forecasters, {date} round.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The policy allows more, but no text of the survey is collected, so there is nothing to quote or give to the model. The survey report says forecasters are asked for Brent crude oil prices in US dollars; the data service only says oil price."
+        }
+      ],
+      "access": [
+        {
+          "role": "API",
+          "format": "CSV",
+          "url": "https://data-api.ecb.europa.eu/service/data/SPF/Q.U2.ASSU.OIL..Q.AVG+NUM?format=csvdata&startPeriod=2025",
+          "authentication": "No key",
+          "verification": "Direct GET 200, text/csv, 43,253 bytes with the rounds of 2025 and 2026, parsed (2026-12-27)",
+          "usage": "One request a run. Only the averages (AVG) and the number of forecasters who answered (NUM), by calendar year and round; individual answers are never asked for. Rows of rolling horizons (P3M to P12M) and the long term (LT) are not read. The reply is not saved."
+        },
+        {
+          "role": "Listing",
+          "format": "HTML",
+          "url": "https://www.ecb.europa.eu/stats/ecb_surveys/survey_of_professional_forecasters/html/all-releases.en.html",
+          "authentication": "No key",
+          "verification": "Direct GET 200, lists every round since 2018 with its day and page (2026-12-27)",
+          "usage": "One request a run, for each round's publication day and page. A round not listed yet waits."
+        }
+      ]
+    },
+    {
       "id": "boe_database",
       "public_index": true,
       "official": true,
