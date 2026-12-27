@@ -158,9 +158,11 @@ def _month_after(year, month):
 
 
 def figures(raw, listing, listing_url):
-    """The figures to save, as dicts of the table's columns, the rounds that wait for a publication day and the rounds
-    listed."""
-    published = releases(listing, listing_url)
+    """The figures to save, as dicts of the table's columns, and the rounds that wait for a publication day."""
+    return _figures(raw, releases(listing, listing_url))
+
+
+def _figures(raw, published):
     digest = sha256(raw).hexdigest()
     found, waiting = [], []
     for survey_round, years in sorted(parse(raw).items()):
@@ -174,7 +176,7 @@ def figures(raw, listing, listing_url):
                           "target_year": year, "value": value, "contributors": forecasters,
                           "published_on": day.isoformat(), "url": url, "locator": f"{key}, {survey_round}",
                           "sha256": digest})
-    return found, waiting, set(published)
+    return found, waiting
 
 
 def replies(read):
@@ -191,7 +193,8 @@ def replies(read):
 
 def collect(run):
     raw, listing, listing_url = replies(run.read)
-    found, waiting, listed = figures(raw, listing, listing_url)
+    published = releases(listing, listing_url)
+    found, waiting = _figures(raw, published)
     held = {round_of(edition) for edition, in run.db.execute(
         "SELECT DISTINCT edition FROM forecaster_figures WHERE source_id = ?", (SOURCE,))}
     if lost := sorted(held - {round_of(figure["edition"]) for figure in found}):
@@ -213,10 +216,10 @@ def collect(run):
         run.note(f"The ECB survey's {_names(waiting)} {'is' if len(waiting) == 1 else 'are'} in its data service but "
                  "not in its list of survey releases, so it has no publication day yet and is not saved.")
     late = [each for each in due(run.until) if each not in {round_of(figure["edition"]) for figure in found} | {*waiting}]
-    if absent := [each for each in late if each not in listed]:
+    if absent := [each for each in late if each not in published]:
         run.note(f"The ECB survey's {_names(absent)} should be out and {'is' if len(absent) == 1 else 'are'} in neither "
                  "its data service nor its list of survey releases.")
-    if unserved := [each for each in late if each in listed]:
+    if unserved := [each for each in late if each in published]:
         run.note(f"The ECB survey's {_names(unserved)} should be out and {'is' if len(unserved) == 1 else 'are'} in "
                  "its list of survey releases but not in its data service, so it is not saved.")
 
@@ -228,7 +231,7 @@ def _names(rounds):
 def dry_run(read):
     """Print what would be fetched and kept. Nothing is saved."""
     raw, listing, listing_url = replies(read)
-    found, waiting, _ = figures(raw, listing, listing_url)
+    found, waiting = figures(raw, listing, listing_url)
     store.check(found)
     print(f"{len(raw):>9,} bytes  {endpoints(SOURCE)['API']}\n{len(listing):>9,} bytes  {listing_url}")
     for _, each in groupby(found, key=lambda figure: figure["edition"]):
