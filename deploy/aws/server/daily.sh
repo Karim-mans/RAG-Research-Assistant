@@ -114,7 +114,7 @@ image_tag=$(parameter image-tag)
 # answers a missing name with no value instead of an error, read here as empty.
 EIA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/eia-api-key" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
-# BEA's data API key, optional in the same way. BEA is paused for now (PAUSED_SOURCES in scripts/daily/run.py).
+# BEA's data API key, optional in the same way.
 BEA_API_KEY=$(aws ssm get-parameters --names "$RAG_PARAMETERS/bea-api-key" --with-decryption \
   --query "Parameters[0].Value || ''" --output text)
 # Whether the run prepares the Latest changes cards' explanations (paid): "on" or "off", set with
