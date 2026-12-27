@@ -123,6 +123,8 @@ def releases(raw, url):
                 continue
             year, quarter = page.groups()
             survey_round, said = f"{year}-Q{quarter}", term.get("isodate")
+            if survey_round < FIRST_ROUND:  # never read, so an odd old entry stops nothing
+                continue
             try:
                 day = date.fromisoformat(said)
             except ValueError:
@@ -134,7 +136,7 @@ def releases(raw, url):
                                 f"{max(day, found[survey_round][0])}")
             found[survey_round] = (day, page.group())
     if not found:
-        raise _unlisted("lists no round of the survey")
+        raise _unlisted(f"lists no round of the survey from {FIRST_ROUND} on")
     return found
 
 

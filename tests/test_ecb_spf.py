@@ -246,6 +246,13 @@ class ECBSurveyTest(unittest.TestCase):
                 change()
                 self.refused(message)
 
+    def test_an_odd_entry_for_a_round_before_2025_is_no_reason_to_refuse_the_list(self):
+        self.site.edit(RELEASES, '<dl class="ecb-basicList">', '<dl class="ecb-basicList"><dt isoDate="2024-11-05"></dt>'
+                       '<dd><div class="title"><a href="ecb.spf2024q4.en.html">Revised</a></div></dd>')  # a second day
+        self.site.edit(RELEASES, 'isoDate="2019-10-25"', 'isoDate="2020-01-10"')  # outside its quarter
+        self.collect()
+        self.assertEqual(dict(self.saved("DISTINCT edition, published_on")), PUBLISHED)
+
     def test_a_round_dated_ahead_is_refused(self):
         self.site.edit(RELEASES, 'isoDate="2026-10-30"', 'isoDate="2026-12-30"')
         self.refused("2027 in the 2026-10 edition of ecb_spf is dated 2026-12-30, which is still ahead")
