@@ -10,15 +10,17 @@ import json
 
 from scripts.dated_events import events_file
 from scripts.dated_events.review import read_reviewed
+from scripts.forecasters import file_format as forecasters_format
 from scripts.forecasts import SERIES
 from scripts.forecasts.cards import one_per_place
-from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations
+from scripts.forecasts.file_format import OBSERVATION_FILES, dump, problems_in_observations, shape_problems
 from scripts.sources.permissions import permissions
 from scripts.sources.publishers import PUBLISHERS
 
 NOTICES = "series.json"
 INFLATION = "inflation.json"
 RATES = "rates.json"
+FORECASTERS = forecasters_format.FILE
 ECONOMY = (INFLATION, RATES)  # the Economy pages' files, one part per country
 # The US part's PCE blocks: all items (DPCERG) and excluding food and energy (DPCCRG).
 PCE_BLOCKS = ("pce", "pce_core")
@@ -33,7 +35,7 @@ UNREADABLE = (AttributeError, IndexError, KeyError, RecursionError, TypeError, V
 def permitted(files, allowed, *, approved=None):
     """The files (name to bytes) that may be published. One that cannot be read is left out: nobody can tell what it
     holds. `approved` is for tests: the events file is held against the committed reviewed.json."""
-    index, economy, observed, result = {}, {}, {}, {}
+    index, economy, forecasters, observed, result = {}, {}, {}, {}, {}
     for name, raw in files.items():
         try:
             content = json.loads(raw)
@@ -48,6 +50,9 @@ def permitted(files, allowed, *, approved=None):
             elif name in ECONOMY:
                 _notices({}, allowed, {}, [kept])
                 economy[name] = kept
+            elif name == FORECASTERS:
+                _notices({}, allowed, {}, [], kept)
+                forecasters = kept
             elif feed := OBSERVATION_FILES.get(name):
                 if problems := problems_in_observations(content, feed):
                     raise ValueError(problems[0])
@@ -61,7 +66,7 @@ def permitted(files, allowed, *, approved=None):
         if kept is not None:
             result[name] = raw if kept == content else dump(kept).encode()
     if result:
-        result[NOTICES] = dump(_notices(index, allowed, observed, list(economy.values()))).encode()
+        result[NOTICES] = dump(_notices(index, allowed, observed, list(economy.values()), forecasters)).encode()
     return result
 
 
@@ -76,6 +81,8 @@ def _kept(name, content, allowed):
         return _inflation(content, allowed)
     if name == RATES:
         return _rates(content, allowed)
+    if name == FORECASTERS:
+        return _forecasters(content, allowed)
     if name.startswith("report_"):
         return content if may_quote(allowed) else {}
     if name in LISTS:
@@ -248,6 +255,18 @@ def _pce(held, allowed):
     return pce
 
 
+def _forecasters(content, allowed):
+    """The Compare forecasters view's file with the forecasters that may be shown. The file states no summary and no
+    error, so nothing else holds a withheld one's figures. The real price is EIA's, and goes with its series. The shape
+    is checked first, which refuses any field not in the format."""
+    if problems := shape_problems(content, forecasters_format.SHAPE):
+        raise ValueError(problems[0])
+    return {**content, "prices": [
+        {**price, "real": price["real"] if price["real"] and allowed.may("show", price["real"]["series_id"]) else None,
+         "forecasters": [each for each in price["forecasters"] if allowed.may("show", each["series_id"])]}
+        for price in content["prices"]]}
+
+
 def _block(held, allowed, *fields):
     """One series' block, or None when there is none or it may not be shown."""
     return _only(held, "series_id", "unit", "url", *fields) if held and allowed.may("show", held["series_id"]) else None
@@ -283,10 +302,11 @@ def figures_held(files):
     return frozenset(each["id"] for each in json.loads(notices)["series"] if each["credit"]) if notices else frozenset()
 
 
-def _notices(index, allowed, observed, economy):
+def _notices(index, allowed, observed, economy, forecasters=None):
     """Each registered series: whether it is shown and, if so, its credit with the date its values go to. `observed` is
     the last day in each file of daily or weekly values; the index knows only days that no edition's month covers.
-    `economy` holds the Economy pages' files."""
+    `economy` holds the Economy pages' files, `forecasters` the Compare forecasters view's."""
+    explorer = {series.code for series in SERIES}
     reached = {}  # the Inflation page's series go to a month, not a day, but for EIA's outlook
     for part in (part for file in economy for part in file.get("parts", ())):
         if figures := part.get("figures"):
@@ -303,6 +323,9 @@ def _notices(index, allowed, observed, economy):
             reached[outlook["series_id"]] = _day(outlook["released_on"])
         for pce in filter(None, (part.get(name) for name in PCE_BLOCKS)):
             reached[pce["series_id"]] = _month([m["period"] for m in pce["values"] if m["index"]][-1])
+    for each in (each for price in (forecasters or {}).get("prices", ()) for each in price["forecasters"]):
+        newest = each["editions"][-1]  # EIA's own credit, used when the index cannot be read, names a day
+        reached[each["series_id"]] = _day(newest["published_on"]) if each["series_id"] in explorer else newest["name"]
     released = {edition["edition"]: edition["released_on"] for edition in index.get("editions", ())}
     updated = {entry["id"]: entry["updated"] for entry in index.get("series", ()) if "updated" in entry}
     notices = []

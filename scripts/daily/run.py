@@ -116,8 +116,7 @@ DAILY_SOURCES = ("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "boe_data
 # by hand. BLS's collector reads the monthly price indexes again, but not the release text (docs/ingestion.md).
 # EIA's weekly petroleum report must stay out until its collector is repaired: it cannot read EIA's real pages, and the
 # summary file it takes has not been renewed since September 2026 (docs/ingestion.md).
-PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "hmt_forecasts", sections.FED_PROJECTIONS, "bea",
-                  "world_bank", "ecb_spf")
+PAUSED_SOURCES = ("bls", "desnz", "eia_gas_storage", "eia_petroleum", "world_bank", "ecb_spf")
 SUMMARIZED = ("eia_news",)
 STEPS = ("backup", "collect", "headlines", "news_attention", "summarize", "export", "keywords", "embed", "public_index", "check", "forecasts",
          "explanations", "events", "briefing", "switch")
@@ -421,6 +420,9 @@ class Steps:
                 if economy_problem := forecasts.build_economy(self, out, section):
                     problem = "; ".join(filter(None, (problem, economy_problem)))
                     self.not_rebuilt = self.not_rebuilt | {section}
+            if forecasters_problem := forecasts.build_forecasters(self, out):
+                problem = "; ".join(filter(None, (problem, forecasters_problem)))
+                self.not_rebuilt = self.not_rebuilt | {"forecasters"}
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
             if news_problem := self.write_news(out, details):

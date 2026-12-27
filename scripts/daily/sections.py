@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 
 from scripts.daily.news import listed_publishers
-from scripts.deploy.permitted import INFLATION, RATES
+from scripts.deploy.permitted import FORECASTERS, INFLATION, RATES
 from scripts.deploy.publish import DATES, NEWS, STATUS
 from scripts.forecasts.file_format import dump
 from scripts.sources.registry import REGISTRY, unsearched_publishers
@@ -63,6 +63,13 @@ def _economy(name):
     return lambda folder: _read(folder / name) or None
 
 
+def _forecasters(folder):
+    """The Compare forecasters view's figures, but for the day each publisher was last read, which moves each night."""
+    if not (data := _read(folder / FORECASTERS)):
+        return None
+    return [{**price, "forecasters": [{**each, "read_on": None} for each in price["forecasters"]]} for price in data["prices"]]
+
+
 # The Fed's projections, read from the pages its collector saved (scripts/economy/fed_projections.py). The nightly run
 # lists them among its sources, so that they can be paused and reported like one, but they are no publisher of their own.
 FED_PROJECTIONS = "fed_projections"
@@ -92,6 +99,8 @@ SECTIONS = {
     "inflation": Section(_economy(INFLATION), lambda names: names & {"ons", "hmt_forecasts", "bls", "eia_steo", "bea", "fed",
                                                                       FED_PROJECTIONS}),
     "rates": Section(_economy(RATES), lambda names: names & {"boe_database", "hmt_forecasts", "fed", FED_PROJECTIONS}),
+    # Only the forecasters read by the nightly run: the others' figures are entered by hand.
+    "forecasters": Section(_forecasters, lambda names: names & {"eia_steo", "world_bank", "ecb_spf"}),
     # Published briefings live beside the bundles, so no bundle has them and no rollback moves them
     # (scripts/briefing/published.py): the run says whether tonight's was published, quiet or failed, and the page
     # shows the briefing's own day. Every source can bring something new to it.
