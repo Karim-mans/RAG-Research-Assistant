@@ -1377,6 +1377,8 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
     def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
             if day.isoformat() != "2026-06-17":
@@ -1820,6 +1822,8 @@ class ProviderFailureTests(unittest.TestCase):
                                          RunnerTests.scores)
 
     def failing_models(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -1885,6 +1889,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
     def failing_research(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 

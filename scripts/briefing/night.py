@@ -16,9 +16,10 @@ planned at its most before it starts, writing's and checking's shares set aside 
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
 when no research counts and the money left out or stopped a question. If a question also failed for another reason,
 such as a provider's outage, the night fails in research instead. After a capped or failed night the next one lists
-its stories again (what_is_new.NO_BRIEFING). A
-night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
-and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
+its stories again (what_is_new.NO_BRIEFING). A call the provider fails, by a lost connection say, is tried again twice
+before it counts as failed, a question's research from its start (money.NightSpend.tried). A night run again (the same
+date, whatever the run's version) shares the record, so it cannot spend the cap twice, and it reuses what it already
+paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
 
 Topic and region of each item come from the news labels' plain rules (scripts/sources/news_labels.py) applied to what
 the item rests on, never from a model: the topics of all its documents and figures, and the region they share, or
@@ -182,11 +183,12 @@ def researched(pick, by_id, models, spend, *, day, cutoff, store, index, withhel
         return None, reason
 
     def paid(question, **options):
-        with spend.step("research", step_key, money.QUESTION_MOST, pick["id"]) as step:
+        def answered(step):
             saved = models.research(question, **options)
             research.save_run(store, saved)  # on disk before the step ends, so a reuse finds it
             step["bought"] = saved.run_id
-        return saved
+            return saved
+        return spend.tried("research", step_key, money.QUESTION_MOST, pick["id"], answered)
     return research.research(pick, by_id, paid, day=day, cutoff=cutoff, store=store), None
 
 
