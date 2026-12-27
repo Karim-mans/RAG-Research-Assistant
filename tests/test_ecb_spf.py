@@ -175,6 +175,22 @@ class ECBSurveyTest(unittest.TestCase):
                          [(1, 79.7041080074225, 40, "2026-10-30", "2026-10-30"), (2, 81.5, 40, "2026-10-30", "2027-01-05")])
         self.assertEqual(self.collect(date(2027, 1, 6)).observations, 0)  # it is compared with the newest copy
 
+    def test_a_change_the_nearest_cent_does_not_show_saves_nothing_and_keeps_the_first_value(self):
+        self.collect()
+        self.site.edit(DATA, "2026-Q4,79.7041080074225,", "2026-Q4,79.7041080074231,")
+        self.assertEqual(self.collect(date(2027, 1, 5)).observations, 0)
+        self.site.edit(DATA, "2026-Q4,79.7041080074231,", "2026-Q4,79.6950001,")
+        self.assertEqual(self.collect(date(2027, 1, 6)).observations, 0)
+        self.assertEqual(self.saved("copy, value", "edition = '2026-10' AND target_year = '2027'"),
+                         [(1, 79.7041080074225)])
+
+    def test_a_change_of_one_cent_is_saved_as_a_corrected_copy(self):
+        self.collect()
+        self.site.edit(DATA, "2026-Q4,79.7041080074225,", "2026-Q4,79.71,")
+        self.assertEqual(self.collect(date(2027, 1, 5)).observations, 1)
+        self.assertEqual(self.saved("copy, value", "edition = '2026-10' AND target_year = '2027'"),
+                         [(1, 79.7041080074225), (2, 79.71)])
+
     def test_a_second_change_on_the_day_of_the_first_waits_for_the_next_run(self):
         self.collect()
         self.site.edit(DATA, "2026-Q4,79.7041080074225,", "2026-Q4,81.5,")

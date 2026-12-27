@@ -196,6 +196,14 @@ def collect(run):
         where = "list of survey releases" if lost[0] in waiting else "data service's reply"
         raise ValueError(f"The ECB survey's {_names(lost[:1])} was saved before and is no longer in its {where}. "
                          "The saved figures stay.")
+    # The page shows a price to the nearest cent, so a change it would not show keeps the value saved before.
+    newest = {(edition, year): value for edition, year, value in run.db.execute(
+        "SELECT edition, target_year, value FROM forecaster_figures WHERE source_id = ? AND series_id = ? ORDER BY copy",
+        (SOURCE, SERIES))}
+    for figure in found:
+        before = newest.get((figure["edition"], figure["target_year"]))
+        if before is not None and round(before, 2) == round(figure["value"], 2):
+            figure["value"] = before
     run.observations += store.save(run.db, found)
     run.files += 1
     run.processed += len({figure["edition"] for figure in found})
