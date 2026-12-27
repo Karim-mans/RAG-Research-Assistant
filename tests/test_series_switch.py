@@ -18,6 +18,7 @@ from scripts.deploy.publish import POINTER, is_public
 from scripts.economy import fed_projections, rates
 from scripts.economy.forecast_rules import RULES
 from scripts.economy.inflation import UK_CPI, UK_FORECASTS, US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE
+from scripts.forecasters.registry import FORECASTERS
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import problems_in_index, problems_in_series_file
 from scripts.forecasts.series import SERIES
@@ -313,6 +314,39 @@ class SwitchOffTests(SeriesCase):
         said = self.run_command("publish")
         self.assertIn("rates.json cannot be read", said)
         self.assertNotIn("rates.json", self.published())
+        self.assertIn("index.json", self.published())
+
+    def forecasters(self):
+        """{price: (whether its real price is given, its forecasters)} as a visitor gets them."""
+        return {price["id"]: (price["real"] is not None, [f["series_id"] for f in price["forecasters"]])
+                for price in json.loads(self.published()["forecasters.json"])["prices"]}
+
+    def test_each_forecaster_leaves_the_comparison_alone_and_eias_takes_the_real_price_with_it(self):
+        everyone = {"brent": (True, ["BREPUUS", "WB_BRENT"]), "us_gas": (True, ["NGHHUUS", "WB_US_GAS"])}
+        self.assertEqual(self.forecasters(), everyone)
+        self.assertEqual(self.notice("WB_BRENT")["credit"], "Source: World Bank, Commodity Markets Outlook, October 2025 "
+                                                            "edition. Licensed under CC BY 3.0 IGO.")
+        for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS"])}, "WB_US_GAS": {"us_gas": (True, ["NGHHUUS"])},
+                             "BREPUUS": {"brent": (False, ["WB_BRENT"])}, "NGHHUUS": {"us_gas": (False, ["WB_US_GAS"])}}.items():
+            with self.subTest(series):
+                self.run_command("series", "off", series)
+                self.assertEqual(self.forecasters(), {**everyone, **left})
+                self.assertEqual((self.notice(series)["shown"], self.notice(series)["credit"]), (False, None))
+                self.run_command("series", "on", series)
+                self.assertEqual(self.forecasters(), everyone)
+
+    def test_a_field_of_the_comparison_that_is_not_in_its_format_or_a_forecaster_nobody_vouches_for_is_not_published(self):
+        path = self.root / "bundles" / "two" / "forecasts" / "forecasters.json"
+        good = json.loads(path.read_text())
+        stranger = json.loads(path.read_text())
+        stranger["prices"][0]["forecasters"][1]["series_id"] = "EXAMPLE_BANK"
+        path.write_text(json.dumps(stranger))
+        self.run_command("publish")
+        self.assertEqual(self.forecasters()["brent"], (True, ["BREPUUS"]))
+        good["prices"][0]["forecasters"][1]["editions"][0]["figures"][0]["named"] = 98.7654
+        path.write_text(json.dumps(good))
+        self.assertIn("forecasters.json cannot be read", self.run_command("publish"))
+        self.assertNotIn("forecasters.json", self.published())
         self.assertIn("index.json", self.published())
 
     def us_rates(self):
@@ -693,6 +727,7 @@ class RegistryTests(SeriesCase):
     def test_every_series_the_site_publishes_has_an_entry_with_its_credit_and_permissions(self):
         allowed = permissions()
         self.assertEqual(set(allowed.terms), {s.code for s in SERIES} | {f.api_series for f in FEEDS}
+                         | {f.series for f in FORECASTERS if f.source in {t.source for t in allowed.terms.values()}}
                          | {UK_CPI, UK_FORECASTS[1], US_CPI, US_OUTLOOK, US_PCE, US_PCE_CORE, rates.BANK_RATE, rates.UK_FORECASTS[1],
                             rates.US_RATE, fed_projections.RATE, fed_projections.PCE})
         self.assertEqual({t.explorer_series: t.id for t in allowed.terms.values() if t.explorer_series},
