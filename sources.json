@@ -654,6 +654,82 @@
       ]
     },
     {
+      "id": "australia_req",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "CC BY 4.0",
+      "credit": "Department of Industry, Science and Resources, Office of the Chief Economist, Resources and Energy Quarterly, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "publisher": "Australian Government · Resources and Energy Quarterly",
+      "source_type": "Forecast releases",
+      "coverage": "The Brent crude oil price forecast for calendar years, in nominal US dollars a barrel.",
+      "pilot_use": "Compare forecasters only; entered by hand, not indexed or searched.",
+      "archive_coverage": "Seven editions, March 2025 to December 2026. There is no March 2026 edition.",
+      "publication_and_updates": "Quarterly. An edition can come out after the month it is named for (September 2025 on 7 October 2025).",
+      "public_use": "CC BY 4.0: credit the Department of Industry, Science and Resources, Office of the Chief Economist. Only the calendar-year nominal Brent forecasts are taken: never July to June years, real prices or the projections beyond the forecast years.",
+      "terms_url": "https://creativecommons.org/licenses/by/4.0/",
+      "series": [
+        {
+          "id": "AU_REQ_BRENT",
+          "label": "Australian government forecast of the Brent crude oil price",
+          "credit": "Source: Department of Industry, Science and Resources, Office of the Chief Economist, Resources and Energy Quarterly ({date}). Licensed under CC BY 4.0.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "Entered by hand from each edition's report and forecast-data spreadsheet (scripts/forecasters/entered.json)."
+        }
+      ],
+      "access": [
+        {
+          "role": "Edition list",
+          "format": "HTML",
+          "url": "https://www.industry.gov.au/publications/resources-and-energy-quarterly",
+          "authentication": "No key",
+          "verification": "Scripted downloads are refused. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. Each edition's figures are entered by hand and entered in scripts/forecasters/entered.json for approval."
+        }
+      ]
+    },
+    {
+      "id": "imf_weo",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "IMF copyright: data may be reused with credit; commercial reuse needs the IMF's permission",
+      "credit": "Source: International Monetary Fund, World Economic Outlook",
+      "publisher": "International Monetary Fund · World Economic Outlook",
+      "source_type": "Forecast releases",
+      "coverage": "The assumed average oil price for calendar years: the simple average of UK Brent, Dubai Fateh and West Texas Intermediate, based on futures markets.",
+      "pilot_use": "Compare forecasters only, shown beside Brent and never counted; entered by hand, not indexed or searched.",
+      "archive_coverage": "The April and October editions, April 2025 to October 2026. The January and July Updates are not taken.",
+      "publication_and_updates": "Twice a year, in April and October. The assumption is in Chapter 1, Table 1.1's note, and in the Statistical Appendix.",
+      "public_use": "Credit the IMF. Its data may be reused with credit; commercial reuse would need the IMF's permission. The IMF bans automated bulk downloads, so no code in this repository visits it.",
+      "terms_url": "https://www.imf.org/en/About/copyright-and-terms",
+      "series": [
+        {
+          "id": "IMF_WEO_OIL",
+          "label": "IMF assumed average oil price (Brent, Dubai and WTI)",
+          "credit": "Source: International Monetary Fund, World Economic Outlook ({date}).",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "Not Brent alone, so shown but not counted. Entered by hand from each edition (scripts/forecasters/entered.json)."
+        }
+      ],
+      "access": [
+        {
+          "role": "Edition list",
+          "format": "HTML",
+          "url": "https://www.imf.org/en/publications/weo",
+          "authentication": "No key",
+          "verification": "Automated bulk downloads are banned. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. The figures from each edition's Chapter 1 and Statistical Appendix are entered by hand in scripts/forecasters/entered.json for approval."
+        }
+      ]
+    },
+    {
       "id": "ecb_spf",
       "public_index": true,
       "searched": false,

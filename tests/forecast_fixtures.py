@@ -28,6 +28,7 @@ from scripts.economy import fed_projections
 from scripts.economy.inflation import write_inflation
 from scripts.economy.rates import write_rates
 from scripts.forecasters import store
+from scripts.daily.forecasts import entered_figures
 from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import build_forecast_values
 from scripts.forecasts.files import write_files
@@ -287,7 +288,10 @@ def write_fixtures(out):
                              for edition, (_, name) in REPORTS.items()})
         if problems := write_inflation(db, out) + write_rates(db, out):
             raise ValueError("; ".join(problems))
-        write_forecasters(db, out)
+        figures, left_out = entered_figures()  # as the nightly run takes them
+        if left_out:
+            raise ValueError(left_out)
+        write_forecasters(db, out, figures)
 
 
 if __name__ == "__main__":

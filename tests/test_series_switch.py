@@ -25,6 +25,7 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.sources.permissions import DECISIONS, permissions
 from scripts.sources.registry import REGISTRY
+from tests.test_entered_forecasts import APPROVED
 from tests.test_withheld_text import registry_with_another_publishers_series
 
 FIXTURES = Path(__file__).resolve().parents[1] / "web" / "src" / "forecast" / "fixtures"
@@ -322,24 +323,45 @@ class SwitchOffTests(SeriesCase):
                 for price in json.loads(self.published()["forecasters.json"])["prices"]}
 
     def test_each_forecaster_leaves_the_comparison_alone_and_eias_takes_the_real_price_with_it(self):
-        everyone = {"brent": (True, ["BREPUUS", "WB_BRENT", "ECB_SPF_BRENT"]), "us_gas": (True, ["NGHHUUS", "WB_US_GAS"])}
+        others = ["AU_REQ_BRENT", "IMF_WEO_OIL"]
+        everyone = {"brent": (True, ["BREPUUS", "WB_BRENT", "ECB_SPF_BRENT", *others]),
+                    "us_gas": (True, ["NGHHUUS", "WB_US_GAS"])}
         self.assertEqual(self.forecasters(), everyone)
         self.assertEqual(self.notice("WB_BRENT")["credit"], "Source: World Bank, Commodity Markets Outlook, October 2025 "
                                                             "edition. Licensed under CC BY 3.0 IGO.")
         # The newest round by the fixtures' day, as the ECB names it.
         self.assertEqual(self.notice("ECB_SPF_BRENT")["credit"],
                          "Source: ECB Survey of Professional Forecasters (First quarter of 2026 round)")
-        for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS", "ECB_SPF_BRENT"])},
-                             "ECB_SPF_BRENT": {"brent": (True, ["BREPUUS", "WB_BRENT"])},
+        for series, left in {"WB_BRENT": {"brent": (True, ["BREPUUS", "ECB_SPF_BRENT", *others])},
+                             "ECB_SPF_BRENT": {"brent": (True, ["BREPUUS", "WB_BRENT", *others])},
                              "WB_US_GAS": {"us_gas": (True, ["NGHHUUS"])},
-                             "BREPUUS": {"brent": (False, ["WB_BRENT", "ECB_SPF_BRENT"])},
-                             "NGHHUUS": {"us_gas": (False, ["WB_US_GAS"])}}.items():
+                             "BREPUUS": {"brent": (False, ["WB_BRENT", "ECB_SPF_BRENT", *others])},
+                             "NGHHUUS": {"us_gas": (False, ["WB_US_GAS"])},
+                             "AU_REQ_BRENT": {"brent": (True, ["BREPUUS", "WB_BRENT", "ECB_SPF_BRENT", "IMF_WEO_OIL"])},
+                             "IMF_WEO_OIL": {"brent": (True, ["BREPUUS", "WB_BRENT", "ECB_SPF_BRENT", "AU_REQ_BRENT"])}}.items():
             with self.subTest(series):
                 self.run_command("series", "off", series)
                 self.assertEqual(self.forecasters(), {**everyone, **left})
                 self.assertEqual((self.notice(series)["shown"], self.notice(series)["credit"]), (False, None))
                 self.run_command("series", "on", series)
                 self.assertEqual(self.forecasters(), everyone)
+
+    def test_the_figures_entered_by_hand_are_published_as_approved_with_a_dated_credit(self):
+        brent, = (price for price in json.loads(self.published()["forecasters.json"])["prices"] if price["id"] == "brent")
+        lines = {f["series_id"]: f for f in brent["forecasters"]}
+        for series, approved in APPROVED.items():
+            with self.subTest(series):
+                self.assertEqual(sorted((e["edition"], e["published_on"], g["year"], g["value"])
+                                        for e in lines[series]["editions"] for g in e["figures"]), sorted(approved))
+        imf = lines["IMF_WEO_OIL"]
+        self.assertEqual((imf["counted"], imf["note"]),
+                         (False, "The average of several crude oils, not Brent alone, so it is shown but not counted."))
+        self.assertTrue(lines["AU_REQ_BRENT"]["counted"])
+        self.assertEqual(self.notice("AU_REQ_BRENT")["credit"],
+                         "Source: Department of Industry, Science and Resources, Office of the Chief Economist, Resources "
+                         "and Energy Quarterly (December 2026). Licensed under CC BY 4.0.")
+        self.assertEqual(self.notice("IMF_WEO_OIL")["credit"],
+                         "Source: International Monetary Fund, World Economic Outlook (October 2026).")
 
     def test_a_field_of_the_comparison_that_is_not_in_its_format_or_a_forecaster_nobody_vouches_for_is_not_published(self):
         path = self.root / "bundles" / "two" / "forecasts" / "forecasters.json"
@@ -348,7 +370,7 @@ class SwitchOffTests(SeriesCase):
         stranger["prices"][0]["forecasters"][1]["series_id"] = "EXAMPLE_BANK"
         path.write_text(json.dumps(stranger))
         self.run_command("publish")
-        self.assertEqual(self.forecasters()["brent"], (True, ["BREPUUS", "ECB_SPF_BRENT"]))
+        self.assertEqual(self.forecasters()["brent"], (True, ["BREPUUS", "ECB_SPF_BRENT", "AU_REQ_BRENT", "IMF_WEO_OIL"]))
         good["prices"][0]["forecasters"][1]["editions"][0]["figures"][0]["named"] = 98.7654
         path.write_text(json.dumps(good))
         self.assertIn("forecasters.json cannot be read", self.run_command("publish"))

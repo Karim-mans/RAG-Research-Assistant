@@ -420,9 +420,10 @@ class Steps:
                 if economy_problem := forecasts.build_economy(self, out, section):
                     problem = "; ".join(filter(None, (problem, economy_problem)))
                     self.not_rebuilt = self.not_rebuilt | {section}
-            if forecasters_problem := forecasts.build_forecasters(self, out):
-                problem = "; ".join(filter(None, (problem, forecasters_problem)))
+            forecasters_problem, left_out = forecasts.build_forecasters(self, out)
+            if forecasters_problem:
                 self.not_rebuilt = self.not_rebuilt | {"forecasters"}
+            problem = "; ".join(filter(None, (problem, forecasters_problem, left_out))) or None
             details["documents"] = documents.write_documents(
                 self.built(), out, self.today, self.registry, since=last_published(self.paths.records))
             if news_problem := self.write_news(out, details):
