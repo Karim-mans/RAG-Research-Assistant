@@ -188,6 +188,11 @@ class ForecastersFileTest(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertEqual([f["series_id"] for f in self.staged_lines()], ["AU_REQ_BRENT", "IMF_WEO_OIL"])
         self.assertEqual(self.night(staged), (staged, None))
+        (self.folder / "entered.json").write_text("{")
+        with patch.object(entered, "FILE", self.folder / "entered.json"):
+            self.assertEqual(self.night(staged), (staged, "Compare forecasters not rebuilt, what is served is kept: "
+                                                          "ValueError: the archive no longer holds any forecaster's figures"))
+        self.assertRegex(self.left_out, "^Compare forecasters published without the figures entered by hand: JSONDecodeError: ")
 
     def test_the_nightly_step_keeps_the_served_file_when_the_figures_are_gone(self):
         staged, problem = self.night('{"served": 1}')

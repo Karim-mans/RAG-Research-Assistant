@@ -123,7 +123,7 @@ def build_forecasters(steps, out):
     try:
         with closing(sqlite3.connect(steps.paths.archive)) as db:
             written, left_out = _write_forecasters(db, out, figures, left_out)
-            if written and _from_archive(out / FORECASTERS) or not served.is_file() or not _from_archive(served):
+            if written and (_from_archive(out / FORECASTERS) or not _from_archive(served)) or not served.is_file():
                 return None, left_out
         raise ValueError("the archive no longer holds any forecaster's figures")
     except Exception as error:
