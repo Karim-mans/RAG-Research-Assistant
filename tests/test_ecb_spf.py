@@ -142,6 +142,23 @@ class ECBSurveyTest(unittest.TestCase):
         self.assertEqual((run.observations, run.notes), (3, []))
         self.assertEqual(self.saved("DISTINCT published_on", "edition = '2026-10'"), [("2026-10-30",)])
 
+    def test_a_round_that_is_due_and_in_neither_reply_is_reported_once_its_second_month_is_over(self):
+        self.assertEqual(self.collect(date(2027, 2, 28)).notes, [])
+        run = self.collect(date(2027, 3, 1))
+        note, = run.notes
+        self.assertIn("round of the first quarter of 2027 should be out and is in neither its data service", note)
+        self.assertEqual(self.saved("max(edition)"), [("2026-10",)])
+        note, = self.collect(date(2027, 6, 1)).notes
+        self.assertIn("first quarter of 2027, round of the second quarter of 2027 should be out", note)
+
+    def test_a_due_round_the_list_of_releases_gives_and_the_data_service_does_not_is_reported(self):
+        self.site.edit(RELEASES, '<dl class="ecb-basicList">', '<dl class="ecb-basicList"><dt isoDate="2027-02-05"></dt>'
+                       '<dd><div class="title"><a href="ecb.spf2027q1.en.html">First quarter</a></div></dd>')
+        self.assertEqual(self.collect(date(2027, 2, 28)).notes, [])
+        note, = self.collect(date(2027, 3, 1)).notes
+        self.assertIn("round of the first quarter of 2027 should be out and is in its list of survey releases but not "
+                      "in its data service", note)
+
     def test_a_later_run_reads_the_two_replies_again_and_changes_nothing(self):
         self.collect()
         before, self.site.requested = self.saved("*"), []
