@@ -116,7 +116,7 @@ A dry run into an empty throwaway archive on 2026-12-19 fetched 3 files of 3.3 K
 uv run --env-file .env python -m scripts.ingestion bea
 ```
 
-**At night.** Paused, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused. So is one in which a series moves more than 3% from one month to the next: from January 1959 to October 2026 the most was 1.23%.
+**At night.** Collected every night, as are the Treasury's forecasts and the Fed's projections: see [the Economy pages' sources at night](#the-economy-pages-sources-at-night). A reply over 1.5 MB, about four times the real one, is refused. So is one in which a series moves more than 3% from one month to the next: from January 1959 to October 2026 the most was 1.23%.
 
 ## Collect UK energy department announcements
 
@@ -166,6 +166,23 @@ uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_y
 
 It refuses an archive at any version but 8; one at version 9 must have [`forecaster_figures` taken back](#take-back-the-forecaster-figures-table) first. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
 
+## Collect the World Bank's price forecasts
+
+The World Bank's Commodity Markets Outlook comes out in April and October, with a spreadsheet of price forecasts. The `world_bank` collector reads two of its rows, Brent and US natural gas, for the [Compare forecasters file](forecast-files.md#the-compare-forecasters-file-forecastersjson). Only the columns the sheet itself marks as forecasts (`2027f`) are read, and only in its first group of years: the same years come again further right, for percent changes and, since October 2026, for the forecasts of the edition before.
+
+The figures go to the archive's `forecaster_figures` table, each with its edition, release day, address, cell and the file's digest. The spreadsheet is not saved, and nothing is indexed or searched. A figure the World Bank changes is saved beside the first copy, never over it, and counts from the day it was collected (`scripts/forecasters/store.py`).
+
+```sh
+uv run python -m scripts.ingestion.collectors.world_bank   # dry run: lists files, sizes and figures, saves nothing
+uv run python -m scripts.ingestion world_bank
+```
+
+Each run reads the World Bank's commodity markets page, which links the newest edition's PDF, and the spreadsheet beside it (same address, ending in `.xlsx`). The addresses of the four editions from April 2025 to October 2026 are in the collector, and each is read only while the archive lacks it. So a correction is found for the newest edition alone.
+
+The source fails, and the saved figures stay, when the page links no such file, several for one edition or one older than an edition held, or when a spreadsheet is over 1 MB (10 MB unpacked), has a title over its first columns, lacks a row, its unit, its release day or a figure for a year it names, has other headings, gives a price outside the range in `scripts/forecasters/registry.py`, or lacks a year that edition gave before or adds one. An edition whose years moved on is accepted. When May or November is over without the April or October edition, the run notes it, and the nightly email says so once.
+
+The nightly run has this source paused until its first collection is approved: `world_bank` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+
 ### Take back the forecaster figures table
 
 Version 9 adds `forecaster_figures`, which holds what several forecasters expected Brent and US gas to cost ([the published file](forecast-files.md#the-compare-forecasters-file-forecastersjson)). To take an archive back from version 9 to 8, for a release that only knows version 8, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else, and prints how many figures were lost. They can be collected again for free, except a figure its publisher has since corrected: its first copy exists only here. Back the archive up first.
@@ -180,7 +197,7 @@ It refuses an archive at any version but 9.
 
 The `fed` collector saves each meeting's statement, minutes and projection page from the Fed's meeting calendar. One the archive does not hold is collected however late the calendar lists it. A page is saved only if it is the release its address stands for: a statement shows its release date, or speaks of the target range if it shows none, the projections have their tables, and the minutes name themselves. Another page in its place, such as a maintenance notice, fails the source for that night, after the night's other releases are saved, and is asked for again on the next run. A meeting that has ended without a statement on the calendar is noted in the run's email.
 
-`scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. The nightly run has it as `fed_projections`, paused ([below](#the-economy-pages-sources-at-night)). By hand, without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
+`scripts/economy/fed_projections.py` reads Table 1 of every projection page the archive holds into `yearly_forecasts`, under the source `fed`: nothing more is fetched for it. The nightly run has it as `fed_projections` ([below](#the-economy-pages-sources-at-night)). By hand, without `--save` it opens the archive read-only, lists what it would keep and saves nothing. Two rows are read: "Federal funds rate" (`FED_RATE_YEAR_END`), the projected appropriate rate at the end of each year, with the year as its target, and "PCE inflation" (`FED_PCE_Q4`), fourth quarter on fourth quarter, with `YYYY-Q4`. The edition is the meeting's month. For each year the median is kept, and the range as its lowest and highest; the central tendency and the longer run have no place in the table. Each value records the page's address, the saved copy's content hash and its place, as "Table 1, PCE inflation, Range, 2027". The rows under each ("December projection" and so on) are the meeting before, read from its own page. Tables 2 to 5 are the charts' data and are never read in its place.
 
 Table 1's title must name the meeting's month, its headings must be the median, central tendency and range by year from the meeting's, and each median must lie within its range. A page that fails is reported with its reason, and none of its values is kept or guessed; the other meetings are saved, and a meeting already read from an earlier copy of its page keeps those figures. Over 1,000 figures in all, against 168 in December 2026, are refused and nothing is changed. The rows are written again from the newest copy of every page, and only when they differ from what is saved.
 
@@ -193,7 +210,7 @@ On 2026-12-21 the archive held seven pages, March 2025 to September 2026. A dry 
 
 ## The Economy pages' sources at night
 
-The nightly run knows `hmt_forecasts`, `fed_projections` and `bea`, but leaves them out while `PAUSED_SOURCES` in `scripts/daily/run.py` names them. They wait for their first collection, by hand, to be approved and checked. To switch them on, take their names out of that one line. Until then `python -m scripts.daily --sources ...` collects one only if it is named.
+The nightly run collects `hmt_forecasts`, `fed_projections` and `bea`. Their first collection was made by hand on 2026-12-25 and checked against the publications: 2,225 Treasury figures, 168 projections and 94 monthly values of BEA's two indexes (47 months). To leave one out again, add its name to `PAUSED_SOURCES` in `scripts/daily/run.py`; `python -m scripts.daily --sources ...` then collects it only if it is named.
 
 They bring figures for the Inflation and Interest rates pages: no passages, no embeddings, nothing paid. `fed_projections` asks no publisher: it reads the pages the `fed` collector saved, so it comes after it. Each stands alone. One that fails, or BEA without its key, is named with its reason in the run's record and email, the run ends as partial, the other sources go on, and the pages keep the figures saved before.
 

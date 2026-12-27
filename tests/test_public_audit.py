@@ -131,7 +131,7 @@ class SeriesTests(AuditCase):
         self.change(self.current("series.json"), lambda data: next(
             s for s in data["series"] if s["id"] == "NGHHUUS").update(credit=None))
         self.assertEqual(self.found(), [f"forecasts/{self.pointer()['version']}/{name}: holds NGHHUUS, with no credit in "
-                                        "series.json" for name in ("NGHHUUS.json", "cards.json", "events.json")
+                                        "series.json" for name in ("NGHHUUS.json", "cards.json", "events.json", "forecasters.json")
                                         if "NGHHUUS" in self.current(name).read_text()])
 
     def test_a_comparison_named_with_none_of_its_values_needs_no_credit_but_a_scored_one_does(self):

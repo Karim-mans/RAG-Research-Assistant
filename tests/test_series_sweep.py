@@ -16,7 +16,7 @@ from unittest.mock import patch
 from scripts.briefing import corrections, publishing
 from scripts.deploy import bundle
 from scripts.deploy.audit import problems
-from scripts.deploy.permitted import ECONOMY
+from scripts.deploy.permitted import ECONOMY, FORECASTERS
 from scripts.deploy.publish import pointed
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import OBSERVATION_FILES
@@ -49,7 +49,7 @@ def plant(files):
         for observation in outlook.get("latest_observations", ())[-1:]:
             observation["value"] = float(VALUES[feed.api_series])
         (files / f"{feed.series_id}.json").write_text(json.dumps(outlook))
-    for name in ECONOMY:
+    for name in (*ECONOMY, FORECASTERS):
         data = json.loads((files / name).read_text())
         _plant_blocks(data)
         (files / name).write_text(json.dumps(data))
