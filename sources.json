@@ -598,6 +598,62 @@
       ]
     },
     {
+      "id": "world_bank",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "Creative Commons Attribution 3.0 IGO (CC BY 3.0 IGO)",
+      "credit": "Source: World Bank, Commodity Markets Outlook. Licensed under CC BY 3.0 IGO.",
+      "publisher": "World Bank · Commodity Markets Outlook",
+      "source_type": "Price forecasts",
+      "coverage": "Forecasts of the average Brent and US natural gas price in the calendar years ahead.",
+      "pilot_use": "Compare forecasters view only; not indexed or searched.",
+      "archive_coverage": "Not collected yet. Four editions, April 2025 to October 2026, can be read.",
+      "publication_and_updates": "April and October. A corrected figure is saved beside the first copy, not over it. From October 2026 the Brent forecast is of front-month futures prices, while its history is of Dated Brent.",
+      "public_use": "Each report since April 2025 is under CC BY 3.0 IGO (October 2026 read on its copyright page, 2026-12-27): credit the World Bank and name the license. The spreadsheets state no terms of their own.",
+      "terms_url": "https://creativecommons.org/licenses/by/3.0/igo/",
+      "series": [
+        {
+          "id": "WB_BRENT",
+          "label": "World Bank forecast of the Brent price",
+          "credit": "Source: World Bank, Commodity Markets Outlook, {date} edition. Licensed under CC BY 3.0 IGO.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The license allows more, but no text of the outlook is collected, so there is nothing to quote or give to the model."
+        },
+        {
+          "id": "WB_US_GAS",
+          "label": "World Bank forecast of the US natural gas price",
+          "credit": "Source: World Bank, Commodity Markets Outlook, {date} edition. Licensed under CC BY 3.0 IGO.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The license allows more, but no text of the outlook is collected, so there is nothing to quote or give to the model."
+        }
+      ],
+      "access": [
+        {
+          "role": "Listing",
+          "format": "HTML",
+          "url": "https://www.worldbank.org/en/research/commodity-markets",
+          "authentication": "No key",
+          "verification": "Direct GET 200, 56 KB, links the October 2026 price forecasts as a PDF (2026-12-27)",
+          "usage": "One request a run, for the address of the newest edition's price forecasts. Its spreadsheet has the same address, ending in .xlsx."
+        },
+        {
+          "role": "Files",
+          "format": "XLSX",
+          "url": "https://thedocs.worldbank.org/en/doc/2ac43f46629cf90c2ea5b8929a343593-0050012026/related/CMO-October-2026-Forecasts.xlsx",
+          "authentication": "No key",
+          "verification": "Direct GET 200 for all four editions, parsed (2026-12-27)",
+          "usage": "Read the rows for Brent and US natural gas and the columns marked f, in the first group of years only. The file is not saved."
+        }
+      ]
+    },
+    {
       "id": "boe_database",
       "public_index": true,
       "official": true,

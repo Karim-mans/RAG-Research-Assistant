@@ -62,6 +62,7 @@ class ExplanationsTest(unittest.TestCase):
 
     def workbook(self, month, day, forecast, codes=CHANGED, **others):
         rows = values(**{code: [100.] * 36 for code in CHANGED} | {code: forecast for code in codes} | others)
+        rows["NGHHUUS"] = [value / 20 for value in rows["NGHHUUS"]]  # a gas price that could be true
         raw = steo_workbook(month, "2025-12", first="2025-12", months=37,
                             values={code: [1.] + row for code, row in rows.items()})
         name = {"2026-01": "jan", "2026-02": "feb", "2026-03": "mar"}[month] + "26_base.xlsx"

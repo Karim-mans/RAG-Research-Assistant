@@ -10,6 +10,8 @@ import tiktoken
 
 from scripts.daily.spend import MeteredEmbeddings
 from scripts.economy import inflation, rates
+from scripts.forecasters.file_format import FILE as FORECASTERS
+from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import SERIES, build_forecast_values, passages
 from scripts.forecasts.cards import write_cards
 from scripts.forecasts.file_format import dump
@@ -106,6 +108,24 @@ def build_economy(steps, out, section):
             shutil.copyfile(path, out / name)
         problems = [f"{type(error).__name__}: {error}"]
     return f"{title} page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
+
+
+def build_forecasters(steps, out):
+    """Stage the Compare forecasters view's file, whatever became of the Explorer's. The one being served is kept if it
+    cannot be built; returns what went wrong, or None."""
+    out.mkdir(exist_ok=True)
+    served = steps.served_files / FORECASTERS
+    try:
+        with closing(sqlite3.connect(steps.paths.archive)) as db:
+            if write_forecasters(db, out) or not served.is_file():
+                return None
+        raise ValueError("the archive no longer holds any forecaster's figures")
+    except Exception as error:
+        kept = served.is_file()
+        if kept:
+            shutil.copyfile(served, out / FORECASTERS)
+        return (f"Compare forecasters {'not rebuilt, what is served is kept' if kept else 'not built'}: "
+                f"{type(error).__name__}: {error}")
 
 
 def keep_previous(current, out):

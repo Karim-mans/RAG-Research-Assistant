@@ -18,7 +18,7 @@ from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
 from scripts.ingestion import cli
-from scripts.ingestion.collectors import bea, hmt_forecasts
+from scripts.ingestion.collectors import bea, hmt_forecasts, world_bank
 from scripts.ingestion.storage import store_article
 from scripts.sources.permissions import switch
 from tests import test_daily_run
@@ -28,10 +28,11 @@ from tests.test_daily_run import article
 from tests.test_fed_projections import held
 from tests.test_forecast_files import edition
 from tests.test_hmt_forecasts import NAMED, GovUk
+from tests.test_world_bank import PAGE, WorldBank, page as world_bank_page
 
 ROOT = Path(__file__).resolve().parents[1]
 ECONOMY = ("hmt_forecasts", "fed_projections", "bea")
-collect_treasury, collect_bea = hmt_forecasts.collect, bea.collect  # the real ones, which the nights' fakes replace
+collect_treasury, collect_bea, collect_world_bank = hmt_forecasts.collect, bea.collect, world_bank.collect  # the real ones, which the nights' fakes replace
 
 
 def projections_page():
@@ -114,7 +115,7 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         self.assertEqual(self.section("new_documents"), ("partly_updated", tonight, tonight))
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": tonight, "news": tonight,
-                          "inflation": good, "rates": None})  # no Bank Rate collected in these nights
+                          "inflation": good, "rates": None, "forecasters": good})  # no Bank Rate collected in these nights
         self.assertEqual(self.section("inflation"), ("partly_checked", tonight, good))  # the ONS was read, EIA's outlook not
 
     def test_explorer_files_that_cannot_be_built_fail_their_sections_and_not_the_documents(self):
@@ -209,9 +210,9 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         uk, kept = self.inflation()["parts"]
         self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
 
-    def test_a_night_leaves_the_paused_sources_out_unless_they_are_named(self):
-        self.assertLessEqual(set(ECONOMY), set(daily.DAILY_SOURCES))
-        for named, expected in ((), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES)), (ECONOMY, set(ECONOMY)):
+    def test_a_night_collects_the_economy_sources_and_leaves_the_paused_ones_out_unless_they_are_named(self):
+        self.assertLessEqual(set(ECONOMY), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES))
+        for named, expected in ((), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES)), (("bls",), {"bls"}):
             archive = self.paths.archive
             environment = {"OPENAI_API_KEY": "test", daily_cli.CAP_SETTING: "0.20",
                            daily_cli.EVENT_STORE_SETTING: str(archive.parent / "events.sqlite3")}
@@ -344,6 +345,46 @@ daily.run(steps)
         publish(self.paths.bundle_root, self.paths.public)  # as the next start does
         self.assertGreater(self.shown_dates()["explorer"], self.section("explorer")[2])  # the page then says updated
 
+    def forecasters(self):
+        """What a visitor's comparison holds of Brent: each forecaster's number of editions."""
+        forecasts = self.paths.public / "forecasts"
+        version = json.loads((forecasts / "current.json").read_text())["version"]
+        brent = json.loads((forecasts / version / "forecasters.json").read_text())["prices"][0]
+        return {f["series_id"]: len(f["editions"]) for f in brent["forecasters"]}
+
+    def test_the_world_banks_forecasts_reach_the_comparison_and_a_night_it_fails_changes_nothing_else(self):
+        site = WorldBank()
+        self.enterContext(patch.object(cli, "fetch", site))
+        self.enterContext(patch.object(world_bank, "REQUEST_INTERVAL", 0))
+        self.first_night()
+        tonight = "2026-12-15T03:30:00Z"
+        self.assertEqual(self.forecasters(), {"BREPUUS": 1})
+        with patch.object(world_bank, "collect", collect_world_bank):
+            record = self.night(15)
+            self.assertEqual(record["status"], "succeeded", self.problems)
+            self.assertEqual(record["added"]["world_bank"], {"documents": 0, "checked": 4, "files": 4, "observations": 20})
+            self.assertEqual(self.forecasters(), {"BREPUUS": 1, "WB_BRENT": 4})
+            self.assertEqual(self.section("forecasters"), ("updated", tonight, tonight))
+            site.pages[PAGE] = world_bank_page()  # the World Bank's page no longer links its forecasts
+            self.workbook("2026-12", "2026-12-08", [2.] * 13)
+            record = self.night(16)
+        self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
+        self.assertIn("links no file of price forecasts", report.alert(record)[1])
+        self.assertEqual(self.forecasters(), {"BREPUUS": 2, "WB_BRENT": 4})
+        self.assertEqual(self.section("forecasters")[0], "partly_updated")
+        self.assertEqual([self.section(name)[0] for name in ("explorer", "inflation")], ["updated", "updated"])
+
+    def test_a_comparison_that_cannot_be_built_keeps_the_served_one_and_says_so(self):
+        good = self.first_night()
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch("scripts.daily.forecasts.write_forecasters", side_effect=ValueError("invalid data")):
+            record = self.night(15)
+        self.assertEqual(record["status"], "partial")
+        self.assertIn("Compare forecasters not rebuilt, what is served is kept: ValueError: invalid data", report.alert(record)[1])
+        self.assertEqual(self.forecasters(), {"BREPUUS": 1})
+        self.assertEqual(self.section("forecasters"), ("failed", "2026-12-15T03:30:00Z", good))
+        self.assertEqual(self.section("explorer")[0], "updated")
+
     def test_dates_that_cannot_be_compared_are_emailed_and_do_not_fail_the_night(self):
         self.first_night()
         served = self.paths.bundle_root / "current" / "forecasts"
@@ -361,7 +402,7 @@ daily.run(steps)
         publish(self.paths.bundle_root, self.paths.public)
         self.assertEqual(self.shown_dates(),
                          {"explorer": good, "forecast_changes": good, "new_documents": good, "news": None,
-                          "inflation": good, "rates": None})
+                          "inflation": good, "rates": None, "forecasters": good})
         # The status still tells of the last run, so a page can see that it was given older data.
         self.assertEqual(self.section("explorer"), ("updated", "2026-12-15T03:30:00Z", "2026-12-15T03:30:00Z"))
 

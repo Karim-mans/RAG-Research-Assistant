@@ -1,7 +1,7 @@
 // The forecasters as the page knows them, in the order of scripts/forecasters/registry.py, which is the list that counts:
 // the published file leaves out one with no figures or that may not be shown, so the page needs the names to say who is
-// missing. Each has a look of its own on the chart, the same for both prices, so that the lines differ in their dashes and
-// marker shapes and never by colour alone.
+// missing (tests/test_forecaster_page_list.py holds the two lists together). Each has a look of its own on the chart, the
+// same for both prices, so that the lines differ in their dashes and marker shapes and never by colour alone.
 
 export type Look = "eia" | "world-bank" | "ecb" | "australia" | "imf";
 
