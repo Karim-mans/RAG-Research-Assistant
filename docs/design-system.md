@@ -27,7 +27,7 @@ Each token has a light value (the default) and a dark value (used under `prefers
 | `--forecast` | `#1f66b8` (5.8:1) | `#6fa3dc` (6.9:1) | Forecast lines and links |
 | `--earlier` | `#7590ab` (3.3:1) | `#5f7b98` (4.1:1) | Earlier editions' lines |
 | `--outcome` | `#b42318` (6.6:1) | `#ff7b6b` (7.2:1) | Outcome lines and quote rules |
-| `--observed` | `#b07a00` (3.7:1) | `#f0c04a` (10.7:1) | Latest observation marks, daily and weekly lines, significant events; never text |
+| `--observed` | `#b07a00` (3.7:1) | `#f0c04a` (10.7:1) | Latest observation marks, daily and weekly lines, event marks; never text |
 | `--footer`, `--on-footer` | `#16283f`, `#dbe4ef` | `#0b1420`, `#dbe4ef` | The footer and its text; its links are white |
 
 The page's own colour is four tokens, set by `data-topic` round the page (`web/src/Site.tsx`) and round each of Home's links to the topic pages. They are in `web/src/ledger.css`:
