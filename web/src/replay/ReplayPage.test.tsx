@@ -1,11 +1,13 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { EventsFile } from "../datedEvents";
+import type { ApprovedEvent, EventsFile } from "../datedEvents";
 import type { ForecastSeriesFile } from "../forecast/types";
 import { NotPublished, type Load } from "../publication";
 // Made-up events in the published format, kept with the tests (the Python tests prove none can reach a public file).
 import EVENTS from "./fixtures/invented-events.json";
 import { BRENT, INDEX, MONTH } from "./invented";
+import { placesOf } from "./ReplayChart";
 import { ReplayPage } from "./ReplayPage";
 
 const FILES = import.meta.glob("../forecast/fixtures/*.json", { eager: true, import: "default" });
@@ -679,6 +681,25 @@ test("markers close in time stand in rows apart, and the chart keeps its height 
   const [one, two] = markers(container).map(each => each.querySelector("circle")!.getAttribute("cy"));
   expect(one).not.toBe(two);
   expect(height()).toBe(before);
+});
+
+test("no approved event's marker covers another or leaves the chart, whatever month and width", () => {
+  const { approved } = JSON.parse(readFileSync("../scripts/dated_events/reviewed.json", "utf-8")) as { approved: ApprovedEvent[] };
+  for (const series of ["BREPUUS", "NGHHUUS"]) {
+    const days = approved.filter(e => e.commodities.includes(series)).map(e => Date.parse(e.day)).sort((a, b) => a - b);
+    for (const [width, rows] of [[250, 4], [330, 4], [459, 4], [460, 3], [1000, 3]]) {
+      for (let first = 0; first < 30; first++) for (let months = 2; months < 36; months++) {
+        const [from, to] = [Date.UTC(2024, first, 8), Date.UTC(2024, first + months, 28)];
+        const lefts = days.filter(day => day >= from && day <= to).map(day => (day - from) / (to - from) * width);
+        const places = placesOf(lefts, rows, width + 4);
+        const where = `${series} ${width} ${first} ${months}`;
+        places.forEach((place, i) => {
+          expect(places.some((other, j) => j > i && other.row === place.row && Math.abs(other.left - place.left) < 19.99), where).toBe(false);
+          expect(place.left >= 0 && place.left <= width + 4 && Math.abs(place.left - lefts[i]) < 20, where).toBe(true);
+        });
+      }
+    }
+  }
 });
 
 test("an event is a reason for a change only with EIA's sentence saying so, shown beside the step", async () => {
