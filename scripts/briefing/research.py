@@ -32,8 +32,8 @@ RUNS = "runs"
 
 
 def own_question(question):
-    """The scope check of a briefing's question: the picking call wrote it from the night's list of energy releases,
-    so no model need judge it (as for the prepared explanations' questions)."""
+    """The scope check of a briefing's question: the picking call wrote it from the night's list, whose sources are
+    the briefing's own, so no model need judge it (as for the prepared explanations' questions)."""
     return {"verdict": "in_scope", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
 
 

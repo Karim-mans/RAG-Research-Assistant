@@ -190,7 +190,7 @@ A night that fails or is stopped by its cap leaves its stories to the next night
 
 - **Three more nights.** A story is listed again on at most three nights after its first (runs of one date count once), then given up (`given_up`).
 - **Answered once.** A story whose research was answered with nothing the briefing can use is not asked about again (`answered_with_nothing`). A roundup is, for its other stories, within the three nights.
-- **A list that fits.** If picking's $0.008 share cannot pay for the whole list, it is shortened to what fits (`list_too_long`): outlook changes are kept first, then new values, then documents, each newest first, and official publishers before outlets within a day.
+- **A list that fits.** Picking sees each official document's summary, or else how it opens: the first whole sentences of its saved copy, at most 2,000 characters (`scripts/briefing/prose.py`). These openings are cut to 1,000 characters, then 500, then left out, until picking's $0.008 share could pay for its call twice, so that a lost connection can be tried again. A list that cannot be paid for twice even then keeps the longest openings that one call can pay for. Only if one call cannot pay for the list without any openings is it shortened to what fits (`list_too_long`): outlook changes are kept first, then new values, then documents, each newest first, and official publishers before outlets within a day.
 
 The step's detail in the run record names each story under `given_up` on the first night without it, and counts what did not fit as `list_too_long`.
 

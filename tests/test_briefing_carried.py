@@ -165,6 +165,42 @@ class LongListTest(unittest.TestCase):
         more = carried.keep(long, ordered[:len(kept) + 3], dict.fromkeys(ordered, "list_too_long"))
         self.assertFalse(carried.fits(more, {}))
 
+    def opened(self, count, length=2000, **fields):
+        """A list of official documents that each open with `length` characters."""
+        return {**listing(*documents(count, opening=("Prices rose again. " * 200)[:length], **fields)), "figures": []}
+
+    def lengths(self, listed):
+        return {len(entry.get("opening", "")) // 100 * 100 for entry in listed["documents"]}
+
+    def test_openings_are_shortened_until_picking_could_be_paid_for_twice_before_any_story_is_left_out(self):
+        for count, length in ((3, 2000), (10, 900), (20, 400), (35, 0)):
+            with self.subTest(count):
+                short = carried.shortened(self.opened(count), {})
+                self.assertEqual((len(short["documents"]), self.lengths(short)), (count, {length}))
+                self.assertTrue(carried.fits(short, {}, tries=2))
+                self.assertEqual([entry["rule"] for entry in short["left_out"]], ["switched_off"])
+
+    def test_a_list_that_can_be_paid_for_only_once_keeps_every_story_and_the_openings_that_fit(self):
+        for count, length in ((55, 400), (120, 0)):
+            with self.subTest(count):
+                short = carried.shortened(self.opened(count, title="Prices in the region rose again " * 8), {})
+                self.assertFalse(carried.fits(carried.opened(short, 0), {}, tries=2))
+                self.assertEqual((len(short["documents"]), self.lengths(short)), (count, {length}))
+                self.assertTrue(carried.fits(short, {}))
+
+    def test_stories_are_left_out_only_once_no_opening_is_left(self):
+        short = carried.shortened(self.opened(500), {})
+        self.assertLess(len(short["documents"]), 500)
+        self.assertEqual(self.lengths(short), {0})
+        self.assertTrue(carried.fits(short, {}))
+
+    def test_an_outlets_opening_is_never_shortened_nor_one_a_summary_stands_for(self):
+        outlets = documents(10, first=51, reporting="roundup", opening="Fees fell again. " * 100)
+        short = carried.shortened({**self.opened(10), "documents": self.opened(10)["documents"] + outlets}, {})
+        self.assertEqual([entry["opening"] for entry in short["documents"][10:]], ["Fees fell again. " * 100] * 10)
+        full = self.opened(10)
+        self.assertIs(carried.shortened(full, {n: "Prices rose." for n in range(1, 11)}), full)
+
     def test_the_picking_stage_can_pay_for_a_shortened_list(self):
         short = carried.shortened(listing(*documents(500)), {})
         model = Model(json.dumps({"picks": []}))
@@ -239,7 +275,7 @@ class LongListNightTest(CarriedNights):
     def test_a_night_whose_list_no_longer_fits_is_shortened_and_picked_and_says_so(self):
         self.night(13)
         self.articles("1", "2", "3")
-        with patch.object(carried, "fits", lambda listing, summaries: len(listing["documents"]) <= 2):
+        with patch.object(carried, "fits", lambda listing, summaries, tries=1: len(listing["documents"]) <= 2):
             record = self.briefing_night(14, no_answer)
         self.assertEqual(self.detail(record)["briefing"]["state"], "nothing_researched")
         self.assertEqual((self.detail(record)["documents"], self.detail(record)["list_too_long"]), (2, 1))

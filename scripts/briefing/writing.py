@@ -23,7 +23,7 @@ from hashlib import sha256
 from .outlets import claim_origin
 from .screening import AS_DATA, answered_list, for_model, model_input
 
-INSTRUCTIONS = f"""You write tonight's energy briefing. The input JSON gives developments, each with claims (statements
+INSTRUCTIONS = f"""You write tonight's briefing. The input JSON gives developments, each with claims (statements
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
 
 A claim with "reported_by" rests on that news outlet and on no official source. A sentence that rests only on such

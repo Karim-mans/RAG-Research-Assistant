@@ -3,8 +3,9 @@
 The list holds, since the last briefing's cutoff:
 
     documents        newly published or revised documents of official publishers and of the outlets a briefing may
-                     draw on (outlets.py), classed as the news list classes them (scripts/daily/news.py); a document
-                     collected late is left out, and so is an outlet's report of a release an earlier briefing listed
+                     draw on (outlets.py), classed as the news list classes them (scripts/daily/news.py), each with
+                     how the listed copy opens (prose.py, outlets.py); a document collected late is left out, and so
+                     is an outlet's report of a release an earlier briefing listed
     figures          new daily and weekly values from EIA's data API, as checked figures with their day, unit, version
                      and request, and the moves code works out from them (a day's and a week's)
     outlook_changes  the Latest changes cards of an outlook edition the last briefing did not have, each with the two
@@ -38,10 +39,11 @@ from scripts.forecasts.series import SERIES
 from scripts.ingestion.collectors.eia_api import FEEDS, LOOKBACK
 from scripts.rag_assistant.research_agent.utils.figures import ComputedFigure, ObservedFigure
 from scripts.sources.cpi import is_superseded
-from scripts.sources.registry import briefing_outlets, briefing_publishers, public_publishers, sources
+from scripts.sources.registry import (briefing_outlets, briefing_publishers, official_publishers, public_publishers,
+                                      sources)
 from scripts.sources.steo import readable_title
 
-from . import outlets
+from . import outlets, prose
 
 FORMAT = "briefing-night/1"
 VERSIONS = """SELECT observed_on, value, request, first_seen FROM observation_versions
@@ -156,6 +158,7 @@ def documents(db, shown, served, nights, since, day, registry, withheld, listed_
         else:
             listed.append(item)
     listed, repeated = with_outlets(db, listed, groups, journalism, eligible - journalism, listed_before)
+    listed = with_openings(db, listed, official_publishers(registry))
     listed.sort(key=lambda item: (item["published_on"], item["id"]), reverse=True)
     return listed, left + repeated
 
@@ -205,6 +208,15 @@ def with_outlets(db, listed, groups, journalism, official, listed_before):
             item["reports_on"] = release["id"]
         kept.append(item)
     return kept, repeated
+
+
+def with_openings(db, listed, official):
+    """The list once each official document says how it opens (prose.py), read from the very copy listed. One with no
+    prose, such as a workbook, says nothing."""
+    for item in listed:
+        if item["source_id"] in official and (opening := prose.opening(news.saved(db, {"id": item["snapshot_id"]}))):
+            item["opening"] = opening
+    return listed
 
 
 # Daily and weekly values

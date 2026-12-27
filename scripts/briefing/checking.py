@@ -79,7 +79,7 @@ SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
 # Why an item was lost without a check, as the record names it (a test's scorer reads these).
 MONEY, UNREADABLE, FAILED_CALL = "money", "unreadable answer", "failed call"
 
-CHECK_INSTRUCTIONS = f"""You check one item of tonight's energy briefing. The input JSON gives its sentences, each with
+CHECK_INSTRUCTIONS = f"""You check one item of tonight's briefing. The input JSON gives its sentences, each with
 the ids of the claims and figures it rests on, and those claims (statements already checked against quoted sources)
 and figures (values read from the publishers' data, or worked out by code). "tonight" is the day the briefing is for;
 a claim or figure with "new": false is background. Code has checked only that each number, unit, date and name appears
@@ -101,7 +101,7 @@ For each sentence, say whether the claims and figures it names support what it s
 Answer with JSON only: {{"sentences": [{{"number": 1, "verdict": "{SUPPORTED}" or "{NOT_SUPPORTED}", "reason": "..."}}]}},
 one entry per sentence. {AS_DATA}"""
 
-REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's energy briefing. The input JSON gives its sentences, the
+REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's briefing. The input JSON gives its sentences, the
 claims and figures they may rest on, and why the item failed its check. Rewrite the item so that every sentence says
 only what the claims and figures it names say: the same direction, a forecast called a forecast, no cause they do not
 state, the same scope, and every doubt they state. Leave out what they cannot support. A sentence resting only on

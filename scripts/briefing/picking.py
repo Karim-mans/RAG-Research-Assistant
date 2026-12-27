@@ -1,9 +1,10 @@
 """Picking: one model call chooses what tonight's briefing is about, and code decides which of its picks stand.
 
-The model is given the night's list and nothing else of it: its documents (publisher, title, date, class and summary;
-an outlet's also with its kind, opening words and the official document it reports on, outlets.py),
-its figures (each as the text a checked figure states) and its outlook changes. Never `left_out`, which names
-documents and values that were withheld or switched off. Each entry is screened first (screening.py).
+The model is given the night's list and nothing else of it: its documents (publisher, title, date, class, and its
+summary or else how it opens, prose.py; an outlet's its opening words in any case, with its kind and the official
+document it reports on, outlets.py), its figures (each as the text a checked figure states) and its outlook changes.
+Never `left_out`, which names documents and values that were withheld or switched off. Each entry is screened first
+(screening.py); an official document whose opening alone is held back is shown without it.
 
 It answers with up to MAX_PICKS developments, each with the ids of the entries it rests on and one research question.
 Code then keeps a pick only if:
@@ -33,15 +34,16 @@ MAX_PICKS = 5
 # (research_agent/utils/models.py): an answer cut off at the limit loses the night.
 MAX_OUTPUT_TOKENS = 4000
 LIST_FIELDS = ("id", "publisher", "title", "published_on", "class")
-OUTLET_FIELDS = ("reporting", "opening", "reports_on")  # only an outlet's document has them
+MORE_FIELDS = ("reporting", "opening", "reports_on")  # where a document has them; an official one only an opening
 CHANGE_FIELDS = ("id", "series_id", "year", "from_edition", "to_edition", "released_on", "headline", "figures")
 NOT_FIGURE_FIELDS = ("id", "type", "new", "replaces")
 
-INSTRUCTIONS = f"""You choose what tonight's energy briefing is about. The input JSON lists what was released since the
-last briefing: documents (publisher, title, date and a summary when there is one), figures (values
-read from the publishers' data, and changes worked out by code from them) and changes to the latest outlook.
+INSTRUCTIONS = f"""You choose what tonight's briefing is about. Its readers follow energy markets (oil, gas, electricity and
+renewables) and inflation and interest rates in the US and the UK. The input JSON lists what was released since the
+last briefing: documents (publisher, title, date, and a summary or their opening words when there are any), figures
+(values read from the publishers' data, and changes worked out by code from them) and changes to the latest outlook.
 
-Pick the developments that matter most to someone following energy markets, at most {MAX_PICKS}; fewer on a day with
+Pick the developments that matter most to those readers, at most {MAX_PICKS}; fewer on a day with
 less to say, and none if nothing matters. For each, give a short name, the ids of the entries it rests on (only ids
 from the input, at least one of them new) and one research question that a research assistant searching official
 publications will answer about it. One development per pick: put everything about one development in the same pick.
@@ -67,22 +69,34 @@ def offered_entries(listing, summaries):
     """What the model may see of the list, each part apart: documents, figures and outlook changes."""
     documents = []
     for entry in listing["documents"]:
-        shown = {key: entry.get(key) for key in LIST_FIELDS} | {key: entry[key] for key in OUTLET_FIELDS if key in entry}
+        shown = {key: entry.get(key) for key in LIST_FIELDS} | {key: entry[key] for key in MORE_FIELDS if key in entry}
         if summary := summaries.get(entry["snapshot_id"]):
             shown["summary"] = summary
+            if "reporting" not in entry:  # an official document's summary stands for its opening
+                shown.pop("opening", None)
         documents.append(shown)
     figures = [{"id": entry["id"], "new": entry["new"], "text": figure_of(entry).text()} for entry in listing["figures"]]
     changes = [{key: entry.get(key) for key in CHANGE_FIELDS} for entry in listing["outlook_changes"]]
     return {"documents": documents, "figures": figures, "outlook_changes": changes}
 
 
+def screened(entry):
+    """The entry as the model may see it, or None when the screening holds it back. An official document held back for
+    its opening alone is shown without it."""
+    shown = for_model(entry)
+    if shown is None and "opening" in entry and "reporting" not in entry:
+        shown = for_model({key: value for key, value in entry.items() if key != "opening"})
+    return shown
+
+
 def model_list(listing, summaries):
-    """(the list as the model receives it, ids screened out). An entry that fails the screen is left out whole."""
+    """(the list as the model receives it, ids screened out). An entry that fails the screen is left out whole, but for
+    an official opening (`screened`)."""
     payload, screened_out = {}, []
     for part, entries in offered_entries(listing, summaries).items():
         payload[part] = []
         for entry in entries:
-            shown = for_model(entry)
+            shown = screened(entry)
             if shown is None:
                 screened_out.append(entry["id"])
             else:
