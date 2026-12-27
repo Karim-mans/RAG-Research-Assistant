@@ -1,9 +1,8 @@
 /* The topic pages (Oil, Gas, Electricity, Renewables), in the tokens of docs/design-system.md. */
-.topic .topic-note { margin: 0 0 24px; padding: 16px; max-width: 68ch; background: var(--panel);
-                     border: 1px solid var(--rule); border-radius: 2px; }
+.topic .topic-note { margin: 0 0 24px; padding: 16px; max-width: 68ch; background: var(--tint); border-radius: 2px; }
 .topic-chart + .topic-chart { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--rule); }
 .topic-chart h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
-.topic-chart .chart-summary { margin: 0 0 8px; max-width: 68ch; }
+.topic-chart .chart-summary { margin: 0 0 8px; padding: 12px 16px; background: var(--tint); border-radius: 2px; font-weight: 600; }
 .topic-chart .chart-without { margin: 0 0 8px; max-width: 68ch; font-size: 14px; color: var(--soft); }
 .topic-chart .credit { margin: 12px 0 0; max-width: 68ch; font-size: 14px; color: var(--soft); }
 .topic-chart a { color: var(--forecast); text-underline-offset: 3px; }
@@ -23,8 +22,7 @@
   .topic .outside li { grid-template-columns: minmax(0, 1fr); padding: 8px 0; }
 }
 /* The news meter (NewsMeter.tsx): a panel after the charts, two marks on a track split in thirds. */
-.topic .news-meter { margin-top: 32px; padding: 16px; max-width: 68ch; background: var(--panel); border: 1px solid var(--rule);
-                     border-radius: 2px; }
+.topic .news-meter { margin-top: 32px; padding: 16px; max-width: 68ch; background: var(--tint); border-radius: 2px; }
 .topic .news-meter h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
 .topic .news-meter .section-date { margin: 0 0 12px; }
 .topic .news-meter p { margin: 12px 0 0; }

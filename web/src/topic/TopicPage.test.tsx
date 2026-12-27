@@ -1,7 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ForecastIndex } from "../forecast/types";
+import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
 import { openPublication } from "../publication";
+import { summary } from "./summary";
 import { TopicLayout } from "./TopicLayout";
 import { TopicPage } from "./TopicPage";
 import { TOPICS } from "./topics";
@@ -102,13 +103,24 @@ test("weekly storage is labelled as the Lower 48, apart from the outlook's US to
 });
 
 test.each([
-  ["/gas", HENRY_HUB, "Latest daily price: $3.05 per million Btu on 2 April 2026. EIA’s April 2026 outlook averages $3.93 for 2027, against $3.68 for 2026."],
   ["/gas", STORAGE, "Latest weekly figure, Lower 48 states: 1,834 Bcf on 3 April 2026. EIA’s April 2026 outlook has 3,893 Bcf at the end of 2027, against 3,685 Bcf at the end of 2026 (US total)."],
   ["/oil", "WTI crude oil spot price", "EIA’s April 2026 outlook averages $68.76 per barrel for 2027, against $65.15 for 2026."],
-  ["/electricity", "Total US electricity generation", "EIA’s April 2026 outlook adds up to 4,721.8 billion kWh for 2027, against 4,417.2 billion kWh for 2026."],
+  ["/electricity", "US electricity consumption", "EIA’s April 2026 outlook adds up to 4,525 billion kWh for 2027, against 4,233.2 billion kWh for 2026."],
 ])("%s says above the chart of %s where it stands and what the outlook has for next year", async (path, name, line) => {
   render(<TopicPage topic={TOPICS[path]} load={published(DAILY, WEEKLY)} />);
   expect(within(await screen.findByRole("region", { name })).getByText(line)).toBeInTheDocument();
+});
+
+test("the line gives a daily price its unit and its day", () => {
+  expect(summary(FILES["../forecast/fixtures/NGHHUUS.json"] as ForecastSeriesFile, { edition: "2026-04" } as SeriesEdition,
+    FILES["../forecast/fixtures/RNGWHHD.json"] as ObservationFile))
+    .toBe("Latest daily price: $3.05 per million Btu on 2 April 2026. EIA’s April 2026 outlook averages $3.93 for 2027, against $3.68 for 2026.");
+});
+
+test("the first chart leaves out that line, since the page's headline gives its figures", async () => {
+  render(<TopicPage topic={TOPICS["/gas"]} load={published(DAILY, WEEKLY)} />);
+  expect(await screen.findByRole("region", { name: HENRY_HUB })).not.toHaveTextContent(/Latest daily price|outlook averages/);
+  expect(screen.getByRole("banner")).toHaveTextContent("Latest daily price, 2 April$3.052026 average$3.682027 average, forecast$3.93");
 });
 
 test("a year the outlook does not cover is left out of the line, never guessed", async () => {

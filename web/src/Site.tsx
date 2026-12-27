@@ -87,6 +87,13 @@ function BrokenPage() {
   );
 }
 
+// The colour a page takes (ledger.css): the topic pages each have their own, the two Economy pages share one, and every
+// other page has the site's blue.
+function colorOf(path: string) {
+  if (path in TOPICS) return path.slice(1);
+  return currentTab(path)?.group === "Economy" ? "economy" : undefined;
+}
+
 // Every page inside one layout: the navigation bar above it and the footer below.
 export function Site({ path: asked }: { path: string }) {
   // An address typed or shared with a slash at its end is the same page.
@@ -99,10 +106,10 @@ export function Site({ path: asked }: { path: string }) {
   };
   const tabs = TABS.filter(tab => tab.on && (!tab.needs || published[tab.needs]));
   return (
-    <>
+    <div data-topic={colorOf(path)}>
       <SiteNav tabs={tabs} current={currentTab(path)} />
       <Part key={path} fallback={<BrokenPage />}>{pageFor(path)}</Part>
       <SiteFooter />
-    </>
+    </div>
   );
 }
