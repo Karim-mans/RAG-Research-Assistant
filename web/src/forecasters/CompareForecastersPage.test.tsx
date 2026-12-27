@@ -168,9 +168,13 @@ test("a forecaster whose last reading failed or is old says when it was last rea
   expect(screen.queryByText(/EIA was last read/)).toBeNull();
 });
 
-test("the same figures are in a table, which follows the lines shown", async () => {
+test("the same figures are in a table, closed at first, which follows the lines shown", async () => {
   render(<CompareForecastersPage load={fromSample} />);
   await chart();
+  const opener = screen.getByText("Every figure in a table (42 forecasts)");
+  expect(opener.closest("details")).not.toHaveAttribute("open");
+  await userEvent.click(opener);
+  expect(opener.closest("details")).toHaveAttribute("open");
   const table = screen.getByRole("table", { name: "Brent crude oil: each forecast of the 2026 average, dollars per barrel" });
   const rows = () => within(table).getAllByRole("row").slice(1);
   expect(rows()).toHaveLength(42);

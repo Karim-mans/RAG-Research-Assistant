@@ -43,8 +43,10 @@
 .compare-point { margin: 16px 0; max-width: 640px; }
 .compare-point a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forecast); overflow-wrap: anywhere; }
 
-/* The table scrolls on its own on a wide screen if it must; on a phone each figure becomes a block of labelled lines. */
+/* The table, closed at first, scrolls on its own on a wide screen if it must; on a phone each figure becomes a block of labelled lines. */
 .ledger .compare-table { overflow-x: auto; margin: 24px 0; }
+.ledger .compare-table summary { padding: 11px 0; cursor: pointer; font-weight: 600; color: var(--forecast); }
+.ledger .compare-table[open] summary { margin-bottom: 8px; }
 .ledger .compare-figures { border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
 .ledger .compare-figures caption { text-align: left; font-weight: 600; font-size: 17px; margin-bottom: 8px; }
 .ledger .compare-figures th, .ledger .compare-figures td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }

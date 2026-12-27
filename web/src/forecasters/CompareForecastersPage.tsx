@@ -164,10 +164,13 @@ function Missing({ noYear, noPrice, off, year, price }: ReturnType<typeof missin
   );
 }
 
-/** The chart's figures for keyboard and screen reader use, line by line. */
+/** The chart's figures for keyboard and screen reader use, line by line. Closed at first, as the replay's list of steps
+ * is, so that a phone does not scroll through every figure to reach the credits. */
 function FiguresTable({ lines, price, year }: { lines: Line[]; price: ForecasterPrice; year: string }) {
+  const count = lines.reduce((sum, line) => sum + line.points.length, 0);
   return (
-    <div className="compare-table">
+    <details className="compare-table">
+      <summary>Every figure in a table ({count} {count === 1 ? "forecast" : "forecasts"})</summary>
       <table className="compare-figures">
         <caption>{price.label}: each forecast of the {year} average, {price.unit}</caption>
         <thead>
@@ -192,7 +195,7 @@ function FiguresTable({ lines, price, year }: { lines: Line[]; price: Forecaster
           }))}
         </tbody>
       </table>
-    </div>
+    </details>
   );
 }
 
