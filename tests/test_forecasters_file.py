@@ -11,10 +11,11 @@ import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from scripts.daily.forecasts import build_forecasters
 from scripts.daily.sections import SECTIONS
-from scripts.forecasters import store
+from scripts.forecasters import entered, store
 from scripts.forecasters.file_format import problems
 from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import build_forecast_values
@@ -22,6 +23,7 @@ from scripts.ingestion.collectors import world_bank
 from scripts.ingestion.storage import prepare_database
 from tests import test_forecast_values as reader
 from tests.forecast_fixtures import WORLD_BANK
+from tests.test_entered_forecasts import APPROVED
 
 IMF = {"source_id": "imf_weo", "series_id": "IMF_WEO_OIL", "edition": "2026-10", "edition_name": "October 2026",
        "target_year": "2027", "copy": 1, "value": 83.1, "contributors": None, "published_on": "2026-10-13",
@@ -142,13 +144,14 @@ class ForecastersFileTest(unittest.TestCase):
         self.assertIsNone(self.written())
 
     def night(self, served):
-        """Stage the file for a site that serves `served`, or nothing for None; returns what was staged and what went wrong."""
+        """Stage the file for a site that serves `served`, or nothing for None; returns what was staged and why the served
+        file was kept or none built. What was left out of the staged file is kept in self.left_out."""
         for name in ("served", "out"):
             (self.folder / name).mkdir(exist_ok=True)
         if served is not None:
             (self.folder / "served" / "forecasters.json").write_text(served)
         steps = SimpleNamespace(served_files=self.folder / "served", paths=SimpleNamespace(archive=self.archive))
-        problem = build_forecasters(steps, self.folder / "out")
+        problem, self.left_out = build_forecasters(steps, self.folder / "out")
         staged = self.folder / "out" / "forecasters.json"
         return staged.read_text() if staged.exists() else None, problem
 
@@ -184,6 +187,37 @@ class ForecastersFileTest(unittest.TestCase):
         staged, problem = self.night('{"served": 1}')
         self.assertEqual(staged, '{"served": 1}')
         self.assertIn("no longer holds any forecaster's figures", problem)
+
+    def staged_lines(self):
+        brent, = (price for price in json.loads((self.folder / "out" / "forecasters.json").read_text())["prices"]
+                  if price["id"] == "brent")
+        return brent["forecasters"]
+
+    def test_the_nightly_step_publishes_the_figures_entered_by_hand_beside_the_others(self):
+        self.world_bank()
+        self.assertIsNone(self.night("{}")[1])
+        lines = {f["series_id"]: f for f in self.staged_lines()}
+        self.assertEqual(list(lines), ["WB_BRENT", "AU_REQ_BRENT", "IMF_WEO_OIL"])
+        for series, approved in APPROVED.items():
+            with self.subTest(series):
+                self.assertEqual(sorted((e["edition"], e["published_on"], g["year"], g["value"])
+                                        for e in lines[series]["editions"] for g in e["figures"]), sorted(approved))
+                self.assertEqual(lines[series]["read_on"], "2026-12-27")
+        self.assertEqual((lines["IMF_WEO_OIL"]["counted"], lines["AU_REQ_BRENT"]["counted"]), (False, True))
+        self.assertIn("not Brent alone", lines["IMF_WEO_OIL"]["note"])
+
+    def test_a_fault_in_the_figures_entered_by_hand_leaves_them_all_out_and_the_others_published(self):
+        self.world_bank()
+        faulty = json.loads(entered.FILE.read_text())
+        faulty["series"][0]["editions"][0]["figures"][0]["value"] = 5850
+        (self.folder / "entered.json").write_text(json.dumps(faulty))
+        with patch.object(entered, "FILE", self.folder / "entered.json"):
+            self.assertIsNone(self.night('{"served": 1}')[1])
+        self.assertEqual([f["series_id"] for f in self.staged_lines()], ["WB_BRENT"])
+        self.assertRegex(self.left_out, r"^Compare forecasters published without the figures entered by hand: EnteredError: "
+                                        r".*5850 is no plausible price")
+        self.night("{}")
+        self.assertIsNone(self.left_out)
 
     def test_a_night_that_only_read_the_publishers_again_is_no_change_of_the_section(self):
         content = SECTIONS["forecasters"].content
