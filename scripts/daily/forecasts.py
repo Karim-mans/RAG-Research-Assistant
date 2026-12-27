@@ -111,6 +111,9 @@ def build_economy(steps, out, section):
     return f"{title} page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
 
 
+LEFT_OUT = "Compare forecasters published without the figures entered by hand"
+
+
 def build_forecasters(steps, out):
     """Stage the Compare forecasters view's file, whatever became of the Explorer's. The one being served is kept if it
     cannot be built. Returns why it was kept or none built, and what was left out of the staged file, each or None."""
@@ -119,7 +122,8 @@ def build_forecasters(steps, out):
     figures, left_out = entered_figures()
     try:
         with closing(sqlite3.connect(steps.paths.archive)) as db:
-            if write_forecasters(db, out, figures) and _from_archive(out / FORECASTERS) or not served.is_file():
+            written, left_out = _write_forecasters(db, out, figures, left_out)
+            if written and _from_archive(out / FORECASTERS) or not served.is_file():
                 return None, left_out
         raise ValueError("the archive no longer holds any forecaster's figures")
     except Exception as error:
@@ -136,7 +140,18 @@ def entered_figures():
     try:
         return entered.figures(entered.FILE), None
     except Exception as error:
-        return [], f"Compare forecasters published without the figures entered by hand: {type(error).__name__}: {error}"
+        return [], f"{LEFT_OUT}: {type(error).__name__}: {error}"
+
+
+def _write_forecasters(db, out, figures, left_out):
+    """Write the file with the figures entered by hand or, if it cannot be with them but can without, without them.
+    Returns whether it was written and what was left out."""
+    try:
+        return write_forecasters(db, out, figures), left_out
+    except ValueError as error:
+        if not figures or not write_forecasters(db, out, ()):  # raises the archive's own fault, if it has one
+            raise
+        return True, f"{LEFT_OUT}: {type(error).__name__}: {error}"
 
 
 def _from_archive(path):

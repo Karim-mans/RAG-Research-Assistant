@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from scripts.daily.forecasts import build_forecasters
 from scripts.daily.sections import SECTIONS
-from scripts.forecasters import entered, store
+from scripts.forecasters import entered, file_format, store
 from scripts.forecasters.file_format import problems
 from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import build_forecast_values
@@ -218,6 +218,16 @@ class ForecastersFileTest(unittest.TestCase):
                                         r".*5850 is no plausible price")
         self.night("{}")
         self.assertIsNone(self.left_out)
+
+    def test_figures_entered_by_hand_that_would_make_the_file_too_big_are_left_out_and_the_others_published(self):
+        self.world_bank()
+        self.written()  # without the figures entered by hand
+        alone = len((self.folder / "written" / "forecasters.json").read_bytes())
+        with patch.dict(file_format.BUDGET, bytes=alone + 100):
+            self.assertIsNone(self.night('{"served": 1}')[1])
+        self.assertEqual([f["series_id"] for f in self.staged_lines()], ["WB_BRENT"])
+        self.assertRegex(self.left_out, r"^Compare forecasters published without the figures entered by hand: ValueError: "
+                                        r"forecasters.json: \d+ bytes, over the budget")
 
     def test_a_night_that_only_read_the_publishers_again_is_no_change_of_the_section(self):
         content = SECTIONS["forecasters"].content
