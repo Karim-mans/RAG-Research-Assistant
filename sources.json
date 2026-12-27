@@ -630,8 +630,8 @@
           "format": "HTML",
           "url": "https://www.industry.gov.au/publications/resources-and-energy-quarterly",
           "authentication": "No key",
-          "verification": "Scripted downloads are refused; read in a browser (2026-12-27)",
-          "usage": "No script visits it. Each edition's figures are read by hand and entered in scripts/forecasters/entered.json for approval."
+          "verification": "Scripted downloads are refused. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. Each edition's figures are entered by hand and entered in scripts/forecasters/entered.json for approval."
         }
       ]
     },
@@ -648,7 +648,7 @@
       "pilot_use": "Compare forecasters only, shown beside Brent and never counted; entered by hand, not indexed or searched.",
       "archive_coverage": "The April and October editions, April 2025 to October 2026. The January and July Updates are not taken.",
       "publication_and_updates": "Twice a year, in April and October. The assumption is in Chapter 1, Table 1.1's note, and in the Statistical Appendix.",
-      "public_use": "Credit the IMF. Its data may be reused with credit; commercial reuse would need the IMF's permission. The IMF bans automated bulk downloads, so no script visits it.",
+      "public_use": "Credit the IMF. Its data may be reused with credit; commercial reuse would need the IMF's permission. The IMF bans automated bulk downloads, so no code in this repository visits it.",
       "terms_url": "https://www.imf.org/en/About/copyright-and-terms",
       "series": [
         {
@@ -668,8 +668,8 @@
           "format": "HTML",
           "url": "https://www.imf.org/en/publications/weo",
           "authentication": "No key",
-          "verification": "Automated bulk downloads are banned; read in a browser (2026-12-27)",
-          "usage": "No script visits it. Each edition's Chapter 1 and Statistical Appendix are read by hand and the figures entered in scripts/forecasters/entered.json for approval."
+          "verification": "Automated bulk downloads are banned. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. The figures from each edition's Chapter 1 and Statistical Appendix are entered by hand in scripts/forecasters/entered.json for approval."
         }
       ]
     },

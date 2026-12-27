@@ -1,4 +1,4 @@
-"""The forecasts entered by hand, Australia's and the IMF's (entered.json beside this): no script visits either
+"""The forecasts entered by hand, Australia's and the IMF's (entered.json beside this): no code here visits either
 publisher. figures() checks the file and gives each figure as a row of the archive's forecaster_figures table."""
 
 import hashlib
