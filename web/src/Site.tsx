@@ -5,6 +5,7 @@ import { briefingAddress } from "./briefing/briefing";
 import { ChartPrototypePage } from "./chart/ChartPrototypePage";
 import { DashboardPage } from "./DashboardPage";
 import { ForecastExplorerPage } from "./forecast/ForecastExplorerPage";
+import { CompareForecastersPage } from "./forecasters/CompareForecastersPage";
 import { HomePage } from "./home/HomePage";
 import { HowItWorksPage } from "./HowItWorksPage";
 import { InflationPage } from "./inflation/InflationPage";
@@ -38,6 +39,7 @@ const SITE = "Energy and economics research";
 // The names of the pages in no tab, for the browser's own tab; the others go by their tab's label.
 const UNTABBED: Record<string, string> = {
   "/replay": "Forecast replay",
+  "/forecasts/compare": "Compare forecasters",
   "/privacy": "Privacy",
   "/dashboard": "Dashboard",
   "/prototype/chart": "Chart prototype",
@@ -55,6 +57,8 @@ function pageFor(path: string): ReactNode {
   if (path === "/") return <HomePage />;
   if (path === "/ask") return <App />;
   if (path === "/forecasts") return <ForecastExplorerPage />;
+  // A view of the Explorer, reached from it; no page until there are forecasters to compare (CompareForecastersPage).
+  if (path === "/forecasts/compare") return <CompareForecastersPage />;
   // Reached from the Oil and Gas pages and the Explorer; in no tab.
   if (path === "/replay") return <ReplayPage />;
   if (path in TOPICS) return <TopicPage topic={TOPICS[path]} />;
