@@ -519,6 +519,25 @@ class CauseTests(unittest.TestCase):
         self.draft["writing"]["items"][0]["sentences"] = []
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
+    def test_a_claim_gives_a_quote_it_overlaps_by_at_least_half_of_it(self):
+        """Quotes of a practice night: research started later than the reference does and ran on further."""
+        needed = ("reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved, "
+                  "resulting in production shut-ins of about 1.3 million barrels per day of crude oil")
+        ran_on = f"{needed.removeprefix('reports that ')} and 1.1 billion cubic feet per day of natural gas."
+        treaty = "agreed in its treaty to continue the energy transition without major adjustments"
+        for quote, of, given in ((needed, needed, True), (ran_on, needed, True), (needed, ran_on, True),
+                                 ("of about 1.3 million barrels per day of crude oil.", needed, True),
+                                 (f"{needed}, and more", needed, True),
+                                 ("continue the energy transition without major adjustments, and stick to its targets",
+                                  treaty, True),
+                                 ("prices averaged $4.20 in 2026", "output will rise to 13.8 million barrels per day in 2026",
+                                  False),
+                                 (ran_on.replace("1.3", "1.8"), needed, False),
+                                 ("major adjustments are not planned for now", treaty, False),  # two words of twelve
+                                 ("", needed, False), ("Prices rose.", needed, False)):
+            with self.subTest(quote=quote, of=of):
+                self.assertEqual(causes.gives(quote, of), given)
+
     def test_a_kept_claim_the_night_stopped_before_writing_names_the_stop(self):
         self.draft = {**self.draft, "state": "capped", "capped_in": "writing", "capped": "no money left",
                       "writing": None, "checking": None}
@@ -625,6 +644,9 @@ class CauseTests(unittest.TestCase):
     def test_a_night_the_provider_stopped_in_writing_lost_its_researched_stories_to_the_provider(self):
         self.draft.update(state="failed", failed_in="writing", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
+        ran_on = claim(1, f"{QUOTE.partition(' ')[2]} Prices rose after it.")  # a stretch neither of which holds the other
+        self.draft["research"][0].update(claims=[ran_on], draft_claims=[ran_on])
         self.assertEqual(self.cause(), ("provider failure", "writing"))
         self.draft["error"] = "ValueError: the writer's answer was not JSON"  # not the provider's
         self.assertEqual(self.cause(), ("generation failure", "quote check"))

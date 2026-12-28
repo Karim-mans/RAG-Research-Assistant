@@ -32,8 +32,9 @@ failed, before generation and unchecked for a night stopped before writing or a 
                         another document the reference does not list as equal evidence
 
 No cause is a default: each is given only with the record that proves it. Quotes are matched as the quote check matches
-them (citations.compared_quote, comparable and contains). A test on past days collects nothing again, so a publisher's
-page a collector failed to read cannot show here; a document archived but missing from the passages or the list can.
+them (citations.compared_quote, comparable and contains), and a claim's quote also by what it shares with the
+reference's (`gives`). A test on past days collects nothing again, so a publisher's page a collector failed to read
+cannot show here; a document archived but missing from the passages or the list can.
 
 An entry may name EIA values as its evidence (`figures`), instead of or beside a document. Each named value has a path
 of its own, tried in the same order:
@@ -397,10 +398,22 @@ def retrieved(facts, researched, records):
                      f"a quote of {'; '.join(unshown)} is in none of the {len(texts)} passages shown to the research")
 
 
-def same_quote(one, other):
-    """True when either quote holds the other, compared as the quote check compares quotes."""
-    one, other = compared_quote(one), compared_quote(other)
-    return bool(one and other) and (contains(comparable(one), other) or contains(comparable(other), one))
+def words_of(quote):
+    return [word.rstrip(".,;:!") for word in quote.split()]
+
+
+def gives(quote, needed):
+    """Whether a claim's quote gives the reference's: one holds the other, or one ends with the words the other starts
+    with and these are at least half of the reference's (research often starts later than it does and runs on further).
+    Compared as the quote check compares quotes."""
+    quote, needed = compared_quote(quote), compared_quote(needed)
+    if not quote or not needed:
+        return False
+    if contains(comparable(quote), needed) or contains(comparable(needed), quote):
+        return True
+    ours, theirs = words_of(quote), words_of(needed)
+    return any(ours[-n:] == theirs[:n] or ours[:n] == theirs[-n:]
+               for n in range((len(theirs) + 1) // 2, min(len(ours), len(theirs))))
 
 
 def quotes_of(claim):
@@ -408,7 +421,7 @@ def quotes_of(claim):
 
 
 def has_fact(claim, fact):
-    return any(isinstance(quote, str) and same_quote(quote, needed)
+    return any(isinstance(quote, str) and gives(quote, needed)
                for quote in quotes_of(claim) for needed in fact["quotes"])
 
 
