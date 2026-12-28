@@ -195,7 +195,8 @@ class NightTest(unittest.TestCase):
         self.assertIn("-0.09 $/MMBTU", item["figures"][MOVE_ID])
         [development] = saved["writing"]["received"]["developments"]  # the writer was told who published each source
         self.assertEqual(development["claims"][0]["sources"], [
-            {"title": "Natural gas storage fell more than usual", "date": "2026-12-13", "publisher": "EIA"}])
+            {"title": "Natural gas storage fell more than usual", "date": "2026-12-13", "publisher": "EIA",
+             "publication": "Today in Energy"}])
         self.assertEqual((saved["state"], saved["publishing"], saved["cutoff"]),
                          ("drafted", "off", "2026-12-14T03:30:00+00:00"))
         self.assertEqual(set(saved["prompts"]), {"picking", "writing", "checking", "repair"})

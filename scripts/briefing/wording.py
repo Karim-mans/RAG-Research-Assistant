@@ -108,7 +108,7 @@ OPENERS = frozenset("""
     commercial residential producers operators utilities households homes consumers customers companies firms businesses
     suppliers exporters importers traders analysts investors drivers policymakers officials ministers regulators
     governments markets market working winning bids data figures results revisions forecasts forecast estimates new
-    electric liquefied underground gasoline-powered natural-gas
+    electric liquefied underground gasoline-powered natural-gas minutes
     """.split())
 
 

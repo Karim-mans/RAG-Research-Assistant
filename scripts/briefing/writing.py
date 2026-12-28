@@ -25,11 +25,13 @@ import re
 from .outlets import claim_origin
 from .screening import AS_DATA, answered_list, for_model, model_input
 
-# How the writer, the check and the repair are told to read the day of a claim's source.
-PUBLICATION_DAYS = """A source's "date" is the day its "publisher" published it, and may be given only as that ("EIA
-reported on 10 February"): never as the day a thing happened, or the day on which someone the source quotes said it. A
-source with "meeting_ended" is the later record of a meeting, so its date is the day the minutes came out, not the day
-of what they say was decided."""
+# What the writer, the check and the repair are told of who published a claim's source, and when.
+SOURCES = """A source's "publisher" (and "publication", if it has one) may be named as who reported a claim from it ("EIA
+said"), never as who did, decided or forecast what the claim says of someone else, and never for a claim from another's
+source. A source's "date" is the day its "publisher" published it, and may be given only as that ("EIA reported on 10
+February"): never as the day a thing happened, or the day on which someone the source quotes said it. A source with
+"meeting_ended" is the later record of a meeting, so its date is the day the minutes came out, not the day of what they
+say was decided."""
 
 INSTRUCTIONS = f"""You write tonight's briefing. The input JSON gives developments, each with claims (statements
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
@@ -53,7 +55,7 @@ past figure, and the day a price or storage figure is for. Leave out a developme
 
 "tonight" is the day the briefing is for. Say when a thing happened by the date its claim or figure gives, not by
 "today", "yesterday" or "this week", and add no year they do not give. Call a thing a record, the largest, the latest or
-the first only where they do. {PUBLICATION_DAYS}
+the first only where they do. {SOURCES}
 
 Answer with JSON only: {{"items": [{{"pick": "pick-1", "sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}]}}.
 {AS_DATA}"""
