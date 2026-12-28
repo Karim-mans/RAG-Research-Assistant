@@ -32,9 +32,9 @@ as its cost.
 A paid step the provider fails (PASSING: a lost connection, a timeout, a rate limit, a server error) is tried again
 after each of WAITS, a question's research from its start. Each try is a step of its own, planned at its most before
 it is sent, and a failed one keeps what it reserved. A try the share cannot hold is not made, and the provider's error
-stands. Once one has failed all its tries, every later one of that run gets a single try, so an outage cannot hold the
-night until it is stopped (night.NIGHT_SECONDS). The metered client itself never retries: it would send calls that no
-step planned.
+stands: picking's holds two tries of most lists, not three. Once one has failed all its tries, every later one of that
+run gets a single try, so an outage cannot hold the night until it is stopped (night.NIGHT_SECONDS). The metered client
+itself never retries: it would send calls that no step planned.
 
 A step that ended keeps what it bought: the raw answer of a picking or writing call, the run ID of a question's
 research. The night run again reuses it when its inputs are the same (`key`), instead of paying again.

@@ -45,16 +45,16 @@ support gives after "to" or "from" (but for a rate in percent, which is itself a
 or the support's rounded half up to the decimals the sentence shows (never one at an exact half, where rounding rules
 disagree, and never to zero). An amount with two scales ("1.1 billion million cubic feet") fails even where a claim
 has it, since its source miswrote it. A dated day must be a dated day of the support, or the day a source was
-published and given as its publisher's ("EIA reported on 10 February", dates.py), a month with its year one of its
-months, and a bare number is never read from a date. "Today", "this week" or "last month" is read from the night's own day and must
-hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support gives
-(wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
-"CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled",
-"by half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third";
-"doubled", "twice" and "two-fold"). A sentence may name who published a source or
-figure it rests on (EIA for an outlook cell or a value of EIA's data API), a country where the support has a name that belongs to it alone ("US" for "Lower 48"),
-and no other name the support lacks. Where unsure, code rejects: a true sentence it cannot match is repaired or
-dropped.
+published and given as its publisher's ("EIA reported on 10 February", publishers.py), a month with its year one of its
+months, and a bare number is never read from a date. "Today", "this week" or "last month" is read from the night's own
+day and must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support
+gives (wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
+"CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled", "by
+half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third"; "doubled",
+"twice" and "two-fold"). A sentence may name who published a figure it rests on (EIA for an outlook cell or a value of
+EIA's data API), who published its claims' source as the one that reports them (publishers.py), a country where the
+support has a name that belongs to it alone ("US" for "Lower 48"), and no other name the support lacks. Where unsure,
+code rejects: a true sentence it cannot match is repaired or dropped.
 
 Code checks presence, not meaning, so some wrong numbers pass it and are left to the model: two figures with no unit,
 or the same unit and range word, swapped; a value given to another edition or period than the support's; a level
@@ -69,7 +69,7 @@ verdicts are measured in the paid test on past days, not by these offline checks
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from itertools import pairwise
+from itertools import chain, pairwise
 import re
 
 from scripts.daily.spend import CapReached
@@ -78,13 +78,13 @@ from scripts.sources.publishers import FIGURE_PUBLISHERS
 
 from . import outlets
 from .dates import (ISO_DATE, MONTH, MONTHS, WEEKDAYS, Source, Tonight, date_problem, dated_days, dated_months,
-                    has_month, month_of, month_year_problem, named_publishers, publication_days, relative_problems,
-                    undated)
+                    has_month, month_of, month_year_problem, relative_problems, undated)
 from .money import cap_reached_inside
+from .publishers import editions, named_publishers, publication_days
 from .rounding import rounds_to
 from .screening import AS_DATA, UnreadableAnswer, answered_list, for_model, model_input
 from .wording import OPENERS, implied, one_way, rank_problems
-from .writing import PUBLICATION_DAYS, read_sentence, tells_news
+from .writing import SOURCES, read_sentence, tells_news
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
 # Why an item was lost without a check, as the record names it (a test's scorer reads these).
@@ -102,6 +102,8 @@ For each sentence, say whether the claims and figures it names support what it s
 - gives a forecast or expectation as past or certain, or a past figure as a forecast;
 - gives a cause they do not state;
 - widens or narrows the scope (another region, period, product or group);
+- credits a statement, a forecast or an action to another body than they do (a Bank of England report that the Fed cut
+  its rate is no rate cut by the Bank of England);
 - leaves out a doubt or condition they state (may, expected, about, preliminary, estimated);
 - puts a number, unit or date on another quantity, place or period than they do (two figures swapped, a day read as
   an amount, percentage points for percent, one edition's figure given to another);
@@ -111,7 +113,7 @@ For each sentence, say whether the claims and figures it names support what it s
 - gives a rank or record (the largest, the lowest since 2022, the first) wider than theirs;
 - points back ("it", "the increase") at something that neither it nor a sentence before it in the item names.
 
-{PUBLICATION_DAYS} A sentence that gives it otherwise is not supported.
+{SOURCES} A sentence that breaks this is not supported.
 
 Answer with JSON only: {{"sentences": [{{"number": 1, "verdict": "{SUPPORTED}" or "{NOT_SUPPORTED}", "reason": "..."}}]}},
 one entry per sentence. {AS_DATA}"""
@@ -125,7 +127,7 @@ roundup" does not name it), says "roundup" if their "reporting" is "roundup", an
 names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on, from the
 input only, in "rests_on" only, never in "text". A claim or figure with "new": false is background; at least one
 sentence rests on one with "new": true, or the item is dropped. "tonight" is the day the briefing is for: say when a
-thing happened by the date its claim or figure gives, not by "today" or "this week". {PUBLICATION_DAYS}
+thing happened by the date its claim or figure gives, not by "today" or "this week". {SOURCES}
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
@@ -415,17 +417,22 @@ def code_problems(text, support, tonight=UNDATED):
     sentence = plain(text)
     problems = []
     dates = dated_days(sentence)
-    published = publication_days(sentence, tonight)
-    problems += [problem for span, stated in dates if span not in published
+    published = publication_days(sentence, tonight) + editions(sentence, tonight)
+
+    def within(at, spans):
+        return any(start <= at < end for start, end in spans)
+    problems += [problem for span, stated in dates if not within(span[0], published)
                  and (problem := date_problem(stated, support, tonight))]
     months_years = [(span, stated) for span, stated in dated_months(sentence)
                     if not any(start <= span[0] < end for (start, end), _ in dates)]
-    problems += [problem for _, stated in months_years if (problem := month_year_problem(stated, support))]
+    problems += [problem for span, stated in months_years if not within(span[0], published)
+                 and (problem := month_year_problem(stated, support))]
     problems += relative_problems(sentence, support, tonight)
     problems += rank_problems(sentence, support)
     dates += months_years
     codes = [match for match in _CODE.finditer(sentence) if not ISO_DATE.fullmatch(match.group())]
-    publishers = named_publishers(sentence, tonight)  # whole names only: "Bank of England" is no word on England
+    publishers, unnamed = named_publishers(sentence, support, tonight)  # whole names: "Bank of England" is not England
+    problems += unnamed
     lowered = support.lower()
     problems += [f"the term {match.group()} is not in the claims or figures it names" for match in codes
                  if not contains(lowered, match.group().lower())]
@@ -444,7 +451,7 @@ def code_problems(text, support, tonight=UNDATED):
                 each["number"] == number for each in amounts(sentence, skip) if each["unit"]):
             problems.append(f"the number {number} is not in the claims or figures it names")
     for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)
-                              if not any(start <= found.start() < end for start, end in publishers)):  # "Net Zero"
+                              if not within(found.start(), publishers)):  # "Net Zero"
         if not contains(word_form(lowered), word_form(word)):
             problems.append(f"the number word {word} is not in the claims or figures it names")
     # A unit of an amount already matched may be one the support does not name (759 GW for its 759,180 MW).
@@ -456,7 +463,7 @@ def code_problems(text, support, tonight=UNDATED):
                 unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
             problems.append(f"the unit {unit} is not in the claims or figures it names")
     months = {month_of(found.group()) for found in MONTH.finditer(sentence)
-              if not any(start <= found.start() < end for start, end in published)}
+              if not within(found.start(), published)}
     for month in sorted(months, key=MONTHS.index):
         if not has_month(month, support):
             problems.append(f"the date {month} is not in the claims or figures it names")
@@ -464,8 +471,7 @@ def code_problems(text, support, tonight=UNDATED):
         word = found.group().removesuffix("'s")
         if MONTH.fullmatch(word) or word.lower() in OPENERS and opens(sentence, found.start()):
             continue
-        if any(start <= found.start() < end
-               for start, end in [*(match.span() for match in codes), *matched, *publishers]):
+        if within(found.start(), [*(match.span() for match in codes), *matched, *publishers, *published]):
             continue
         if not contains(lowered, word.lower()) and not contains(held, cubic_feet_in_words(word).lower()) \
                 and not implied(word, support):
@@ -478,18 +484,23 @@ def code_problems(text, support, tonight=UNDATED):
 
 
 def tonight_for(rests_on, given, day):
-    """What a sentence's dates are read against: the night's day, when and by whom its sources were published, and
-    whether any of it is new."""
-    sources = dict.fromkeys(source_of(each) for id_ in rests_on for each in given[id_].get("sources", ()))
-    return Tonight(date.fromisoformat(day), tuple(sources), any(given[each]["new"] for each in rests_on))
+    """What a sentence's dates and publishers are read against: the night's day, when and by whom its sources were
+    published, whether any of it is new, and whose each claim is."""
+    of_each = [[source_of(each) for each in given[id_].get("sources", ())] for id_ in rests_on]
+    names = [frozenset(name for source in sources for name in (source.publisher, source.publication) if name)
+             for sources in of_each]
+    return Tonight(date.fromisoformat(day), tuple(dict.fromkeys(chain.from_iterable(of_each))),
+                   any(given[each]["new"] for each in rests_on),
+                   tuple((name, support_text([each], given)) for name, each in zip(names, rests_on)))
 
 
 def source_of(given):
     """A claim's source, as the writer was given it, for the code check. One with no publication date states when it was
     saved ("retrieved 2026-12-13"), which dates nothing in it."""
-    stated, publisher = given.get("date") or "", given.get("publisher")
-    return Source(date.fromisoformat(stated) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", stated) else None,
-                  plain(publisher) if publisher else None, "meeting_ended" in given)
+    def day(stated):
+        return date.fromisoformat(stated) if stated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", stated) else None
+    publisher, publication = (plain(given[key]) if given.get(key) else None for key in ("publisher", "publication"))
+    return Source(day(given.get("date")), publisher, publication, day(given.get("meeting_ended")))
 
 
 def checker_input(sentences, given, day):
