@@ -150,6 +150,27 @@ def official_match(title, links, published, official, *, story=False):
 # Who said it
 
 
+def documents(archive, snapshots):
+    """[(id, address, document)] of the archive's snapshots with these ids."""
+    marks = ",".join("?" * len(snapshots))
+    with closing(sqlite3.connect(Path(archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute(f"SELECT id, url, document_json FROM snapshots WHERE id IN ({marks})",
+                          sorted(snapshots)).fetchall()
+    return [(id_, url, json.loads(saved)) for id_, url, saved in rows]
+
+
+def publishers(archive, snapshots, registry=REGISTRY):
+    """{snapshot-N: {"publisher"}} of the snapshots, official or an outlet's: the publisher's name without the name of
+    its series ("EIA"). One that came out after the meeting it records, as the Fed's minutes do, also says when that
+    ended ("meeting_ended"), since its own date is not the day of what it reports."""
+    names, found = {entry["id"]: entry["publisher"].split(" · ")[0] for entry in sources(registry)}, {}
+    for id_, _, doc in documents(archive, snapshots) if snapshots else ():
+        ended, published = doc.get("meeting_ended_on"), doc.get("published_on")
+        found[f"snapshot-{id_}"] = {"publisher": names.get(doc["source"], doc["source"]),
+                                    **({"meeting_ended": ended} if ended and published and ended < published else {})}
+    return found
+
+
 def origins(archive, snapshots, registry=REGISTRY):
     """{snapshot-N: {"reported_by", "reporting", "credits", "stories"}} of the snapshots that are an outlet's; an
     official one has no entry. `credits` are the others in a report's credit line, `stories` a roundup's."""
@@ -157,13 +178,8 @@ def origins(archive, snapshots, registry=REGISTRY):
     if not snapshots or not outlets:
         return {}
     names = {entry["id"]: entry["publisher"] for entry in sources(registry)}
-    marks = ",".join("?" * len(snapshots))
-    with closing(sqlite3.connect(Path(archive).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        rows = db.execute(f"SELECT id, url, document_json FROM snapshots WHERE id IN ({marks})",
-                          sorted(snapshots)).fetchall()
     found = {}
-    for id_, url, saved in rows:
-        doc = json.loads(saved)
+    for id_, url, doc in documents(archive, snapshots):
         if doc["source"] in outlets:
             name = names[doc["source"]]
             kind = reporting(doc["source"], url, doc, name)

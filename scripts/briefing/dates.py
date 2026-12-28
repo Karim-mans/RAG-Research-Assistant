@@ -8,8 +8,10 @@ support's own such words are read by when its sources were published, so what a 
 "last month" in December. "Latest" needs such a word in the support, or something new tonight.
 
 The day a source was published may be given as that, though no claim states it: "On 10 February, EIA reported", "EIA
-said on 10 February", "its 10 February story", "a roundup published on 10 February" (publication_days). Only its
-publisher says so on that day: the same day given to an event, or to what someone else said, is held to the support.
+said on 10 February", "EIA's 10 February story", "an EIA report published on 10 February" (publication_days). The day is
+that source's own publisher's, whom the sentence names with it. Given to another publisher, to someone the source
+quotes, to an unnamed report or to an event ("announced" is one: a later release tells of it too), it is held to the
+support. The Fed's minutes come out weeks after the meeting they record, so their day is given only as the minutes'.
 """
 
 from dataclasses import dataclass
@@ -98,13 +100,25 @@ def month_year_problem(stated, support):
 
 
 @dataclass(frozen=True)
+class Source:
+    """A source as the code check reads it: the day it was published, who published it, by the name wording.py writes,
+    and whether it is the later record of a meeting (minutes)."""
+    published: date | None = None
+    publisher: str | None = None
+    record: bool = False
+
+
+@dataclass(frozen=True)
 class Tonight:
-    """When a sentence is read and what it rests on: the night's day, the days its sources were published, whether any
-    of it is new tonight, and the names its sources' publishers go by, as the code check reads them."""
+    """When a sentence is read and what it rests on: the night's day, its sources, and whether any of it is new tonight."""
     day: date | None = None
-    published: tuple[date, ...] = ()
+    sources: tuple[Source, ...] = ()
     new: bool = False
-    publishers: tuple[str, ...] = ()
+
+    @property
+    def published(self):
+        """The days its sources were published, in order."""
+        return sorted({source.published for source in self.sources if source.published})
 
 
 def nearest_year(month, day, published):
@@ -131,45 +145,77 @@ def date_problem(stated, support, tonight):
             + (", which give that day no year" if None in held else ""))
 
 
-# The official publishers' names as the code check reads them (wording.py); a claim does not say whose it is.
-OFFICIAL_PUBLISHERS = ("EIA", "Fed", "Fed Board", "FOMC", "BLS", "BEA", "Bureau of Economic Analysis", "ONS", "Ofgem",
-                       "Bank of England", "Bank of England Database", "HM Treasury", "Treasury",
-                       "House of Commons Library", "Department for Energy Security and Net Zero", "DESNZ")
-_DOCUMENT = (r"(?:report|story|article|roundup|bulletin|release(?! of\b| from\b)|outlook|STEO|edition|statement|"
+# The names a publisher goes by, where they are more than its own, all as wording.py writes them.
+_GOES_BY = {"EIA": r"(?:US )?EIA", "BLS": r"(?:US )?BLS", "ONS": r"(?:UK )?ONS",
+            "Fed Board": r"(?:US )?(?:Fed Board|Fed|FOMC)",
+            "US Bureau of Economic Analysis": r"(?:US )?(?:Bureau of Economic Analysis|BEA)",
+            "Bank of England Database": r"Bank of England(?: Database)?",
+            "HM Treasury": r"(?:(?:HM|UK) |(?<!US ))Treasury",
+            "UK Department for Energy Security and Net Zero":
+                r"(?:UK )?(?:Department for Energy Security and Net Zero|DESNZ)"}
+_DOCUMENT = (r"(?i:report|story|article|roundup|bulletin|release(?! of\b| from\b)|outlook|STEO|edition|statement|"
              r"research briefing|analysis|post|publication|minutes)\b")
 _KIND = (r"(?i:new|weekly|monthly|quarterly|annual|daily|short-term|online|press|news|market|energy|natural|gas|oil|"
          r"petroleum|status|storage|inflation|consumer|price|prices|monetary|policy|statistical)")
-_SAID = (r"(?:(?:also|first|then|had) )?(?:reported|said|wrote|noted|stated|announced|published|released|issued|posted|"
-         r"forecast|projected|estimated|showed|found)\b")
+_OFTEN = r"(?:(?:also|first|then|had) )?"
+_SAID = rf"{_OFTEN}(?:reported|said|wrote|noted|stated|forecast|projected|estimated|showed|found)\b"
+_ISSUED = rf"{_OFTEN}(?:published|released|issued|posted)"
+_OPENS = r"(?:^|[.!?;:] )"
+
+
+def _name_of(publisher):
+    """A pattern of the names a publisher goes by, "the" and its initials in brackets included ("... (EIA)")."""
+    names = _GOES_BY.get(publisher) or re.escape(publisher)
+    return rf"(?<![\w-])(?:[Tt]he )?{names}(?: \({names}\))?(?![\w-])"
+
+
+def named_publishers(sentence, tonight):
+    """The spans in which a sentence names the publisher of one of its sources."""
+    return [found.span() for publisher in dict.fromkeys(source.publisher for source in tonight.sources) if publisher
+            for found in re.finditer(_name_of(publisher), sentence)]
 
 
 @lru_cache
-def _publication_forms(publishers):
-    """[(what stands before the day, what stands after it)]: the ways a sentence gives a day as the one on which one of
-    `publishers` published something."""
-    names = "|".join(map(re.escape, publishers))
-    name = rf"(?<![\w-])(?:[Tt]he )?(?:US |UK )?(?:{names})(?: \((?:{names})\))?"  # "Energy Information ... (EIA)"
+def _publication_forms(publisher, record):
+    """(what names the publisher, [(what stands before the day, what stands after it)]): the ways a sentence gives a day
+    as the one on which `publisher` published something. Of a meeting's later `record`, only its minutes are of that
+    day: "the Fed said on 18 February" would date what the meeting decided."""
+    name = _name_of(publisher)
+    its = r"(?i:the|an?|its|their|this) "
     kinds = rf"(?:(?:{name}|{_KIND}) ){{0,5}}"
-    document = rf"(?:\b(?i:the|an?|its|their|this) |{name}'s ){kinds}{_DOCUMENT}"
-    who = rf"(?:{document}|{name})"
-    return tuple((re.compile(before + "$"), re.compile("^" + after)) for before, after in (
-        (rf"{who} {_SAID}(?: (?:in )?{document})? on ", ""),
-        (r"(?:^|[.!?;:] )On ", rf",? {who} {_SAID}(?!,)"),
-        (rf"(?:\b(?i:the|an?|its|their|this)|{name}'s) ", rf",? {kinds}{_DOCUMENT}"),
-        (rf"{_DOCUMENT},? \(?(?:(?:which|that) )?(?:(?:was|were|is) )?(?:published|released|issued|posted|dated)"
-         rf"(?: by {name})?(?: on)? ", "")))
+    noun, meeting = _DOCUMENT, ""
+    if record:
+        of_meeting = rf"(?: (?:of|from) (?:its|the|{name}(?:'s)?) (?:[\w-]+ ){{0,6}}meeting\b)?"
+        noun, meeting = rf"[Mm]inutes\b{of_meeting}", "(?:meeting )?"
+    document = rf"(?:\b{its}|{name}'s )?{kinds}{meeting}{noun}"
+    said_in = rf"(?:{name}(?: {_SAID}|,) in )"
+    says = (rf"(?:{document} {_SAID}|{said_in}{document}|{name} {_ISSUED} {document})" if record else
+            rf"(?:{document}|{name}) (?:{_SAID}(?: in {document})?|{_ISSUED} {document})")
+    out_on = r",? \(?(?:(?:which|that) )?(?:(?:was|were|is) )?(?:published|released|issued|posted|dated)"
+    named = rf"{name}|\bSTEO\b" if publisher == "EIA" else name  # the STEO is nobody else's
+    return re.compile(named), tuple((re.compile(before + "$"), re.compile("^" + after)) for before, after in (
+        (rf"{says} on ", ""),
+        (rf"{_OPENS}On ", rf",? {says}(?!,(?! (?:citing|quoting)\b))"),
+        (rf"{said_in}?(?:\b{its}|{name}'s )", rf",? {kinds}{noun}"),
+        (rf"{_OPENS}In {its}", rf",? {kinds}{noun},? {name}(?!')"),
+        (rf"{said_in}?{document}{out_on}(?: by {name})?(?: on)? ", rf"(?: by {name})?"),
+        (rf"{_OPENS}In {document}{out_on}(?: on)? ", rf",? {name}(?!')")))
 
 
 def publication_days(sentence, tonight):
-    """The spans of the sentence's dated days that it gives as the day one of its sources was published. A day with no
-    year is the nearest one to tonight, so an old source's day needs its year."""
-    if not tonight.publishers:
-        return []
+    """The spans of the sentence's dated days that it gives as the day one of its sources was published, by its
+    publisher's name. A day with no year is the nearest one to tonight, so an old source's day needs its year."""
     return [(start, end) for (start, end), (month, day, year) in dated_days(sentence)
-            if any((each.month, each.day) == (month, day)
-                   and each.year == (year or nearest_year(month, day, tonight.day)) for each in tonight.published)
-            and any(before.search(sentence[:start]) and after.search(sentence[end:])
-                    for before, after in _publication_forms(tonight.publishers))]
+            if any((source.published.month, source.published.day) == (month, day)
+                   and source.published.year == (year or nearest_year(month, day, tonight.day))
+                   and _given_as_published(sentence[:start], sentence[end:], source)
+                   for source in tonight.sources if source.published and source.publisher)]
+
+
+def _given_as_published(before, after, source):
+    named, forms = _publication_forms(source.publisher, source.record)
+    return any((first := opening.search(before)) and (last := closing.search(after))
+               and (named.search(first.group()) or named.search(last.group())) for opening, closing in forms)
 
 
 def years_named(text):

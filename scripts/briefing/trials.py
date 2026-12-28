@@ -92,7 +92,7 @@ def dropped(draft):
     found += [{"stage": "writing", "what": each.get("pick") or f"item {each.get('item')}", "reason": each["reason"]}
               for each in (draft.get("writing") or {}).get("rejected", [])]
     found += [{"stage": "checking", "what": each["pick"], "reason": each["reason"],
-               "sentences": [sentence["text"] for sentence in each.get("sentences") or ()]}
+               "sentences": each.get("sentences") or []}  # their texts (checking.last_sentences)
               for each in (draft.get("checking") or {}).get("dropped", [])]
     return found
 
