@@ -17,6 +17,7 @@ from scripts.daily import cli as daily_cli, report, run as daily
 from scripts.daily.sections import SECTIONS
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish, publish_lock
+from scripts.forecasters import entered
 from scripts.ingestion import cli
 from scripts.ingestion.collectors import bea, hmt_forecasts, world_bank
 from scripts.ingestion.storage import store_article
@@ -32,6 +33,7 @@ from tests.test_world_bank import PAGE, WorldBank, page as world_bank_page
 
 ROOT = Path(__file__).resolve().parents[1]
 ECONOMY = ("hmt_forecasts", "fed_projections", "bea")
+BY_HAND = {"AU_REQ_BRENT": 7, "IMF_WEO_OIL": 4}  # Brent's editions in scripts/forecasters/entered.json
 collect_treasury, collect_bea, collect_world_bank = hmt_forecasts.collect, bea.collect, world_bank.collect  # the real ones, which the nights' fakes replace
 
 
@@ -358,19 +360,19 @@ daily.run(steps)
         self.enterContext(patch.object(world_bank, "REQUEST_INTERVAL", 0))
         self.first_night()
         tonight = "2026-12-15T03:30:00Z"
-        self.assertEqual(self.forecasters(), {"BREPUUS": 1})
+        self.assertEqual(self.forecasters(), {"BREPUUS": 1, **BY_HAND})
         with patch.object(world_bank, "collect", collect_world_bank):
             record = self.night(15)
             self.assertEqual(record["status"], "succeeded", self.problems)
             self.assertEqual(record["added"]["world_bank"], {"documents": 0, "checked": 4, "files": 4, "observations": 20})
-            self.assertEqual(self.forecasters(), {"BREPUUS": 1, "WB_BRENT": 4})
+            self.assertEqual(self.forecasters(), {"BREPUUS": 1, "WB_BRENT": 4, **BY_HAND})
             self.assertEqual(self.section("forecasters"), ("updated", tonight, tonight))
             site.pages[PAGE] = world_bank_page()  # the World Bank's page no longer links its forecasts
             self.workbook("2026-12", "2026-12-08", [2.] * 13)
             record = self.night(16)
         self.assertEqual((record["status"], record["steps"][-1]["outcome"]), ("partial", "ok"))
         self.assertIn("links no file of price forecasts", report.alert(record)[1])
-        self.assertEqual(self.forecasters(), {"BREPUUS": 2, "WB_BRENT": 4})
+        self.assertEqual(self.forecasters(), {"BREPUUS": 2, "WB_BRENT": 4, **BY_HAND})
         self.assertEqual(self.section("forecasters")[0], "partly_updated")
         self.assertEqual([self.section(name)[0] for name in ("explorer", "inflation")], ["updated", "updated"])
 
@@ -381,9 +383,27 @@ daily.run(steps)
             record = self.night(15)
         self.assertEqual(record["status"], "partial")
         self.assertIn("Compare forecasters not rebuilt, what is served is kept: ValueError: invalid data", report.alert(record)[1])
-        self.assertEqual(self.forecasters(), {"BREPUUS": 1})
+        self.assertEqual(self.forecasters(), {"BREPUUS": 1, **BY_HAND})
         self.assertEqual(self.section("forecasters"), ("failed", "2026-12-15T03:30:00Z", good))
         self.assertEqual(self.section("explorer")[0], "updated")
+
+    def test_a_fault_in_the_figures_entered_by_hand_leaves_them_out_of_a_comparison_still_updated_and_says_so(self):
+        self.first_night()
+        faulty = json.loads(entered.FILE.read_text())
+        faulty["series"][-1]["editions"][-1]["name"] = "Autumn 2026"
+        path = self.paths.archive.parent / "entered.json"
+        path.write_text(json.dumps(faulty))
+        self.workbook("2026-12", "2026-12-08", [2.] * 13)
+        with patch.object(entered, "FILE", path):
+            record = self.night(15)
+        self.assertEqual(record["status"], "partial")
+        self.assertIn("Compare forecasters published without the figures entered by hand: EnteredError: ",
+                      report.alert(record)[1])
+        self.assertIn("'Autumn 2026' is not the name of 2026-10", report.alert(record)[1])
+        self.assertEqual(self.forecasters(), {"BREPUUS": 2})
+        self.assertEqual(self.section("forecasters")[0], "updated")
+        self.assertEqual(self.night(16)["status"], "succeeded", self.problems)
+        self.assertEqual(self.forecasters(), {"BREPUUS": 2, **BY_HAND})
 
     def test_dates_that_cannot_be_compared_are_emailed_and_do_not_fail_the_night(self):
         self.first_night()
