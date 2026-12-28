@@ -245,16 +245,16 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
-        origins = outlets.origins(archive, {int(citation["entry"].removeprefix("snapshot-"))
-                                            for each in counted for claim in found[each["id"]]["claims"]
-                                            for citation in claim["citations"]
-                                            if (citation["entry"] or "").startswith("snapshot-")})
+        quoted = {int(citation["entry"].removeprefix("snapshot-")) for each in counted
+                  for claim in found[each["id"]]["claims"] for citation in claim["citations"]
+                  if (citation["entry"] or "").startswith("snapshot-")}
         current = "writing"
         stage(record, store, current)
         write_call = spend.paid_call("writing", models.write, model=models.priced_as,
                                      max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
                                      usable=writing.answered_items)
-        record["writing"] = writing.write(counted, found, figure_texts, write_call, origins, day=day)
+        record["writing"] = writing.write(counted, found, figure_texts, write_call, outlets.origins(archive, quoted),
+                                          outlets.publishers(archive, quoted), day=day)
         if not record["writing"]["items"]:
             return finish(record, store, "nothing_written", spend)
         current = "checking"

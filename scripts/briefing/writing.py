@@ -1,9 +1,9 @@
 """Writing: one model call writes the items from verified claims and checked figures only.
 
 The writer is given, for each pick whose research counts, the claims that survived the assistant's quote check (with
-the title and date of what each quotes) and the checked figures handed in to its question, each marked as new tonight
-or as background (research.py). Nothing else: no list, no passage, no question. Each entry is screened first
-(screening.py).
+the title, date and publisher of what each quotes) and the checked figures handed in to its question, each marked as
+new tonight or as background (research.py). Nothing else: no list, no passage, no question. Each entry is screened
+first (screening.py).
 
 It answers with one item per development, each a few sentences, and every sentence names the ids of the claims and
 figures it rests on. Ids go beside the text, never in it: code takes out a bracket that holds nothing but the item's
@@ -24,6 +24,12 @@ import re
 
 from .outlets import claim_origin
 from .screening import AS_DATA, answered_list, for_model, model_input
+
+# How the writer, the check and the repair are told to read the day of a claim's source.
+PUBLICATION_DAYS = """A source's "date" is the day its "publisher" published it, and may be given only as that ("EIA
+reported on 10 February"): never as the day a thing happened, or the day on which someone the source quotes said it. A
+source with "meeting_ended" is the later record of a meeting, so its date is the day the minutes came out, not the day
+of what they say was decided."""
 
 INSTRUCTIONS = f"""You write tonight's briefing. The input JSON gives developments, each with claims (statements
 already checked against quoted sources) and figures (values read from the publishers' data, or worked out by code).
@@ -47,7 +53,7 @@ past figure, and the day a price or storage figure is for. Leave out a developme
 
 "tonight" is the day the briefing is for. Say when a thing happened by the date its claim or figure gives, not by
 "today", "yesterday" or "this week", and add no year they do not give. Call a thing a record, the largest, the latest or
-the first only where they do.
+the first only where they do. {PUBLICATION_DAYS}
 
 Answer with JSON only: {{"items": [{{"pick": "pick-1", "sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}]}}.
 {AS_DATA}"""
@@ -61,15 +67,17 @@ NO_NEWS = "rests on nothing new tonight, only on background"
 PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 
 
-def writer_input(picks, research, figure_texts, origins=None, *, day):
+def writer_input(picks, research, figure_texts, origins=None, publishers=None, *, day):
     """(what the writer receives, ids screened out): for each counted pick, its claims and its figures, each with
-    whether it is new tonight. `day` is the night's, told to the writer. `origins` are the outlets behind quoted documents (outlets.origins); a claim only they
-    support says so."""
+    whether it is new tonight. `day` is the night's, told to the writer. `origins` are the outlets behind quoted
+    documents (outlets.origins); a claim only they support says so. `publishers` says who published each quoted document
+    (outlets.publishers)."""
     developments, screened_out = [], []
     for pick in picks:
         found = research[pick["id"]]
         claims = [{"id": claim["id"], "statement": claim["statement"], "new": bool(claim.get("on_new")),
-                   "sources": [{"title": c["title"], "date": c["date"]} for c in claim["citations"]],
+                   "sources": [{"title": c["title"], "date": c["date"], **(publishers or {}).get(c.get("entry"), {})}
+                               for c in claim["citations"]],
                    **claim_origin(claim, origins or {})}
                   for claim in found["claims"]]
         figures = [{"id": each, "text": figure_texts[each], "new": each in found.get("new_figures", ())}
@@ -159,10 +167,10 @@ def answered_items(raw):
     return answered_list(raw, "items", "writing")
 
 
-def write(picks, research, figure_texts, model, origins=None, *, day):
+def write(picks, research, figure_texts, model, origins=None, publishers=None, *, day):
     """Ask the model once and return the writing record: what it received, its raw answer, each sentence kept with
     the ids it names, and what was rejected and why."""
-    payload, screened_out = writer_input(picks, research, figure_texts, origins, day=day)
+    payload, screened_out = writer_input(picks, research, figure_texts, origins, publishers, day=day)
     raw = model(INSTRUCTIONS, model_input(payload))
     answer = answered_items(raw)
     items, rejected = checked_items(answer, payload)

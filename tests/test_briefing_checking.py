@@ -11,7 +11,7 @@ import json
 import unittest
 
 from scripts.briefing import checking, money, night, writing
-from scripts.briefing.dates import OFFICIAL_PUBLISHERS, Tonight
+from scripts.briefing.dates import Source, Tonight
 from scripts.briefing.screening import UnreadableAnswer, answer_json
 from scripts.briefing.writing import without_ids
 from scripts.daily.spend import CapReached
@@ -495,7 +495,7 @@ class TonightTest(unittest.TestCase):
     """What the code check makes of words that date or rank a thing: the night is Monday 14 December 2026, and what the
     sentence rests on was published the day before."""
 
-    TONIGHT = Tonight(DAY, (date(2026, 12, 13),), new=True)
+    TONIGHT = Tonight(DAY, (Source(date(2026, 12, 13)),), new=True)
 
     def problems(self, support, sentence, tonight=TONIGHT):
         return checking.code_problems(sentence, checking.plain(support), tonight)
@@ -535,7 +535,7 @@ class TonightTest(unittest.TestCase):
                 self.assertIn("2026-12-14", problem)  # the repair is told what the word was read from
 
     def test_what_an_older_source_calls_this_month_is_not_tonights(self):
-        old = Tonight(DAY, (date(2026, 11, 20),), new=False)
+        old = Tonight(DAY, (Source(date(2026, 11, 20)),), new=False)
         said = "The regulator said today that prices are $4 this month."
         self.assertNotEqual(self.problems(said, "Prices are $4 this month.", old), [])
         self.assertNotEqual(self.problems(said, "The regulator said so today.", old), [])
@@ -543,25 +543,29 @@ class TonightTest(unittest.TestCase):
 
     def test_the_latest_is_said_only_of_something_new_or_called_so(self):
         self.assertEqual(self.problems("Stocks fell 80 Bcf.", "Stocks fell 80 Bcf in the latest week."), [])
-        old = Tonight(DAY, (date(2026, 11, 20),), new=False)
+        old = Tonight(DAY, (Source(date(2026, 11, 20)),), new=False)
         self.assertIn('"latest"', self.problems("Stocks fell 80 Bcf.", "Stocks fell 80 Bcf in the latest week.", old)[0])
 
     def test_a_source_that_gives_only_when_it_was_saved_dates_nothing(self):
         given = {"claim-1-1": {"new": False, "sources": [{"date": "2026-11-20"}, {"date": "retrieved 2026-12-13"}]},
                  "claim-1-2": {"new": True, "sources": [{"date": "2026-12-13"}]}, NEW_ID: {"new": True, "text": "3.98"}}
-        self.assertEqual(checking.tonight_for(["claim-1-1"], given, "2026-12-14"),
-                         Tonight(DAY, (date(2026, 11, 20),), publishers=OFFICIAL_PUBLISHERS))
-        self.assertEqual(checking.tonight_for(["claim-1-1", "claim-1-2", NEW_ID], given, "2026-12-14"),
-                         Tonight(DAY, (date(2026, 11, 20), date(2026, 12, 13)), True, OFFICIAL_PUBLISHERS))
+        for ids, days, new in ((["claim-1-1"], [date(2026, 11, 20)], False),
+                               (["claim-1-1", "claim-1-2", NEW_ID], [date(2026, 11, 20), date(2026, 12, 13)], True)):
+            read = checking.tonight_for(ids, given, "2026-12-14")
+            self.assertEqual((read.day, read.published, read.new), (DAY, days, new))
 
     WIRE = "Clean Energy Wire"
-    REPORTED = Tonight(DAY, (date(2026, 12, 9),), new=True, publishers=(WIRE,))
-    OFFICIAL = Tonight(DAY, (date(2026, 12, 9),), new=True, publishers=OFFICIAL_PUBLISHERS)
+
+    def published_by(*names, on=date(2026, 12, 9), record=False):
+        return Tonight(DAY, tuple(Source(on, name, record) for name in names), new=True)
+
+    REPORTED, OFFICIAL = published_by(WIRE), published_by("EIA")
 
     def test_the_day_a_source_was_published_may_be_given_as_such(self):
         support = f"Gas prices rose by 4%. {self.WIRE}"
         for sentence in ("On 9 December 2026, Clean Energy Wire reported that gas prices rose by 4%.",
                          "On December 9 Clean Energy Wire's roundup said gas prices rose by 4%.",
+                         "On 9 December, Clean Energy Wire reported, citing other outlets, that gas prices rose by 4%.",
                          "Clean Energy Wire reported on 9 December 2026 that gas prices rose by 4%.",
                          "Gas prices rose by 4%, Clean Energy Wire reported on December 9.",
                          "In its 9 December 2026 story, Clean Energy Wire said gas prices rose by 4%.",
@@ -575,6 +579,8 @@ class TonightTest(unittest.TestCase):
         support = "EIA forecasts in its Short-Term Energy Outlook that output will rise by 4%."
         for sentence in ("The Energy Information Administration (EIA) said on 9 December that output will rise by 4%.",
                          "EIA's December 9 Short-Term Energy Outlook forecasts that output will rise by 4%.",
+                         "In a report published on 9 December, EIA said that output will rise by 4%.",
+                         "EIA, in its 9 December report, said that output will rise by 4%.",
                          "The Short-Term Energy Outlook, released on December 9, says that output will rise by 4%.",
                          "EIA released its Short-Term Energy Outlook on 9 December: output will rise by 4%."):
             with self.subTest(sentence):
@@ -586,11 +592,17 @@ class TonightTest(unittest.TestCase):
                          "Clean Energy Wire reported that gas prices rose by 4% on 9 December.",
                          "Gas prices rose by 4% on 9 December, Clean Energy Wire reported.",
                          "On 9 December gas prices rose by 4%, Clean Energy Wire reported.",
+                         "On 9 December, Clean Energy Wire reported, gas prices rose by 4%.",
                          "On 9 December 2026, Norway said gas prices rose by 4%.",
                          "Norway said on 9 December 2026 that gas prices rose by 4%.",
                          "Clean Energy Wire reported on the 9 December 2026 release of oil reserves.",
                          "Clean Energy Wire said oil reserves were released on 9 December.",
-                         "Clean Energy Wire reported in December that gas prices rose by 4%."):
+                         "Clean Energy Wire reported in December that gas prices rose by 4%.",
+                         "Clean Energy Wire announced on 9 December that gas prices rose by 4%.",
+                         "Clean Energy Wire released on 9 December oil reserves.",
+                         # no publisher is named with the day
+                         "The report, published on 9 December, said gas prices rose by 4%.",
+                         "Norway said in a report published on 9 December that gas prices rose by 4%."):
             with self.subTest(sentence):
                 self.assertIn("ecember", " ".join(self.problems(support, sentence, self.REPORTED)))
         for sentence, wrong in (("Clean Energy Wire reported on 8 December that gas prices rose by 4%.", "December 8"),
@@ -602,25 +614,95 @@ class TonightTest(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertIn(wrong, self.problems(support, sentence, self.REPORTED)[0])
         # A day without a year is this year's, so last year's source needs its year.
-        old = Tonight(DAY, (date(2025, 12, 9),), publishers=(self.WIRE,))
+        old = Tonight(DAY, (Source(date(2025, 12, 9), self.WIRE),))
         said = "Clean Energy Wire reported on 9 December{} that gas prices rose by 4%."
         self.assertEqual(self.problems(support, said.format(" 2025"), old), [])
         self.assertNotEqual(self.problems(support, said.format(""), old), [])
 
-    def test_whose_day_it_is_comes_from_what_the_sentence_rests_on(self):
-        sources = [{"title": "Prices", "date": "2026-12-09"}]
-        given = {"claim-1-1": {"new": True, "statement": "Prices rose.", "sources": sources, "reported_by": self.WIRE},
-                 "claim-1-2": {"new": True, "statement": "Prices rose.", "sources": sources}}
-        self.assertEqual(checking.tonight_for(["claim-1-1"], given, "2026-12-14").publishers, (self.WIRE,))
-        self.assertEqual(checking.tonight_for(["claim-1-2"], given, "2026-12-14").publishers, OFFICIAL_PUBLISHERS)
+    def test_a_day_a_source_was_published_is_only_its_own_publishers(self):
+        given = {"claim-1-1": {"new": True, "statement": "US gas prices rose by 4%, EIA said.",
+                               "sources": [{"date": "2026-02-10", "publisher": "EIA"}]},
+                 "claim-1-2": {"new": True, "statement": "US consumer prices rose by 3%, BLS said.",
+                               "sources": [{"date": "2026-02-12", "publisher": "US Bureau of Labor Statistics"}]},
+                 "claim-1-3": {"new": True, "statement": "CPI inflation was 3.6%, the ONS reported (Monetary Policy Report).",
+                               "sources": [{"date": "2026-02-05", "publisher": "Bank of England"}]},
+                 "claim-1-4": {"new": True, "statement": "CPI inflation was 3.6%.", "sources": [{"date": "2026-02-05"}]}}
+
+        def problems(sentence, *ids):
+            return checking.code_problems(sentence, checking.support_text(ids, given),
+                                          checking.tonight_for(ids, given, "2026-02-18"))
+        both = "claim-1-1", "claim-1-2"
+        for ids, sentence in ((both, "On 10 February, EIA said gas prices rose by 4%."),
+                              (both, "On 12 February, the US Bureau of Labor Statistics said prices rose by 3%."),
+                              (both, "BLS reported on 12 February that prices rose by 3%, while EIA's 10 February "
+                                     "report said gas prices rose by 4%."),
+                              # its publisher may be named, though the claim does not say whose it is
+                              (["claim-1-3"], "On 5 February, the Bank of England reported CPI inflation of 3.6%."),
+                              (["claim-1-3"], "The Bank of England's 5 February Monetary Policy Report put CPI inflation at "
+                                              "3.6%."),
+                              (["claim-1-3"], "The ONS put CPI inflation at 3.6%, the Bank of England said on 5 February.")):
+            with self.subTest(sentence):
+                self.assertEqual(problems(sentence, *ids), [])
+        for ids, sentence, day in (
+                (both, "On 12 February, EIA said gas prices rose by 4%.", "12"),
+                (both, "BLS reported on 10 February that prices rose by 3%.", "10"),
+                (both, "BLS and EIA's 12 February report said gas prices rose by 4%.", "12"),
+                (both, "EIA said in its report published on 12 February that gas prices rose by 4%.", "12"),
+                (both, "In its 12 February report, EIA said gas prices rose by 4%, BLS said.", "12"),
+                (["claim-1-3"], "On 5 February, the ONS reported that CPI inflation was 3.6%.", "5"),
+                (["claim-1-3"], "The ONS said in a report published on 5 February that CPI inflation was 3.6%.", "5"),
+                (["claim-1-4"], "On 5 February, the ONS reported that CPI inflation was 3.6%.", "5")):  # not told whose
+            with self.subTest(sentence):
+                self.assertIn(f"the date February {day} is not in the claims or figures it names", problems(sentence, *ids))
+        # The name of a publisher is no word on a place.
+        self.assertEqual(problems("Inflation in England was 3.6%.", "claim-1-3"),
+                         ["the name England is not in the claims or figures it names"])
+
+    def test_the_day_minutes_came_out_is_not_the_day_of_what_they_record(self):
+        support = "The Fed kept the rate at 4%, FOMC minutes show."
+        minutes = Tonight(date(2026, 2, 19), (Source(date(2026, 2, 18), "Fed Board", record=True),), new=True)
+        for sentence in ("The Fed kept the rate at 4%, according to FOMC minutes released on 18 February.",
+                         "On 18 February, the Fed released the minutes of its last meeting: it kept the rate at 4%.",
+                         "The Fed's 18 February minutes show that it kept the rate at 4%.",
+                         "The minutes of the Fed's last meeting, published on 18 February, show it kept the rate at 4%.",
+                         "Minutes of the FOMC's last meeting, released on 18 February, show the Fed kept the rate at 4%.",
+                         "In minutes released on 18 February, the Fed said it kept the rate at 4%."):
+            with self.subTest(sentence):
+                self.assertEqual(self.problems(support, sentence, minutes), [])
+        statement = Tonight(date(2026, 2, 19), (Source(date(2026, 2, 18), "Fed Board"),), new=True)
+        said = "The Fed said on 18 February that it kept the rate at 4%."
+        self.assertEqual(self.problems(support, said, statement), [])
+        for sentence in (said, "The Fed announced on 18 February that it kept the rate at 4%.",
+                         "On 18 February, the Fed said it kept the rate at 4%.",
+                         "On 18 February, the Fed kept the rate at 4%, its minutes show.",
+                         "The Fed's 18 February statement said it kept the rate at 4%."):
+            with self.subTest(sentence):
+                self.assertIn("the date February 18 is not in the claims or figures it names",
+                              self.problems(support, sentence, minutes))
+
+    def test_the_models_are_told_who_published_a_source_and_what_its_day_is(self):
+        for instructions in (writing.INSTRUCTIONS, checking.CHECK_INSTRUCTIONS, checking.REPAIR_INSTRUCTIONS):
+            self.assertIn(writing.PUBLICATION_DAYS, instructions)
 
     def test_every_official_publisher_may_be_named_with_its_day(self):
         for entry in sources():
             if entry["id"] in official_publishers() & public_publishers():
-                name = checking.plain(entry["publisher"].split(" · ")[0])
+                name = entry["publisher"].split(" · ")[0]
                 with self.subTest(name):
-                    self.assertEqual(self.problems(f"{name}: output rose by 4%.",
-                                                   f"On 9 December 2026, {name} said output rose by 4%.", self.OFFICIAL), [])
+                    source = checking.source_of({"date": "2026-12-09", "publisher": name})
+                    self.assertEqual(self.problems("Output rose by 4%.", f"On 9 December 2026, {name} said output rose by 4%.",
+                                                   Tonight(DAY, (source,))), [])
+        for name, written in (("Federal Reserve Board", "the Federal Reserve"), ("Federal Reserve Board", "the FOMC"),
+                              ("US Bureau of Economic Analysis", "the BEA"), ("HM Treasury", "the Treasury"),
+                              ("Bank of England Database", "the Bank of England"),
+                              ("UK Department for Energy Security and Net Zero", "DESNZ")):
+            with self.subTest(written):
+                tonight = Tonight(DAY, (checking.source_of({"date": "2026-12-09", "publisher": name}),))
+                self.assertEqual(self.problems("Output rose by 4%.", f"On 9 December, {written} said output rose by 4%.",
+                                               tonight), [])
+        treasury = Tonight(DAY, (Source(date(2026, 12, 9), "HM Treasury"),))
+        self.assertNotEqual(self.problems("The US Treasury sold debt.", "On 9 December, the US Treasury said it sold debt.",
+                                          treasury), [])
 
     def test_a_rank_or_record_must_be_the_supports(self):
         fall = "Stocks fell 321 Bcf, the fourth-largest reported weekly fall."
@@ -1018,7 +1100,7 @@ class CodeCheckTest(unittest.TestCase):
             self.assertIn('in "rests_on" only, never in "text"', read)
             self.assertIn('"the report" or "the same roundup" does not name it', read)
         read = " ".join(checking.CHECK_INSTRUCTIONS.split())
-        self.assertIn('A source\'s "date" is the day it was published', read)
+        self.assertIn('A source\'s "date" is the day its "publisher" published it', read)
         self.assertIn("points back", read)
 
     def test_the_checker_is_not_told_the_numbers_are_settled(self):
