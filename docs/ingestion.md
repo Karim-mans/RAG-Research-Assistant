@@ -164,7 +164,34 @@ To take an archive back from version 8 to 7, for a release that only knows versi
 uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_yearly_forecasts as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
 ```
 
-It refuses an archive at any version but 8. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+It refuses an archive at any version but 8; one at version 9 must have [`forecaster_figures` taken back](#take-back-the-forecaster-figures-table) first. Versions are taken back newest first: to go on to version 6, then [take back `observation_versions`](#what-was-available-on-a-past-day).
+
+## Collect the World Bank's price forecasts
+
+The World Bank's Commodity Markets Outlook comes out in April and October, with a spreadsheet of price forecasts. The `world_bank` collector reads two of its rows, Brent and US natural gas, for the [Compare forecasters file](forecast-files.md#the-compare-forecasters-file-forecastersjson). Only the columns the sheet itself marks as forecasts (`2027f`) are read, and only in its first group of years: the same years come again further right, for percent changes and, since October 2026, for the forecasts of the edition before.
+
+The figures go to the archive's `forecaster_figures` table, each with its edition, release day, address, cell and the file's digest. The spreadsheet is not saved, and nothing is indexed or searched. A figure the World Bank changes is saved beside the first copy, never over it, and counts from the day it was collected (`scripts/forecasters/store.py`).
+
+```sh
+uv run python -m scripts.ingestion.collectors.world_bank   # dry run: lists files, sizes and figures, saves nothing
+uv run python -m scripts.ingestion world_bank
+```
+
+Each run reads the World Bank's commodity markets page, which links the newest edition's PDF, and the spreadsheet beside it (same address, ending in `.xlsx`). The addresses of the four editions from April 2025 to October 2026 are in the collector, and each is read only while the archive lacks it. So a correction is found for the newest edition alone.
+
+The source fails, and the saved figures stay, when the page links no such file, several for one edition or one older than an edition held, or when a spreadsheet is over 1 MB (10 MB unpacked), has a title over its first columns, lacks a row, its unit, its release day or a figure for a year it names, has other headings, gives a price outside the range in `scripts/forecasters/registry.py`, or lacks a year that edition gave before or adds one. An edition whose years moved on is accepted. When May or November is over without the April or October edition, the run notes it, and the nightly email says so once.
+
+The nightly run has this source paused until its first collection is approved: `world_bank` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+
+### Take back the forecaster figures table
+
+Version 9 adds `forecaster_figures`, which holds what several forecasters expected Brent and US gas to cost ([the published file](forecast-files.md#the-compare-forecasters-file-forecastersjson)). To take an archive back from version 9 to 8, for a release that only knows version 8, run the following with the newer code and nothing else using the archive. It drops the table and changes nothing else, and prints how many figures were lost. They can be collected again for free, except a figure its publisher has since corrected: its first copy exists only here. Back the archive up first.
+
+```sh
+uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_forecaster_figures as revert; revert(sqlite3.connect('data/eia.sqlite3'))"
+```
+
+It refuses an archive at any version but 9.
 
 ## The Federal Reserve's projections
 

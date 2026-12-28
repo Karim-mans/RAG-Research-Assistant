@@ -163,6 +163,7 @@ class FigureTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as db:
             prepare_database(db)
             with db:
+                db.execute("DROP TABLE forecaster_figures")
                 db.execute("DROP TABLE yearly_forecasts")
                 db.execute("DROP TABLE observation_versions")
                 db.execute("PRAGMA user_version = 6")
