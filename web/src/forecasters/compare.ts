@@ -11,9 +11,12 @@ export function offered(file: ForecastersFile): ForecasterPrice[] {
     price.forecasters.filter((f) => f.counted && f.editions.some((e) => e.figures.length > 0)).length >= 2);
 }
 
-/** Every year some forecaster gave a figure for, in order. */
+/** Every year at least two forecasters that count gave a figure for, in order: with fewer there is nothing to compare, as
+ * for a price (`offered`). A survey that looks further ahead than the others adds no year of its own. */
 export function yearsOf(price: ForecasterPrice): string[] {
-  return [...new Set(price.forecasters.flatMap((f) => f.editions.flatMap((e) => e.figures.map((x) => x.year))))].sort();
+  const years = price.forecasters.filter((f) => f.counted)
+    .flatMap((f) => [...new Set(f.editions.flatMap((e) => e.figures.map((x) => x.year)))]);
+  return [...new Set(years.filter((year) => years.indexOf(year) !== years.lastIndexOf(year)))].sort();
 }
 
 /** The year under way by the visitor's clock if it has figures, else the nearest one that has (the earlier of two as near). */
