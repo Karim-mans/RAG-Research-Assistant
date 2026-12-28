@@ -40,6 +40,21 @@ test("the address holds the price and the year, and opens that view again", asyn
   await waitFor(() => expect(location.search).toBe("?price=us_gas&year=2028"));
 });
 
+test("a shared address opens the same view for someone else: price, year, lines shown and chosen date", async () => {
+  const shared = "/forecasts/compare?price=us_gas&year=2027&hide=WB_US_GAS&date=3m";
+  history.replaceState(null, "", shared);
+  render(<CompareForecastersPage load={fromSample} />);
+  expect(await chart()).toHaveAccessibleName("Forecasts of the 2027 average, US natural gas (Henry Hub), dollars per million Btu");
+  expect(screen.getByLabelText("Price")).toHaveDisplayValue("US natural gas (Henry Hub)");
+  expect(screen.getByLabelText("Year")).toHaveDisplayValue("2027");
+  expect(screen.getByRole("checkbox", { name: /^World Bank/ })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /^EIA/ })).toBeChecked();
+  expect(screen.queryAllByRole("button", { name: /^World Bank, / })).toHaveLength(0);
+  expect(screen.getByRole("radio", { name: /^3 months before/ })).toBeChecked();
+  expect(screen.getByRole("region", { name: "The forecasts on 1 October 2026" })).toBeInTheDocument();
+  expect(location.pathname + location.search).toBe(shared);
+});
+
 test("each point gives the forecaster, edition, publication day, figure and change from its edition before", async () => {
   render(<CompareForecastersPage load={fromSample} />);
   await chart();

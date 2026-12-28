@@ -1,6 +1,8 @@
 import "./chart/chart.css";
 import "./how-it-works.css";
 import { RecordPage } from "./RecordPage";
+import { Part } from "./Part";
+import { CompareExplained } from "./forecasters/CompareExplained";
 import { REPOSITORY } from "./repository";
 import results from "./evaluation-headlines.json";
 
@@ -88,6 +90,7 @@ export function HowItWorksPage() {
             show official figures beside published forecasts and how past forecasts did, each with its source and date.</p>
           <p>The <a href="/replay">Forecast replay</a> steps through the editions that forecast one month, showing only what
             was known at each; what happened stays hidden until you ask.</p>
+          <Part fallback=""><CompareExplained /></Part>
           <p>The <a href="/briefings">Energy briefings</a> are one short account a day, written by AI from checked sources.
             Every sentence is checked against the quotes it rests on, which are shown with it. A correction is shown with a
             note, and on a quiet day the last briefing stays with its date.</p>

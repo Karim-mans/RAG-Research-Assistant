@@ -118,9 +118,13 @@ class SiteSourcesTests(ApiCase):
     def test_the_world_bank_is_listed_for_its_forecasts_and_names_the_one_switched_off(self):
         self.add_figures()
         client = self.client(FakeAssistant(), **self.settings)
+        self.assertEqual(self.listed(client)["world_bank"]["figures"],
+                         ["World Bank forecast of the Brent price", "World Bank forecast of the US natural gas price"])
+        self.assertEqual(self.listed(client)["eia_news"]["figures"], [])
         self.switch(["WB_BRENT"], off=True)
         bank = self.listed(client)["world_bank"]
         self.assertEqual((bank["shown"], bank["not_shown"]), (["figures"], ["World Bank forecast of the Brent price"]))
+        self.assertEqual(bank["figures"], ["World Bank forecast of the US natural gas price"])
         self.switch(["WB_US_GAS"], off=True)
         self.assertEqual(self.listed(client)["world_bank"]["shown"], [])
         # Before its first collection the file holds EIA's figures alone.
