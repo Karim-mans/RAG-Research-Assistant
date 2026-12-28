@@ -12,7 +12,7 @@ which says so.
 
 Research is the Research Assistant as the prepared explanations call it: the night's index and withheld publishers,
 the same metered client, and the night's metered collection (explanations.MeteredCollection), but with the briefing's
-own reranker (money.briefing_reranker), which sends each search once and so reserves one search unit, not three.
+own reranker (money.briefing_reranker), which reserves each request it sends, a second try's too.
 
 The collection is opened as the explanations open it (scripts/daily/run.py: Steps.explanations): in place, with the
 article embedder, not through local_collection: that reads a collection with unflushed vectors from a private copy,

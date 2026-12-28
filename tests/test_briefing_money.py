@@ -665,11 +665,73 @@ class BriefingRerankerTest(unittest.TestCase):
     def test_reported_tokens_leave_room_for_a_third_question(self):
         self.assertEqual((self.questions(), self.questions(input_tokens=12_000)), (2, 3))
 
-    def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
-        ranked, step = self.search(503)
-        self.assertEqual(len(self.requests), 1)  # the site's own reranker would have sent three
-        self.assertEqual(ranked, (["a", "b"], None))  # the search still shows passages; the question goes on
+    def replies(self, *statuses):
+        """A client answering each request with the next of `statuses` (an exception is raised), and then with 200."""
+        def reply(request):
+            self.requests.append(request)
+            status = statuses[len(self.requests) - 1] if len(self.requests) <= len(statuses) else 200
+            if isinstance(status, Exception):
+                raise status
+            return httpx.Response(status, json={"id": "r", "results": [
+                {"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}],
+                "meta": {"billed_units": {"input_tokens": 12_000}}} if status == 200 else {"message": "unavailable"})
+        return cohere.ClientV2(api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply)))
+
+    def searches(self, *statuses, times=1, most=money.QUESTION_MOST):
+        """What `times` searches of one question ranked, against these replies, with the step and the waits."""
+        self.requests.clear()
+        rerank = money.briefing_reranker(self.spend, client=self.replies(*statuses))
+        with patch.object(money, "sleep") as slept, \
+                self.spend.step("research", f"k{len(self.spend.steps)}", most, "pick-1") as step:
+            ranked = [rerank(f"storage {n}", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)[0]
+                      for n in range(times)]
+        return ranked, step, [each.args[0] for each in slept.call_args_list]
+
+    def test_a_rerank_cohere_failed_is_sent_once_more_and_each_request_is_paid_for(self):
+        for failure in (httpx.ReadTimeout("The read operation timed out"), httpx.ConnectError("lost"), 503, 500):
+            with self.subTest(failure):
+                self.spend = money.NightSpend(Path(tempfile.mkdtemp(dir=self.store)), "2026-12-14")
+                ranked, step, waits = self.searches(failure)
+                self.assertEqual((ranked, len(self.requests), waits), ([["b", "a"]], 2, [money.WAITS[0]]))
+                self.assertEqual(self.requests[0].content, self.requests[1].content)
+                self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search() + 0.0006)
+
+    def test_a_rerank_that_fails_twice_keeps_its_candidates_in_their_order_and_the_night_retries_no_other(self):
+        ranked, step, waits = self.searches(503, 503, 503, 200, 503, times=4)
+        # Two tries, then one each: the site's own reranker would have sent three for the first alone.
+        self.assertEqual(ranked, [["a", "b"], ["a", "b"], ["b", "a"], ["a", "b"]])
+        self.assertEqual((len(self.requests), waits), (5, [money.WAITS[0]]))
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], 4 * usd_per_search() + 0.0006)
+
+    def test_a_rerank_cohere_did_not_fail_is_not_sent_again(self):
+        for status in (400, 422, 429):
+            with self.subTest(status):
+                ranked, _, waits = self.searches(status)
+                self.assertEqual((ranked, len(self.requests), waits), ([["a", "b"]], 1, []))
+
+    def test_a_second_try_the_plan_cannot_hold_costs_the_search_its_ranking_and_not_the_night(self):
+        ranked, step, _ = self.searches(503, most=1.5 * usd_per_search())
+        self.assertEqual((ranked, len(self.requests)), ([["a", "b"]], 1))
         self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())
+        with self.assertRaises(CapReached):  # a first try that does not fit still stops the question
+            self.searches(most=0.5 * usd_per_search())
+
+    def test_a_price_setting_that_cannot_be_read_stops_the_search_unsent(self):
+        with patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "free"}), \
+                self.assertRaisesRegex(ValueError, "RAG_RERANK_USD_PER_SEARCH"):
+            self.searches()
+        self.assertEqual(self.requests, [])
+
+    def test_a_question_whose_every_rerank_is_sent_twice_fits_its_plan_beside_the_dearest_models(self):
+        """The dearest saved investigation reserved $0.0247 at its peak, its reranks at one unit each (QUESTION_MOST)."""
+        rerank = money.briefing_reranker(self.spend, client=self.replies(*[503, 200] * 5))
+        with patch.object(money, "sleep"), \
+                self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            self.spend.reserve("gpt-6-luna", 0.0247 - 5 * usd_per_search())
+            ranked = [rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)[0]
+                      for _ in range(5)]
+        self.assertEqual((ranked, len(self.requests)), ([["b", "a"]] * 5, 10))
+        self.assertLessEqual(sum(step["metered"].values()), money.QUESTION_MOST)
 
     def test_five_searches_with_no_units_fit_one_questions_plan(self):
         rerank = money.briefing_reranker(self.spend, client=self.client(200))

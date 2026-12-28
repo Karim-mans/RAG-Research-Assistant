@@ -25,9 +25,9 @@ in the picking record's `skipped_for_money`, and one the cap stops partway ends 
 
 Inside a step, the real models' clients (models.make_models) reserve each call before sending it and settle it
 afterwards, the same `reserve` and `settle` the prepared explanations' metered clients call
-(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, one
-request per search), so a step can never pass its own plan. A step whose calls nobody metered keeps its planned most
-as its cost.
+(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, which
+reserves each request it sends), so a step can never pass its own plan. A step whose calls nobody metered keeps its
+planned most as its cost.
 
 A paid step the provider fails (PASSING: a lost connection, a timeout, a rate limit, a server error) is tried again
 after each of WAITS, a question's research from its start. Each try is a step of its own, planned at its most before
@@ -55,6 +55,7 @@ from threading import Lock
 from time import sleep
 from types import MappingProxyType
 
+import httpx
 import openai
 
 from scripts import gateway
@@ -66,11 +67,12 @@ SHARES = MappingProxyType({"picking": 0.008, "research": 0.060, "writing": 0.012
 assert abs(sum(SHARES.values()) - CAP) < 1e-9, "the shares must add up to the cap"
 
 # The most one question's research may cost. The Research Assistant makes its usual four searches
-# (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each search's
-# rerank is reserved at one search unit (briefing_reranker sends one request, never retried), which stands unless Cohere
-# says what it billed. Replaying the 21 saved investigations' calls that way, the dearest reserved $0.0247 at its peak
-# (an estimate: request sizes were not saved, taken as 4.5 bytes a token), so $0.030 holds each of them. Research's
-# $0.060 share holds two such questions, and three or four once reranks settle at their tokens (about $0.0006 each).
+# (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each rerank
+# request is reserved at one search unit, which stands unless Cohere says what it billed. Replaying the 21 saved
+# investigations' calls that way, one request a search, the dearest reserved $0.0247 at its peak (an estimate: request
+# sizes were not saved, taken as 4.5 bytes a token), so $0.030 holds each of them. It holds the dearest with every
+# rerank failed once and sent again too, once those that rank settle at their tokens (about $0.0006 each). Research's
+# $0.060 share holds two such questions, and three or four once reranks settle.
 QUESTION_MOST = 0.030
 
 # The waits, in seconds, before a paid step the provider failed is tried again, and the errors that mean it did.
@@ -298,8 +300,14 @@ class NightSpend(SpendRecord):
         return ask
 
 
+def cohere_failed(error):
+    """Whether an error means Cohere failed the request: no answer in time, a lost connection or a server error."""
+    return isinstance(error, httpx.TransportError) or (getattr(error, "status_code", None) or 0) >= 500
+
+
 class OneAttempt:
-    """Cohere's client sending each rerank once: its own retries would bill up to three search units for one search."""
+    """Cohere's client sending each request once: its own retries would bill up to three search units on the
+    reservation of one."""
 
     def __init__(self, client):
         self.client = client
@@ -313,24 +321,42 @@ class OneAttempt:
 
 
 def briefing_reranker(spend, client=None):
-    """The reranker the briefing's research uses, metered against the night's record: one request per search, reserved
-    at one search unit and settled at what Cohere says it billed: the tokens, priced by rerank_passages, when they
-    come to less than that unit, else a real count of units (settle_rerank). With neither the reservation stands. A
-    search whose rerank fails keeps its candidates in the order the hybrid search fused them (reported as unknown
-    units), so a Cohere error costs that search its ranking, not the question or the night. The site's own search keeps
+    """The reranker the briefing's research uses, metered against the night's record: each request is reserved at one
+    search unit and settled at what Cohere says it billed: the tokens, priced by rerank_passages, when they come to
+    less than that unit, else a real count of units (settle_rerank). With neither the reservation stands.
+
+    A rerank Cohere failed (cohere_failed) is sent once more after the first of WAITS, if the question's plan holds
+    another request. A search whose rerank still fails keeps its candidates in the order the hybrid search fused them
+    (reported as unknown units), so a Cohere error costs that search its ranking, not the question or the night. Once a
+    second try has failed too it is an outage: the night's later searches get one try each. The site's own search keeps
     its retries (daily/explanations.py)."""
+    outage = False
 
     def rerank(query, passages, *, top_n):
-        unit = usd_per_search()
-        spend.reserve(RERANK_MODEL, unit)
+        nonlocal outage
+        unit, fused = usd_per_search(), (list(passages)[:top_n], None)
+        for second in (False, True):
+            try:
+                spend.reserve(RERANK_MODEL, unit)
+            except CapReached:
+                if second:
+                    return fused
+                raise
+            try:
+                return request(query, passages, top_n, unit)
+            except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
+                raise
+            except Exception as error:  # a failed request may still have been billed, so its reservation stands
+                if second or outage or not cohere_failed(error):
+                    outage = outage or second
+                    return fused
+            sleep(WAITS[0])
+
+    def request(query, passages, top_n, unit):
         charged = []
         try:
             with gateway.metering(charged):
                 ranked, units = rerank_passages(query, passages, OneAttempt(client or cohere_client()), top_n=top_n)
-        except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
-            raise
-        except Exception:  # a failed request may still have been billed, so its reservation stands
-            return list(passages)[:top_n], None
         finally:
             for call in charged:  # on to the research run's own meter
                 gateway.charge(**call)

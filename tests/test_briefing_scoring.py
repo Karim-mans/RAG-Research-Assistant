@@ -2760,6 +2760,7 @@ class RerankWatchTests(unittest.TestCase):
 
     def setUp(self):
         self.spend = money.NightSpend(Path(self.enterContext(tempfile.TemporaryDirectory())), "2026-06-16")
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # a rerank Cohere failed is sent again
         self.sent = []
 
     def watching(self, *replies):
@@ -2784,6 +2785,53 @@ class RerankWatchTests(unittest.TestCase):
         self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (3, 2))
         self.assertEqual(self.watch.counts["errors"][0], "Cohere returned an incomplete or invalid ranking")
         self.assertEqual(self.watch.refused, [])
+
+    def test_a_search_whose_second_try_ranks_did_not_fail(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        self.watching((503, None), (200, both), (503, None), (200, both), (200, both))
+        self.assertEqual([self.rerank(), self.rerank(), self.rerank()], [["b", "a"]] * 3)
+        self.assertEqual(len(self.sent), 5)
+        self.assertEqual(self.watch.counts, {"searches": 3, "failed": 0, "errors": []})
+
+    def test_a_search_whose_second_try_fails_too_failed_once_with_the_error_of_that_try(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        for last, error in (((503, None), "ServiceUnavailableError"), ((200, both[:1]), "Cohere returned an incomplete")):
+            with self.subTest(error):
+                self.sent = []
+                self.watching((500, None), last, (200, both))
+                self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+                self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
+                self.assertEqual(len(self.watch.counts["errors"]), 1)
+                self.assertTrue(self.watch.counts["errors"][0].startswith(error), self.watch.counts["errors"])
+
+    def test_a_second_try_takes_back_its_own_failure_alone(self):
+        """Also through the call that reads the gateway's cost header, which makes a new watch each time."""
+        def answers(*replies):
+            replies = iter(replies)
+
+            def rerank(**request):
+                if isinstance(reply := next(replies), Exception):
+                    raise reply
+                return reply
+            return SimpleNamespace(rerank=rerank)
+        ranked = SimpleNamespace(data=SimpleNamespace(results=[SimpleNamespace(index=0)]))
+        lost = [httpx.ReadTimeout(f"lost {n}") for n in range(6)]
+        real = answers(lost[0], lost[1], lost[2], ranked, lost[3], lost[4], lost[5], ranked)
+        watch = paid.RerankWatch(lambda: SimpleNamespace(with_raw_response=real))
+        for query in ("one", "one", "two", "two", "three", "three", "four", "four"):
+            try:
+                watch.with_raw_response.rerank(query=query, documents=["A"], top_n=1)
+            except httpx.ReadTimeout:
+                pass
+        self.assertEqual(watch.counts, {"searches": 4, "failed": 2,
+                                        "errors": ["ReadTimeout: lost 1", "ReadTimeout: lost 4"]})
+
+    def test_a_search_never_tried_again_stays_failed_and_the_next_is_its_own(self):
+        with unittest.mock.patch.object(money, "cohere_failed", return_value=False):  # the night sends it once
+            both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+            self.watching((503, None), (200, both))
+            self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+        self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
 
     def test_a_refused_key_stops_the_question_and_sends_no_later_rerank(self):
         self.watching((401, None))
