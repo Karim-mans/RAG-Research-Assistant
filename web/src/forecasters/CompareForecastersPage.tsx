@@ -6,6 +6,7 @@ import { Part } from "../Part";
 import { NotPublished, useFile, usePublication, type Load } from "../publication";
 import { dayName, dollars } from "../chart/model";
 import { CompareChart, LineSample } from "./CompareChart";
+import { HowFarOff } from "./HowFarOff";
 import { notShown, useNotices } from "../forecast/notices";
 import { changeText, either, linesFor, missing, offered, readLate, openingYear, pointFacts, pointId, yearsOf, type Line, type LinePoint } from "./compare";
 import { Summary } from "./Summary";
@@ -87,6 +88,7 @@ export function CompareForecastersPage({ load: given }: { load?: Load }) {
             ) : <p role="status" className="no-lines">Every line is hidden. Choose one below to draw it.</p>}
             <LinesShown lines={lines} hidden={hidden}
               onChange={(ids) => setChosen({ ...chosen, price: price.id, year, hidden: ids })} />
+            <Part name="How far off the forecasts were"><HowFarOff price={price} year={year} /></Part>
             <Part name="The notes on the forecasters">
               <div className="compare-notes">
                 <Missing {...missing(price, lines, notices)} year={year} price={price.label} />
