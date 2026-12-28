@@ -259,7 +259,7 @@ class Origins(unittest.TestCase):
                            (id_, doc["url"], "2026-02-19T10:00:00+00:00", f"h{id_}", json.dumps(doc), b""))
         publishers = outlets.publishers(self.archive, {1, 2, 4, 5})
         self.assertEqual(publishers, {
-            "snapshot-1": {"publisher": "EIA"}, "snapshot-2": {"publisher": WIRE},
+            "snapshot-1": {"publisher": "EIA", "publication": "Today in Energy"}, "snapshot-2": {"publisher": WIRE},
             "snapshot-4": {"publisher": "Federal Reserve Board", "meeting_ended": "2026-01-28"},
             "snapshot-5": {"publisher": "Federal Reserve Board"}})
         self.assertEqual(outlets.publishers(self.archive, set()), {})
@@ -273,7 +273,8 @@ class Origins(unittest.TestCase):
                                              "meeting_ended": "2026-01-28"}, {"title": None, "date": None}])
         tonight = tonight_for(["claim-1-1"], {"claim-1-1": claim}, "2026-02-19")
         for sentence, passes in (("The Fed announced on 18 February that it kept the rate.", False),
-                                 ("The Fed kept the rate, according to its minutes released on 18 February.", False),
+                                 ("The Fed kept the rate, according to its minutes released on 18 February.", True),
+                                 ("The Fed kept the rate, according to ECB minutes released on 18 February.", False),
                                  ("The Fed kept the rate, according to Fed minutes released on 18 February.", True)):
             with self.subTest(sentence):
                 self.assertEqual(code_problems(sentence, "The Fed kept the rate.", tonight) == [], passes)

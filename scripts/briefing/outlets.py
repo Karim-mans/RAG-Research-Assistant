@@ -160,13 +160,15 @@ def documents(archive, snapshots):
 
 
 def publishers(archive, snapshots, registry=REGISTRY):
-    """{snapshot-N: {"publisher"}} of the snapshots, official or an outlet's: the publisher's name without the name of
-    its series ("EIA"). One that came out after the meeting it records, as the Fed's minutes do, also says when that
-    ended ("meeting_ended"), since its own date is not the day of what it reports."""
-    names, found = {entry["id"]: entry["publisher"].split(" · ")[0] for entry in sources(registry)}, {}
+    """{snapshot-N: {"publisher"}} of the snapshots, official or an outlet's, with the name of the "publication" where a
+    publisher has several ("EIA", "Short-Term Energy Outlook"). One that came out after the meeting it records, as the
+    Fed's minutes do, also says when that ended ("meeting_ended"), since its own date is not the day of what it
+    reports."""
+    names, found = {entry["id"]: entry["publisher"] for entry in sources(registry)}, {}
     for id_, _, doc in documents(archive, snapshots) if snapshots else ():
         ended, published = doc.get("meeting_ended_on"), doc.get("published_on")
-        found[f"snapshot-{id_}"] = {"publisher": names.get(doc["source"], doc["source"]),
+        publisher, _, publication = names.get(doc["source"], doc["source"]).partition(" · ")
+        found[f"snapshot-{id_}"] = {"publisher": publisher, **({"publication": publication} if publication else {}),
                                     **({"meeting_ended": ended} if ended and published and ended < published else {})}
     return found
 
