@@ -50,6 +50,7 @@ function Facts({ source }: { source: Source }) {
       {source.not_shown && source.not_shown.length > 0 &&
         <p><strong>Not shown at the moment: {source.not_shown.join("; ")}</strong></p>}
       {source.shown && source.shown.length > 0 && <p>On the pages: {source.shown.join(" and ")}</p>}
+      {source.figures && source.figures.length > 0 && <p>Figures taken from it: {source.figures.join("; ")}</p>}
       {source.search && <p>Research Assistant: {SEARCH[source.search]}</p>}
       {/* Both dates are of documents in the archive, which a source of figures or headlines alone has none of. */}
       {source.search !== "no" && <>

@@ -68,3 +68,9 @@ test("the pages added since the assistant are described, each with a way to open
     expect(page.getByText(text)).toBeVisible();
   }
 });
+
+test("How It Works says nothing of Compare forecasters while the view is not published", async () => {
+  render(<HowItWorksPage />);
+  await Promise.resolve();
+  expect(within(screen.getByRole("main")).queryByText(/Compare forecasters/)).toBeNull();
+});

@@ -16,7 +16,9 @@ import { HeadlineChart, HeadlineSpace } from "../headline/HeadlineChart";
 import { LatestBriefing } from "../briefing/LatestBriefing";
 import { News } from "../news/News";
 import { Part } from "../Part";
-import { usePublication, type Load } from "../publication";
+import { CompareLink } from "../forecasters/CompareLink";
+import type { ForecastersFile } from "../forecasters/types";
+import { useFile, usePublication, type Load } from "../publication";
 import { replayLink } from "../replay/replay";
 import { SectionDate } from "../SectionDate";
 import { Headlines } from "./Headlines";
@@ -26,11 +28,16 @@ import type { Topic } from "./topics";
 import { TopicLayout } from "./TopicLayout";
 import { summary } from "./summary";
 
+/** The EIA series whose price the forecasters are compared on (forecasters.json), by the price's id there. */
+const COMPARED: Record<string, string> = { BREPUUS: "brent", NGHHUUS: "us_gas" };
+
 export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load }) {
   // Every file from one published version; a page whose version is gone reads them all again (publication.ts).
   const published = usePublication();
   const load = given ?? published.load;
   const [read, setRead] = useState<Read | null>(null);
+  // Read only on a page with a price the forecasters are compared on; one that is missing or unread gives no link.
+  const { data: forecasters } = useFile<ForecastersFile>(load, topic.series.some((id) => COMPARED[id]) ? "forecasters.json" : undefined);
   useEffect(() => {
     let current = true;
     setRead(null);
@@ -51,7 +58,7 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
       charts={<>
         <SectionDate section="explorer" built={built} />
         {shown.map((series, i) => (
-          <Part key={series.file.series.id} name={series.file.series.label}><SeriesChart {...series} told={i === 0} /></Part>
+          <Part key={series.file.series.id} name={series.file.series.label}><SeriesChart {...series} told={i === 0} forecasters={forecasters} /></Part>
         ))}
         {off.map((label) => <p key={label} role="status">{notShown(label)}</p>)}
         {shown.length + off.length < topic.series.length && <p role="status">Some of this page’s figures are not available at the moment.</p>}
@@ -67,8 +74,8 @@ export function TopicPage({ topic, load: given }: { topic: Topic; load?: Load })
   );
 }
 
-/** `told`: the headline gives the series' newest value and yearly figures already. */
-function SeriesChart({ file, edition, recent, withoutRecent, told }: Shown & { told: boolean }) {
+/** `told`: the headline gives the series' newest value and yearly figures already. `forecasters`: forecasters.json, if read. */
+function SeriesChart({ file, edition, recent, withoutRecent, told, forecasters }: Shown & { told: boolean; forecasters?: ForecastersFile }) {
   const [point, setPoint] = useState<string | null>(null);
   const [monthlyOnly, setMonthlyOnly] = useState(false);
   const { id, label, unit } = file.series;
@@ -134,6 +141,8 @@ function SeriesChart({ file, edition, recent, withoutRecent, told }: Shown & { t
         Open {label} in the Forecast Explorer
       </a>
       {replay && <a className="open-explorer" href={replay.href}>Replay how its forecast moved</a>}
+      {/* Its own part: a damaged forecasters.json takes away the link only, not the chart. */}
+      {COMPARED[id] && <Part fallback=""><CompareLink file={forecasters} price={COMPARED[id]} className="open-explorer" /></Part>}
     </section>
   );
 }
