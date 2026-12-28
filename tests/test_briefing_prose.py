@@ -93,6 +93,19 @@ class OpeningTest(unittest.TestCase):
         self.assertEqual(prose.cut(f"{RISE} {FALL}", 20), "The regulator …")
         self.assertEqual(prose.cut(RISE, len(RISE)), RISE)
 
+    def test_a_long_report_shows_its_overview_and_any_other_document_2000_characters(self):
+        stories = [f"The price of fuel number {n} is expected to rise by {n}% over the coming winter." for n in range(1, 71)]
+        rest = [FALL] * 400
+        long = prose.opening(pdf(" ".join(stories), " ".join(rest)))
+        self.assertGreater(len(long), 5000)
+        self.assertLessEqual(len(long), 7000)
+        self.assertTrue(long.startswith(" ".join(stories)))  # every story of the overview, the last one too
+        shorter = " ".join([*stories, *rest])[:prose.LONG - 100]
+        for doc in (pdf(shorter), html(" ".join(stories)),
+                    # Figures do not make a report long: a table read as text is no prose.
+                    pdf(" ".join(stories), "North 4.10 4.32 4.55 South 3.98 4.01 4.20 " * 1000)):
+            self.assertLessEqual(len(prose.opening(doc)), 2000)
+
 
 if __name__ == "__main__":
     unittest.main()

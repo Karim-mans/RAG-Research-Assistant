@@ -12,6 +12,10 @@ since answers compare figures. A number beside a unit must have that unit in the
 stand without one, since a table keeps it in a heading, which code does not read. A month with its year may stand in
 the source without one ("In March, prices rose"), and then takes a year that fits the source's own date.
 
+A quarter, half, season or year in short ("3Q26", "2H26", "FY26/27", "winter 26/27", "2027E") is read as the period it
+names, by rules for any quarter and year (_PERIODS), in a statement and in its sources alike. So another year's short
+form fails as another year does.
+
 The sources are the cited ones alone. The question supports nothing, since a visitor may write a false figure into it, and
 another statement of the answer only what problems() says.
 
@@ -37,7 +41,7 @@ from .figures import FIGURE_TYPE, is_figure_ref
 TABLES = {"pdf_table", "html_table", "workbook", "workbook_cells", FIGURE_TYPE}
 
 # The sizes of one kind of unit, as (kind, how many of the smallest); any other unit is a kind of its own.
-_KINDS = {"cents": ("$", Decimal("0.01")), "pence": ("£", Decimal("0.01")),
+_KINDS = {"cents": ("$", Decimal("0.01")), "euro cents": ("€", Decimal("0.01")), "pence": ("£", Decimal("0.01")),
           "kWh": ("energy", Decimal(1)), "MWh": ("energy", Decimal(10) ** 3), "GWh": ("energy", Decimal(10) ** 6),
           "TWh": ("energy", Decimal(10) ** 9),
           "kW": ("power", Decimal(1)), "MW": ("power", Decimal(10) ** 3), "GW": ("power", Decimal(10) ** 6),
@@ -51,7 +55,7 @@ _HEADING_SCALES = [Decimal(10) ** power for power in (0, 3, -3, 6, -6)]
 _COUNTS = {word: n for n, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
                                              "ten", "eleven", "twelve"))}
 _COUNT = re.compile(rf"\b(?:{'|'.join(_COUNTS)})\b", re.I)
-_UNIT = (r"(?:bcf|tcf|per ?cent|percentage|cents?|dollars?|pence|thousand|million|billion|trillion|barrels?|b/d|[kmgt]wh?|"
+_UNIT = (r"(?:bcf|tcf|per ?cent|percentage|(?:euro[- ]?)?cents?|dollars?|pence|thousand|million|billion|trillion|barrels?|b/d|[kmgt]wh?|"
          r"(?:kilo|mega|giga|tera)watt(?:-?hour)?s?)\b")
 _COUNTED = re.compile(rf"\b({'|'.join(_COUNTS)})[ -](?={_UNIT})", re.I)
 # "from 12 GW in 2023 to 24 GW": no season, though plain() would read one in "2023 to 24".
@@ -71,7 +75,7 @@ _BASIS_POINTS = re.compile(r"(\d+(?:\.\d+)?)[- ]?(?:basis[- ]points?|bps?)\b")  
 # write it ("202609"), and names that hold a number.
 _SHORT = [(re.compile(pattern), whole) for pattern, whole in (
     (r"(?<=\d) ?\*+", ""), (r"(?<=\d) ?\u00a2", " cents"), (r"\bBkWh\b", "billion kWh"), (r"(?<=\d) ?bn\b", " billion"),
-    (r"(?<=\d) ?tn\b", " trillion"), (r"(?<=\d)m\b", " million"), (r"\b[Bb]arrels?-per-day\b", "barrels per day"),
+    (r"(?<=\d) ?tn\b", " trillion"), (r"(?<=\d)m\b", " million"), (r"(?<=\d)(?=(?:pp|ct)\b)", " "), (r"\b[Bb]arrels?-per-day\b", "barrels per day"),
     (r"\b((?:19|20)\d{2})(0[1-9]|1[0-2])\b(?![.,]\d)", r"\1-\2"), (r"\b(?:Lower|L)[ -]?48\b", "Lower"),
     (r"\bCOVID-19\b", "COVID"), (r"\bNo\. ?2\b", "distillate"), (r"\b(?:19|20)\d0s\b", "decade"))]
 _WATTS = re.compile(r"\b(kilo|mega|giga|tera)watts?\b(?:[- ](h)ours?\b)?", re.I)
@@ -90,11 +94,29 @@ _DAY, _TO = r"(\d{1,2})(?:st|nd|rd|th)?", r"(?: ?- ?| and | to )"
 _DAYS = re.compile(rf"({_MONTH.pattern}\.?) {_DAY}{_TO}{_DAY}\b|\b{_DAY}{_TO}{_DAY} ({_MONTH.pattern})")
 # After what looks like a day: it is an amount ("ending March 2% below average").
 _NO_DAY = re.compile(rf" ?(?:%|{_UNIT}|[$£€])|[.,]\d", re.I)
+_NAMED = r"[Ww]inter|[Ss]ummer|[Ss]pring|[Aa]utumn|[Ff]all|[Ss]eason|[Yy]ear|[Qq]uarter|[Hh]alf"
 _QUARTERS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
 _QUARTER = re.compile(r"\b(first|second|third|fourth)[- ]quarters?\b|\bQ([1-4])\b|\b([1-4])Q(?=\d|\b)", re.I)
-# The months a statement may name for a part of the year the source gives.
+# A quarter, a half, a financial year or a season written short with its year, for any year: "3Q26", "Q3'26", "2026Q3",
+# "2H26", "FY26/27", "winter '26". An estimate's or a forecast's letter may follow the year ("3Q26E", "2027F").
+_YY, _ESTIMATE = r"((?:19|20)\d{2}|\d{2})", r"[EFef]?\b"
+_PERIODS = [(re.compile(pattern), whole) for pattern, whole in (
+    (rf"\b([1-4][Qq]|[12]H)(?:[/-]| ?')?{_YY}{_ESTIMATE}", lambda m: f"{m[1][1].upper()}{m[1][0]} {_year(m[2])}"),
+    (rf"\b([Qq][1-4]|H[12])(?:[/-]| ?'){_YY}{_ESTIMATE}", lambda m: f"{m[1].upper()} {_year(m[2])}"),
+    (rf"\b([Qq][1-4]|H[12])((?:19|20)\d{{2}}){_ESTIMATE}", lambda m: f"{m[1].upper()} {m[2]}"),
+    (rf"\b{_YY}([Qq][1-4]|H[12])\b", lambda m: f"{m[2].upper()} {_year(m[1])}"),
+    (r"\b([12])H\b", r"H\1"),
+    (rf"\b([FC]Y)[ -]?'?{_YY}(?:[/-]{_YY})?{_ESTIMATE}", lambda m: f"{m[1]} {_years(m[2], m[3])}"),
+    (rf"({_MONTH.pattern}\.?|\b(?:{_NAMED})) '{_YY}\b(?![.,]\d|%)", lambda m: f"{m[1]} {_year(m[2])}"),
+    (rf"\b({_NAMED}) '?(\d{{2}})[/-](\d{{2}})\b(?![.,]\d|%)",
+     lambda m: f"{m[1]} {_years(m[2], m[3])}" if int(m[3]) == (int(m[2]) + 1) % 100 else m[0]),
+    (r"\b((?:19|20)\d{2})[EFe]\b", r"\1"))]
+# "Q3 26": the year, or a number of something ("in Q3 26 projects started").
+_MAYBE_YEAR = re.compile(r"\b[QH][1-4] +(\d{2})\b")
+# The months a statement may name for a part of the year the source gives. "H2" with no year is hydrogen.
 _PARTS = [(re.compile(pattern, re.I), months) for pattern, months in (
-    (r"\bfirst half\b", range(1, 7)), (r"\bsecond half\b", range(7, 13)), (r"\bQ1\b", range(1, 4)), (r"\bQ2\b", range(4, 7)),
+    (r"\bfirst half\b|\bH1\b", range(1, 7)), (r"\bsecond half\b|\bH2(?= (?:of )?(?:19|20)\d{2}\b)", range(7, 13)),
+    (r"\bQ1\b", range(1, 4)), (r"\bQ2\b", range(4, 7)),
     (r"\bQ3\b", range(7, 10)), (r"\bQ4\b", range(10, 13)), (r"\bwinter\b", (10, 11, 12, 1, 2, 3)),
     (r"\bsummer\b", range(4, 10)))]
 _FIRST_MONTHS = re.compile(r"\bfirst (\w+) months\b", re.I)
@@ -120,13 +142,31 @@ _AS_OF = re.compile(r"\bas (?:of|at)\b[^.;,]{0,30}$|\bcut-?off(?: date)?(?: of|,
 _MONTH_END = re.compile(r"\bend[- ](?:of[- ])?|\blate\b", re.I)
 
 
+def _year(written):
+    """A year's four digits: "26" is 2026 and "98" is 1998."""
+    return int(written) + (0 if len(written) == 4 else 2000 if int(written) < 70 else 1900)
+
+
+def _years(first, second=None):
+    """One year, or the span of two ("26", "27" is "2026-2027")."""
+    return f"{_year(first)}-{_year(second)}" if second else f"{_year(first)}"
+
+
+def maybe_years(text):
+    """[(span, year)] of the two digits after a quarter or a half that may be its year ("Q3 26"), in a written_out() text."""
+    return [(match.span(1), _year(match[1])) for match in _MAYBE_YEAR.finditer(text) if not _NO_DAY.match(text, match.end())]
+
+
 def written_out(text):
-    """Text as this check reads it: plain(), with each unit, fraction, clock time and quarter written one way."""
+    """Text as this check reads it: plain(), with each unit, fraction, clock time, quarter and short year written one way."""
     text = _VULGAR.sub(lambda m: str(int(m[1] or 0) + Decimal(str(unicodedata.numeric(m[2])))), text)
     for short, whole in _SHORT:
         text = short.sub(whole, text)
     text = _BASIS_POINTS.sub(lambda m: f"{Decimal(m[1]) / 100} percentage points", text)
-    text = units_one_way(_JOINED.sub(" ", plain(_YEAR_TO.sub(r"\1,", text))))
+    text = plain(_YEAR_TO.sub(r"\1,", text))
+    for short, whole in _PERIODS:
+        text = short.sub(whole, text)
+    text = units_one_way(_JOINED.sub(" ", text))
     text = _WATTS.sub(lambda m: {"kilo": "kW", "mega": "MW", "giga": "GW", "tera": "TW"}[m[1].lower()] + (m[2] or "").lower(), text)
     text = _HOUR.sub(lambda m: f"{m[1]} {m[2].lower()}m", re.sub(r"\b(\d{1,2}):00\b", r"\1", text))
     text = _FRACTION.sub(lambda m: str(int(m[1] or 0) + Decimal(m[2]) / Decimal(m[3])), text)
@@ -272,7 +312,7 @@ def support(sources, quotes=(), today=None):
         if beside.search(whole):
             held.lone_years |= {year + step for year, _ in held.dated}
     held.ends = _MONTH_END.search(whole) is not None
-    held.years = years_of(whole) | held.lone_years
+    held.years = years_of(whole) | held.lone_years | {year for _, year in maybe_years(whole)}
     if _MONTH_BESIDE.search(whole):
         beside = [divmod(year * 12 + month - 1 + step, 12) for year, month in held.dated for step in (-1, 1)]
         held.months |= {(month + 1, year) for year, month in beside}
@@ -309,13 +349,15 @@ def rounds_to(given, shown, roughly=False):
 
 def gives(held, written):
     """True when a number of the sources is a number of the statement, in the same kind of unit."""
-    if held.kind and written.kind and held.kind != written.kind or written.scale and held.kind == "%":
+    # A source in euros often says only "five cents", which an answer calls euro cents, or the other way round.
+    cents = {held.unit, written.unit} == {"cents", "euro cents"}
+    if held.kind and written.kind and held.kind != written.kind and not cents or written.scale and held.kind == "%":
         return False
     if held.bare and not written.bare and not held.heading:
         return False
     ratios = [held.size / written.size]
     if held.heading and not written.bare:
-        ratios += [scale * (100 if written.unit in ("cents", "pence") else 1) for scale in _HEADING_SCALES]
+        ratios += [scale * (100 if written.unit in ("cents", "euro cents", "pence") else 1) for scale in _HEADING_SCALES]
     elif not (held.kind and written.kind):
         ratios.append(Decimal(1))  # "from 1,811 to 3,900 Bcf"
     return any(rounds_to(held.value * ratio, written.value, written.roughly) for ratio in ratios)
@@ -376,6 +418,7 @@ def problems(statement, quotes, held, passed=()):
                 read.append(match.span())
                 if not years_of(match.group()) & held.years:  # either year places a season ("last winter")
                     missing.append(match.group())
+    read += [span for span, year in maybe_years(text) if year in held.years]
     written = [each for each in numbers_of(text) if not within(each.at, read)]
     # A quoted sentence's number with no unit is no amount to compare (a vote of "7-2"); a table row's may be.
     quoted = [each for quote in quotes for each in numbers_of(written_out(quote), table=is_row(quote)) if each.unit or each.heading]

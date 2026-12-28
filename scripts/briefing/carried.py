@@ -36,7 +36,10 @@ from .what_is_new import with_state
 AGAIN = 3
 # How a research run ends that no question got an answer from: it raised, the money ran out, or nothing could be searched.
 UNANSWERED = ("failed", "capped", "empty_index")
-OPENINGS = (prose.OPENING, 1000, 500, 0)  # characters
+# The steps, in characters: a long report's overview, any other document's opening. The first is as they are listed. The
+# overview is kept longest, since it holds several stories: 5,500 characters still hold all of the monthly outlook's.
+OPENINGS = ((prose.OVERVIEW, prose.OPENING), (5500, prose.OPENING), (5500, 1000), (prose.OPENING, prose.OPENING),
+            (1000, 1000), (500, 500), (0, 0))
 GIVEN_UP, ANSWERED, TOO_LONG = "given_up", "answered_with_nothing", "list_too_long"
 
 
@@ -136,14 +139,17 @@ def fits(listing, summaries, tries=1):
     return tries * most <= money.SHARES["picking"] + money.MARGIN
 
 
-def opened(listing, most):
-    """The list with each official document's opening at most `most` characters long, and with none at 0."""
+def opened(listing, overview, most):
+    """The list with each official document's opening at most `most` characters long, and a long report's, which is
+    longer than any other's (prose.py), at most `overview`; with none at 0."""
     documents = []
     for item in listing["documents"]:
-        if "reporting" not in item and len(opening := item.get("opening", "")) > most:
+        opening = item.get("opening", "")
+        most_of_it = overview if len(opening) > prose.OPENING else most
+        if "reporting" not in item and len(opening) > most_of_it:
             item = {key: value for key, value in item.items() if key != "opening"}
-            if most:
-                item["opening"] = prose.cut(opening, most)
+            if most_of_it:
+                item["opening"] = prose.cut(opening, most_of_it)
         documents.append(item)
     return listing if documents == listing["documents"] else {**listing, "documents": documents}
 
@@ -151,7 +157,7 @@ def opened(listing, most):
 def shortened(listing, summaries):
     """The list with openings that let picking be paid for twice, else once, or without any and with as many of its
     first stories (`stories`) as picking can pay for once."""
-    lists = [opened(listing, most) for most in OPENINGS]
+    lists = [opened(listing, *step) for step in OPENINGS]
     for tries in (2, 1):
         for each in lists:
             if fits(each, summaries, tries):

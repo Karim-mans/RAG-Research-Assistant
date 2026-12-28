@@ -167,7 +167,7 @@ class LongListTest(unittest.TestCase):
 
     def opened(self, count, length=2000, **fields):
         """A list of official documents that each open with `length` characters."""
-        return {**listing(*documents(count, opening=("Prices rose again. " * 200)[:length], **fields)), "figures": []}
+        return {**listing(*documents(count, opening=("Prices rose again. " * 400)[:length], **fields)), "figures": []}
 
     def lengths(self, listed):
         return {len(entry.get("opening", "")) // 100 * 100 for entry in listed["documents"]}
@@ -180,11 +180,21 @@ class LongListTest(unittest.TestCase):
                 self.assertTrue(carried.fits(short, {}, tries=2))
                 self.assertEqual([entry["rule"] for entry in short["left_out"]], ["switched_off"])
 
+    def test_a_long_reports_overview_is_kept_longer_than_the_other_openings(self):
+        usual = self.opened(9)["documents"]
+        for others, long, expected in ((3, 1, {2000, 7000}), (4, 1, {2000, 7000}), (7, 1, {900, 5400}), (0, 2, {7000}),
+                                       (2, 2, {2000, 5400}), (0, 4, {1900}), (7, 4, {900})):
+            with self.subTest(others=others, long=long):
+                listed = {**self.opened(1), "documents": usual[:others] + self.opened(long, 7000, first=51)["documents"]}
+                short = carried.shortened(listed, {})
+                self.assertEqual((len(short["documents"]), self.lengths(short)), (others + long, expected))
+                self.assertTrue(carried.fits(short, {}, tries=2))
+
     def test_a_list_that_can_be_paid_for_only_once_keeps_every_story_and_the_openings_that_fit(self):
         for count, length in ((55, 400), (120, 0)):
             with self.subTest(count):
                 short = carried.shortened(self.opened(count, title="Prices in the region rose again " * 8), {})
-                self.assertFalse(carried.fits(carried.opened(short, 0), {}, tries=2))
+                self.assertFalse(carried.fits(carried.opened(short, 0, 0), {}, tries=2))
                 self.assertEqual((len(short["documents"]), self.lengths(short)), (count, {length}))
                 self.assertTrue(carried.fits(short, {}))
 

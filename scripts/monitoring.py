@@ -175,6 +175,10 @@ class AgentRun:
     fallback: dict | None = None
     # The claims the finish step left out of the answer: [{"statement", "missing"}] (see wording.held_claims).
     left_out: list = field(default_factory=list)
+    # A briefing's question: the claims that failed that check and went back for their one correction, in the same form.
+    # While `correction_due`, the next answer-model call is that correction.
+    sent_back: list = field(default_factory=list)
+    correction_due: bool = False
     # The first search listed several parts, so every search of the run is reranked against its own query alone.
     multi_part: bool = False
     # The scope check's verdict, model tokens and seconds (see question_checks.scope_verdict); None when not run.
@@ -224,7 +228,7 @@ def agent_run(model):
             "scope_check": (run.scope_check or {}).get("verdict"),
             "elapsed_ms": round((perf_counter() - started) * 1000, 2),
             "retrievals": run.retrievals, "citation_repairs": run.citation_repairs, "search_nudges": run.search_nudges,
-            "left_out": len(run.left_out),
+            "left_out": len(run.left_out), "sent_back": len(run.sent_back),
             "rerank_calls": run.rerank_calls, "rerank_search_units": run.rerank_search_units,
             "rerank_ms": round(run.rerank_ms, 2), "bm25_ms": run.bm25_ms, "vector_ms": run.vector_ms, **run.usage.totals(),
         }

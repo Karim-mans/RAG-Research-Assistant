@@ -9,7 +9,8 @@ from .scoring import held_to_the_mark
 
 # How the report names a cause where its plain name could mislead: a generation failure is the writer's (or the
 # research's) doing; an unchecked item is not.
-CAUSE_LABELS = {"generation failure": "generation failure (bad writing)", "unchecked": "lost unchecked",
+CAUSE_LABELS = {"generation failure": "generation failure (it was shown, then lost or misstated)",
+                "unchecked": "lost unchecked",
                 "provider failure": "provider failure (timeout, outage or failed call; not the briefing's)"}
 RUN_NAMES = {"archive": "Archive run (every archived source)",
              "production": "Production-equivalent run (only the nightly sources)"}
@@ -140,6 +141,9 @@ def coverage_lines(run):
     lines += [f"  - {each['day']} {each['entry']}" + (f" fact {each['fact'] + 1}" if each["fact"] is not None else "")
               + (" (wrong" + ("; source error" if each["source_error"] else "") + ")" if each["verdict"] == "wrong"
                  else "") + f": {each['cause']}, {each['step']}: {each['detail']}" for each in run["missed"]]
+    if statements := run.get("statements"):
+        lines.append(f"- Statements whose figures or dates research's own check did not find in their sources: "
+                     f"{statements['sent_back']} sent back once to be corrected, {statements['left_out']} left out.")
     lines.append(f"- Lost unchecked: {run['causes']['unchecked']}" + listed(unchecked_counts(
         [each["step"] for each in run["missed"] if each["cause"] == "unchecked"])) + ". Their items were written, "
         "then dropped by the night's sentence check without being checked (checking's money ran out, the checking "

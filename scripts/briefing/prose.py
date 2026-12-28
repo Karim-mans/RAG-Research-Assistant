@@ -6,6 +6,9 @@ they are joined first; a bullet starts a new sentence, and three figures in a ro
 stands before it. A sentence is kept only if it ends as one, has at least WORDS words and is not mostly figures, so a
 cover page, a contents list, a table read as text, a list of who attended and a contact line go. A saved file's
 paragraphs are read, but no row of a workbook, a data file or a table. A document with no prose has no opening.
+
+A long report opens with an overview of several stories, one after another, so it shows OVERVIEW characters where any
+other document shows OPENING: fewer would name the first story and hide the rest. Which it is goes by its length alone.
 """
 
 import re
@@ -15,6 +18,8 @@ from scripts.ingestion.sections import evidence_sections
 from scripts.rag_assistant.research_agent.utils.citations import PDF_HYPHEN
 
 OPENING = 2000  # characters, as many as a roundup's (outlets.OPENING)
+LONG = 20_000  # characters of prose, from about ten printed pages on
+OVERVIEW = 7000  # characters, two or three printed pages
 WORDS = 8
 # One full stop after a word, a figure or a bracket; the dots that lead to a page number are not a sentence's end.
 _ENDS = re.compile(r"""[^\s.!?][.!?]["'”’\])]*$""")
@@ -50,10 +55,12 @@ def sentences(doc):
 
 
 def opening(doc):
-    """The first of a saved document's prose, at most OPENING characters, or "" when it has none."""
-    found = ""
+    """The first of a saved document's prose, at most OPENING characters, or OVERVIEW of a report whose prose is longer
+    than LONG. "" when it has none."""
+    found, length = [], 0
     for sentence in sentences(doc):
-        found = f"{found} {sentence}".strip()
-        if len(found) > OPENING:
-            break
-    return cut(found, OPENING)
+        found.append(sentence)
+        length += len(sentence) + 1
+        if length > LONG:
+            return cut(" ".join(found), OVERVIEW)
+    return cut(" ".join(found), OPENING)

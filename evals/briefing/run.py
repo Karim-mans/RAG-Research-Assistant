@@ -592,6 +592,7 @@ def grade_day(day, kind, sources, *, archive, corpus, judge, nightly, folder):
               "entries": [graded for _, graded in entries],
               **judged_items(judge, items),
               "outcomes": outcome_results(day, items, judge, leaks),
+              "statements": causes.statements(runs),
               "causes": found_causes, "provider": causes.provider_losses(draft),
               "unreadable_night": causes.unreadable_night(draft), "reranking": night["reranking"],
               "leaks": leaks, "unrecorded": unrecorded, "withheld": night["withheld"],

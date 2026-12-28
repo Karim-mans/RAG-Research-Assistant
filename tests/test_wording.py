@@ -103,6 +103,68 @@ class StatementTests(unittest.TestCase):
         self.passes("Prices rose 2% in March 2025.", text, "prices rose 2%", day="2025-04-10")
         self.assertEqual(self.missing("Prices rose 2% in March 2023.", text, "prices rose 2%", day="2025-04-10"), ["March 2023"])
 
+    def test_a_quarter_half_or_year_written_short_is_read_for_any_year(self):
+        quarters, halves = ("first", "second", "third", "fourth"), ("first", "second")
+        for year in range(1996, 2047):
+            short, wrong = f"{year % 100:02d}", f"{(year + 1) % 100:02d}"
+            # The source's own date is far from every year tried, so it holds none of them.
+            for n, word in enumerate(quarters, 1):
+                source = f"We expect $80 per barrel in the {word} quarter of {year}."
+                for form in (f"{n}Q{{}}", f"{n}Q {{}}", f"Q{n} {{}}", f"Q{n}'{{}}", f"Q{n}/{{}}", f"{{}}Q{n}", f"{n}Q{{}}E"):
+                    with self.subTest(form=form, year=year):
+                        self.passes(f"Oil costs $80 per barrel in {form.format(short)}.", source, source, day="1990-01-10")
+                        if " " in form and int(wrong) in (1, 10, 12):
+                            continue  # "Q3 12" may be a number, and the date and the 12 of a year's months hold these
+                        self.assertTrue(self.missing(f"Oil costs $80 per barrel in {form.format(wrong)}.", source, source,
+                                                     day="1990-01-10"))
+                # Another quarter's: published in that quarter, since a source's own date is one it gives.
+                self.assertEqual(self.missing(f"Oil costs $80 per barrel in {n}Q{short}.", source.replace(word, quarters[n % 4]),
+                                              None, day=f"1990-{3 * (n % 4) + 1:02d}-10"), [f"Q{n}"])
+                self.passes(source, f"We expect $80 per barrel in {n}Q{short}.", None, day="1990-01-10")
+            for n, word in enumerate(halves, 1):
+                source = f"We expect $80 per barrel in the {word} half of {year}."
+                for form in (f"{n}H{{}}", f"H{n}'{{}}", f"{{}}H{n}", f"{n}H {{}}"):
+                    with self.subTest(form=form, year=year):
+                        self.passes(f"Oil costs $80 per barrel in {form.format(short)}.", source, source, day="1990-01-10")
+                        if " " in form and int(wrong) in (1, 10, 12):
+                            continue  # "Q3 12" may be a number, and the date and the 12 of a year's months hold these
+                        self.assertTrue(self.missing(f"Oil costs $80 per barrel in {form.format(wrong)}.", source, source,
+                                                     day="1990-01-10"))
+            source = f"We expect $80 per barrel in {year}."
+            for form in ("FY{}", "FY {}", "CY{}", "the year '{}", "winter '{}"):
+                with self.subTest(form=form, year=year):
+                    self.passes(f"Oil costs $80 per barrel in {form.format(short)}.", source, source, day="1990-01-10")
+                    self.assertTrue(self.missing(f"Oil costs $80 per barrel in {form.format(wrong)}.", source, source,
+                                                 day="1990-01-10"))
+
+    def test_the_wrong_years_that_a_short_form_used_to_hide_are_named(self):
+        for statement, source, missing in (
+                ("Output rises 5% in 2H27.", "Output rises 5% in the second half of 2026.", ["2027"]),
+                ("Output rises 5% in FY28.", "Output rises 5% in fiscal year 2026.", ["2028"]),
+                ("Output rises 5% in 2028Q3.", "Output rises 5% in the third quarter of 2026.", ["2028"]),
+                ("Output rises 5% in 2028E.", "Output rises 5% in 2026.", ["2028"]),
+                ("Output rises 5% in Jan '28.", "Output rises 5% in January 2026.", ["Jan 2028"]),
+                ("Output rises 5% in winter 28/29.", "Output rises 5% in winter 2026-27.", ["2028-2029"])):
+            with self.subTest(statement=statement):
+                self.assertEqual(self.missing(statement, source, source), missing)
+
+    def test_two_digits_that_are_no_year_are_still_numbers(self):
+        self.passes("In Q3 26 projects started, up 5%.", "In the third quarter 26 projects started, up 5%", None)
+        self.assertEqual(self.missing("In Q3 26 projects started, up 5%.", "In the third quarter 28 projects started, up 5%", None),
+                         ["26"])
+        self.assertEqual(self.missing("In Q3 26 GW was added.", "24 GW was added in the third quarter of 2026", None), ["26 GW"])
+        self.assertEqual(self.missing("It met on June 28-29.", "It met on June 26-27.", None), ["June 28-29"])
+        self.passes("H2 demand rises 5%.", "Hydrogen demand rises 5%.", None)
+
+    def test_cents_and_percentage_points_are_read_as_sources_shorten_them(self):
+        self.passes("The average bid was 5.05 cents/kWh.", "the previous round (5.05 ct/kWh)", "5.05 ct/kWh")
+        self.passes("Prices fall by at least 5 euro cents per kWh.", "by at least five cents per kilowatt-hour", None)
+        self.passes("The levy is €0.02 per kWh.", "a levy of 2 euro cents per kWh", None)
+        self.passes("It moved from -0.33 to +0.18 percentage points.", "from negative 0.33pp to positive 0.18pp", None)
+        self.assertEqual(self.missing("The levy is $0.02 per kWh.", "a levy of 2 euro cents per kWh", None), ["$0.02"])
+        self.assertEqual(self.missing("The average bid was 5.15 cents/kWh.", "the previous round (5.05 ct/kWh)", None),
+                         ["5.15 cents"])
+
     def test_a_statement_without_numbers_or_dates_passes(self):
         self.passes("Stocks rose because of mild weather.", quote="stocks totaled")  # a reason is not checked
 
