@@ -117,6 +117,15 @@ test("the forecast link appears when this bundle has forecast files", async () =
     .toHaveAttribute("aria-current", "page");
 });
 
+test("Compare forecasters is a view of the Forecast Explorer, with no item of its own in the bar", async () => {
+  published();
+  render(<Site path="/forecasts/compare" />);
+  expect(await within(navigation()).findByRole("link", { name: "Forecast Explorer" })).toHaveAttribute("aria-current", "page");
+  expect(within(navigation()).queryByRole("link", { name: /compare/i })).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "Compare forecasters" })).toBeInTheDocument();
+  expect(document.title).toBe("Compare forecasters · Energy and economics research");
+});
+
 test("the phone menu opens and closes from the keyboard, and Escape puts focus back on it", async () => {
   render(<Site path="/" />);
   const menu = within(navigation()).getByRole("button", { name: "Menu" });
