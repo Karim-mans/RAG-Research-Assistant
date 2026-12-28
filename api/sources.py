@@ -5,7 +5,7 @@ credit line and terms, whether the Research Assistant can search it, and what of
 from datetime import datetime, UTC
 from pathlib import Path
 
-from scripts.deploy.permitted import ECONOMY, figures_held
+from scripts.deploy.permitted import ECONOMY, FORECASTERS, figures_held
 from scripts.forecasts.file_format import OBSERVATION_FILES
 from scripts.headlines import strip
 from scripts.news_attention import meter
@@ -40,7 +40,7 @@ def held_figures(directory: Path | None) -> frozenset[str]:
     bundle, as its forecast dates are (api/forecasts.py)."""
     if directory is None or not directory.is_dir() or directory.is_symlink():
         return frozenset()
-    paths = [directory / name for name in ("index.json", *ECONOMY, *OBSERVATION_FILES)]
+    paths = [directory / name for name in ("index.json", *ECONOMY, FORECASTERS, *OBSERVATION_FILES)]
     return figures_held({path.name: path.read_bytes() for path in paths if path.is_file() and not path.is_symlink()})
 
 
