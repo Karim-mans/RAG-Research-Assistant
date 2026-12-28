@@ -66,13 +66,13 @@ test("tapping a point shows its value, month and edition", async () => {
   expect(screen.getByText("Apr 2026: $3.62, forecast in Apr 2026 edition")).toBeInTheDocument();
 });
 
-test("reads only the index and the chosen series' file", async () => {
+test("reads only the index, the forecasters' figures and the chosen series' file", async () => {
   const read: string[] = [];
   render(<ForecastExplorerPage load={(name) => (read.push(name), fromFixtures(name))} />);
   await chart();
   await userEvent.selectOptions(screen.getByLabelText("Series"), "Brent crude oil spot price");
   await screen.findByRole("group", { name: /Brent crude oil spot price/ });
-  expect(read).toEqual(["index.json", "series.json", "NGHHUUS.json", "BREPUUS.json"]);
+  expect(read).toEqual(["index.json", "series.json", "forecasters.json", "NGHHUUS.json", "BREPUUS.json"]);
 });
 
 const notice = (id: string, label: string, shown: boolean, explorer_series: string | null = null) => ({ id, label, shown,
@@ -357,7 +357,7 @@ describe("shared Explorer views", () => {
     const load = vi.fn(fromFixtures);
     render(<ForecastExplorerPage load={load} />);
     expect(await chart()).toHaveAccessibleName(/^April 2026 edition/);
-    expect(load.mock.calls).toEqual([["index.json"], ["series.json"], ["NGHHUUS.json"]]);
+    expect(load.mock.calls).toEqual([["index.json"], ["series.json"], ["forecasters.json"], ["NGHHUUS.json"]]);
     expect(screen.getByLabelText("From")).toHaveValue("2025");
     expect(screen.getByLabelText("To")).toHaveValue("2027");
     expect(screen.getByLabelText("Reveal what happened")).not.toBeChecked();
@@ -469,7 +469,7 @@ test("a report opens its own saved passage on demand and closes on rewind", asyn
   render(<ForecastExplorerPage load={load} />);
   await chart();
   await userEvent.click(screen.getByRole("button", { name: "Previous edition" }));
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(4);
   expect(screen.getByRole("link", { name: /March 2026 report/ })).toHaveAttribute(
     "href", "https://www.eia.gov/outlooks/steo/archives/mar26.pdf");
   await userEvent.click(screen.getByRole("button", { name: "Passage 1 · PDF p. 5" }));
@@ -538,4 +538,19 @@ test("Brent and Henry Hub open their replay, at the chosen month where it can be
   await chart();
   expect(replay()).toHaveAttribute("href", "/replay?series=NGHHUUS");
   history.replaceState(null, "", "/forecasts");
+});
+
+test("links to the comparison of forecasters once two counted forecasters have figures for a price", async () => {
+  const forecasters = (await import("../forecasters/fixtures/forecasters.json")).default;
+  const serving = (file: unknown) => (name: string) => name === "forecasters.json" ? Promise.resolve(structuredClone(file)) : fromFixtures(name);
+  const { unmount } = render(<ForecastExplorerPage load={serving(forecasters)} />);
+  await chart();
+  expect(await screen.findByRole("link", { name: "Compare forecasters of Brent crude oil and US natural gas (Henry Hub)" })).toHaveAttribute("href", "/forecasts/compare");
+  unmount();
+  // The EIA alone, with the IMF that is not counted: nothing to compare yet.
+  const alone = structuredClone(forecasters);
+  for (const price of alone.prices) price.forecasters = price.forecasters.filter((f) => ["BREPUUS", "IMF_WEO_OIL", "NGHHUUS"].includes(f.series_id));
+  render(<ForecastExplorerPage load={serving(alone)} />);
+  await chart();
+  expect(screen.queryByRole("link", { name: /^Compare forecasters/ })).toBeNull();
 });

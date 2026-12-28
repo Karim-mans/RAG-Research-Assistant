@@ -21,6 +21,8 @@ import { DataStamp, RevealNote } from "./Notes";
 import { isOff, notShown, useNotices } from "./notices";
 import { PointDetails } from "./PointDetails";
 import { ViewLink } from "./ViewLink";
+import { CompareLink } from "../forecasters/CompareLink";
+import type { ForecastersFile } from "../forecasters/types";
 import { replayLink } from "../replay/replay";
 import { YearlyFigures } from "./YearlyFigures";
 import type { EditionEntry, ForecastIndex, ForecastSeriesFile } from "./types";
@@ -57,6 +59,8 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
   const [requested, setView] = useState(readView);
   const { data: index, error: failed } = useFile<ForecastIndex>(load, "index.json");
   const notices = useNotices(load);
+  // Read once for the page: whether there are forecasters to compare.
+  const { data: forecasters } = useFile<ForecastersFile>(load, "forecasters.json");
   const entry = index && notices
     ? index.series.find(s => s.id === requested.series) ?? index.series.find(s => !isOff(notices, s.id)) ?? index.series[0]
     : undefined;
@@ -163,6 +167,7 @@ export function ForecastExplorerPage({ load: given }: { load?: Load }) {
                     Replay {replay.month ? `the forecast for ${monthName(replay.month)}` : "one month’s forecast"}, edition by edition
                   </a>
                 )}
+                <Part name="The link to the forecasters compared"><CompareLink file={forecasters} /></Part>
                 <label className="toggle">
                   <input type="checkbox" checked={revealed} onChange={e => setView({ ...view, revealed: e.target.checked, first: false })} />
                   Reveal what happened

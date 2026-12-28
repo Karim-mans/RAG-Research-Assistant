@@ -25,7 +25,7 @@
 .ledger .event-mark { fill: var(--observed); stroke: var(--observed); stroke-width: 1.5; }
 .ledger .event-mark.major { fill: var(--ink); stroke: var(--ink); }
 .ledger .event-mark.later { fill: var(--panel); stroke-dasharray: 2 2; }
-.ledger .event-rule { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; }
+.ledger .event-rule { fill: none; stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; }
 .step-reason { border-left: 3px solid var(--ink); padding-left: 8px; }
 .step-reason a { display: inline-flex; align-items: center; min-height: 44px; }
 .replay-events { margin: 24px 0 0; }
@@ -100,7 +100,8 @@
 .event-card .event-card-foot p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; }
 .event-card a { color: var(--forecast); text-underline-offset: 3px; }
 .event-card-foot a { display: inline-flex; align-items: center; min-height: 44px; }
-.event-card button { min-height: 44px; padding: 0 16px; border: 1px solid var(--rule); border-radius: 2px; background: none; color: var(--ink); }
+/* Level with the last source, so that none stands below it. */
+.event-card button { align-self: end; min-height: 44px; padding: 0 16px; border: 1px solid var(--rule); border-radius: 2px; background: none; color: var(--ink); }
 /* A major event's name, for a moment, as the replay plays past it. */
 .event-naming {
   position: absolute; margin: 0; padding: 2px 8px; border: 1px solid var(--ink); border-radius: 2px; background: var(--panel);
