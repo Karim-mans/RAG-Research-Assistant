@@ -193,6 +193,23 @@ uv run python -c "import sqlite3; from scripts.ingestion.storage import revert_f
 
 It refuses an archive at any version but 9.
 
+## Collect the ECB survey's expected oil price
+
+Each quarter the ECB's Survey of Professional Forecasters asks what the oil price will average in coming calendar years. The `ecb_spf` collector reads, from the ECB's data service, the average (`AVG`) and the number of forecasters who gave a figure (`NUM`) for each year of each round from 2025 on, for the [Compare forecasters file](forecast-files.md#the-compare-forecasters-file-forecastersjson). Only averages and counts are asked for; a reply that holds any other row, such as one forecaster's answer, is refused. The data's labels say only "oil price"; the ECB's description of the dataset defines it as "the price of a barrel of Brent crude oil in US dollars", so it is shown as Brent. The survey gives no figure for a round's own year, and one it gave would be left out: part of that year would already be known.
+
+The figures go to the archive's `forecaster_figures` table, each with its round, publication day, the round's page, its series key and the reply's digest, and with how many forecasters gave it. The reply is not saved, and nothing is indexed or searched. A changed figure is saved beside the first copy, never over it, and counts from the day it was collected (`scripts/forecasters/store.py`).
+
+```sh
+uv run python -m scripts.ingestion.collectors.ecb_spf   # dry run: lists both replies, sizes and figures, saves nothing
+uv run python -m scripts.ingestion ecb_spf
+```
+
+The data service gives no publication day, so each run also reads the ECB's list of survey releases: a round's day is the one listed with the link to its own page. A round the data service has and the list does not yet waits, unsaved, and the run notes it. A round is due once its quarter's second month is over (the first quarter's at the end of February, the second's at the end of May, and so on; since 2018 every round has come out in its quarter's first two months, the latest on 6 February and 5 May), and a due round from 2025 on that is in neither reply, or in the list but not the data, is noted by name; the run still saves what it has. The request asks for every year a round covers from the start, so a round never gains a year later. A changed number of forecasters with the same average is not saved: the count stays the one first collected with that average, since a second copy would show on the page as a corrected price that did not change. For the same reason a new average that rounds to the same cent as the one saved for that round and year (the ECB gives many decimals, as 72.4705693918975) keeps the saved value and is not saved; a change of a cent or more is saved as a corrected copy.
+
+The source fails, and the saved figures stay, when a reply is over 1 MB, a figure is not in US dollars or its `UNIT_MULT` (the power of ten it is in, 0 in every row so far) is anything but 0 or missing, an average is not a plain decimal such as `79.7041080074225` (Python would also read `1_00`, `1e2` or ` 100` as a number), a figure is given twice, has an average without a count or the other way round, a count that is not a whole number above 0, or a price outside the range in `scripts/forecasters/registry.py`; when a round gives a year more than five after its own or lacks one of the next two; when the list dates a round outside its quarter or on two days; or when a round saved before is no longer in either reply, lacks a year it gave before or adds one.
+
+The nightly run has this source paused until its first collection is approved: `ecb_spf` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+
 ## The Federal Reserve's projections
 
 The `fed` collector saves each meeting's statement, minutes and projection page from the Fed's meeting calendar. One the archive does not hold is collected however late the calendar lists it. A page is saved only if it is the release its address stands for: a statement shows its release date, or speaks of the target range if it shows none, the projections have their tables, and the minutes name themselves. Another page in its place, such as a maintenance notice, fails the source for that night, after the night's other releases are saved, and is asked for again on the next run. A meeting that has ended without a statement on the calendar is noted in the run's email.

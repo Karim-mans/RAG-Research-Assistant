@@ -34,7 +34,8 @@ FORECASTERS = (
     Forecaster("WB_BRENT", "world_bank", "brent", "World Bank", "Commodity Markets Outlook"),
     Forecaster("ECB_SPF_BRENT", "ecb_spf", "brent", "ECB survey", "Survey of Professional Forecasters",
                note="The average of the professional forecasters the European Central Bank asks. Many of them follow "
-                    "futures prices. The survey covers next year and later, not the current year."),
+                    "futures prices. The survey covers next year and later, not the current year. Averages are shown to "
+                    "the nearest cent."),
     Forecaster("AU_REQ_BRENT", "australia_req", "brent", "Australia", "Resources and Energy Quarterly"),
     Forecaster("IMF_WEO_OIL", "imf_weo", "brent", "IMF", "World Economic Outlook", counted=False,
                note="The average of several crude oils, not Brent alone, so it is shown but not counted."),

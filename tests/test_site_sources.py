@@ -62,6 +62,7 @@ class SiteSourcesTests(ApiCase):
             "ons": ("yes", ["figures"]),
             "hmt_forecasts": ("no", ["figures"]),
             "world_bank": ("no", ["figures"]),
+            "ecb_spf": ("no", ["figures"]),
             "australia_req": ("no", ["figures"]),  # entered by hand, so never searched
             "imf_weo": ("no", ["figures"]),
             "boe_database": ("no", ["figures"]),
