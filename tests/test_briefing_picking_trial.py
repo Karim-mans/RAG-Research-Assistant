@@ -120,22 +120,46 @@ class PickingTrialTest(unittest.TestCase):
     def test_the_trial_asks_each_list_once_and_says_which_stories_were_picked(self):
         code, printed, done = self.paid(picks("snapshot-1"), picks(), picks("snapshot-3"), picks())
         self.assertEqual((code, len(self.provider.sent), done["state"], len(done["runs"])), (0, 4, "complete", 6))
-        self.assertIn("archive: picked 1 of 3 stories; 1 picks on days without news, where none is right.", printed)
-        self.assertIn("production: picked 0 of 2 stories; 0 picks on days without news", printed)
+        self.assertIn("archive, round 1: picked 1 of 3 stories; 1 picks on days without news, where none is right.", printed)
+        self.assertIn("production, round 1: picked 0 of 2 stories; 0 picks on days without news", printed)
         for line in ("  picked: storage-draw", "  not picked: outlets-story", "  not on its list: never-collected",
-                     "  pick-1: About snapshot-1 [Document eia_news:1]", f"{QUIET} archive: 1 picks, a day without news"):
+                     "    pick-1: About snapshot-1 [Document eia_news:1]", f"{QUIET} archive, a day without news",
+                     "  round 1: 1 picks"):
             self.assertIn(line, printed.splitlines())
         self.assertNotIn("optional", printed)
         self.assertEqual(done["spent"], round(4 * price(ANSWER_MODEL, USAGE["input_tokens"], USAGE["output_tokens"]), 9))
         self.assertIn(printed.partition("Picking trial")[2].strip(), (self.result / "report.txt").read_text())
-        self.assertTrue((self.result / "days" / str(DAY) / "archive/store/spend" / f"{DAY}.json").is_file())
+        self.assertTrue((self.result / "round-1" / str(DAY) / "archive/store/spend" / f"{DAY}.json").is_file())
+
+    def test_more_rounds_ask_every_list_afresh_and_are_counted_apart(self):
+        once = float(self.run_main()[1].partition("At most $")[2].split()[0])
+        most, _, said = self.run_main("--times", "3")[1].partition("At most $")[2].partition(" ")
+        self.assertAlmostEqual(float(most), 3 * once, places=3)
+        self.assertIn("over 3 rounds.", said)
+        code, printed, done = self.paid(picks("snapshot-1"), picks(), picks(), picks(), picks("snapshot-2"),
+                                        picks("snapshot-1"), picks("snapshot-3"), picks(), more=("--times", "2"))
+        self.assertEqual((code, len(self.provider.sent), done["state"], len(done["runs"])), (0, 8, "complete", 12))
+        for line in ("  picked, not picked: storage-draw", "  not picked, picked: outlets-story",
+                     "  not picked, picked: storage-draw", "  round 2: 1 picks"):
+            self.assertIn(line, printed.splitlines())
+        for counted in ("archive, round 1: picked 1 of 3 stories; 0 picks on", "archive, round 2: picked 1 of 3 stories; 1 picks on",
+                        "production, round 1: picked 0 of 2 stories; 0", "production, round 2: picked 1 of 2 stories; 0"):
+            self.assertIn(counted, printed)
+
+    def test_the_cap_holds_over_all_the_rounds(self):
+        each = self.most_of_each()
+        one = price(ANSWER_MODEL, USAGE["input_tokens"], USAGE["output_tokens"])
+        code, printed, done = self.paid(picks(), most=str(max(each) + 3.5 * one), more=("--times", "5"))
+        self.assertEqual((code, done["state"]), (1, "stopped"))
+        self.assertIn(f"It stopped before {DAY} archive of round 2: ", printed)
+        self.assertLessEqual(done["spent"], done["most"])
 
     def test_a_value_counts_as_picked_by_its_own_id(self):
         save_value(self.archive, "NGHHUUS", "2026-06-15", 3.12, "2026-06-16T12:00:00+00:00")
         self.write_days([{"cutoff": DAY.isoformat(), "kinds": ["price_move"], "why": "A price.",
                           "items": [a_figure_entry()]}])
         listed, = [each["id"] for each in self.listing("production")["figures"]]
-        self.assertIn("production: picked 1 of 1 stories", self.paid(picks(listed))[1])
+        self.assertIn("production, round 1: picked 1 of 1 stories", self.paid(picks(listed))[1])
 
     def listing(self, kind):
         day, = [day for day in json.loads((self.days / "development.json").read_text())["days"]
@@ -146,7 +170,7 @@ class PickingTrialTest(unittest.TestCase):
 
     def test_its_call_is_the_one_a_real_night_makes(self):
         self.paid(picks())
-        [asked] = json.loads((self.result / "days" / str(DAY) / "archive/store/spend" / f"{DAY}.json").read_text())["steps"]
+        [asked] = json.loads((self.result / "round-1" / str(DAY) / "archive/store/spend" / f"{DAY}.json").read_text())["steps"]
         store = self.root / "night"
         spend, sent = money.NightSpend(store, str(DAY)), []
 
@@ -179,8 +203,8 @@ class PickingTrialTest(unittest.TestCase):
     def test_one_failed_call_does_not_end_the_trial(self):
         code, printed, done = self.paid("not JSON", picks("snapshot-1"))
         self.assertEqual((code, done["state"], len(self.provider.sent)), (0, "complete", 4))
-        self.assertIn("archive: picked 0 of 3 stories", printed)
-        self.assertIn(f"{DAY} archive: no answer (", printed)
+        self.assertIn("archive, round 1: picked 0 of 3 stories", printed)
+        self.assertIn("  round 1: no answer (", printed)
 
     def test_a_refused_key_or_another_model_stops_it_at_once(self):
         for answer, options, why in ((401, {}, "the OpenAI key was refused in picking"),
@@ -201,7 +225,7 @@ class PickingTrialTest(unittest.TestCase):
             draft = {"picking": {"accepted": [{"id": "pick-1", "rests_on": picked}]}} if picked else {"error": "lost"}
             (store / "drafts" / f"{listing['version']}.json").write_text(json.dumps(draft))
         printed = self.paid(picks("snapshot-1"), more=("--against", str(earlier)))[1]
-        self.assertIn("archive: picked 1 of 3 stories (1 in development-1); ", printed)
+        self.assertIn("archive, round 1: picked 1 of 3 stories (1 in development-1); ", printed)
         self.assertIn("  picked: storage-draw (before: not picked)", printed)
         self.assertIn("  not picked: outlets-story (before: picked)", printed)
         self.assertIn("  picked: storage-draw (before: no answer)", printed)
