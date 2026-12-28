@@ -16,7 +16,10 @@ failed, before generation and unchecked for a night stopped before writing or a 
     retrieval failure   a pick names it, but a quote a fact needs is in none of the passages shown to the research
     generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
-                        it), research claim, quote check, writing, sentence check or repair
+                        it), research claim, quote check, writing, sentence check or repair. A sentence that a check
+                        left out was last in what the check read: writing for the first check, repair for the one
+                        after it. One the finished item kept got past its check: sentence check, or repair if it was
+                        repaired
     unchecked           it was written into an item, and the night dropped that item without checking it, so it is
                         not the writer's doing: money ran out (checking's share of the cap), answer unreadable (the
                         checking model's answer could not be read), call failed (a check or repair call failed, for a
@@ -462,7 +465,8 @@ def last_step(fact, found, draft):
 def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     """The last step that still had it, from the claims of one pick's research: `first` when no draft claim held it,
     research claim when the quote check kept none, quote check when no written sentence rests on a kept claim or on
-    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair."""
+    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair. An item cut down
+    to its sentences that passed ("shortened") may keep one as written that the repair had left out."""
     named = kept | set(direct)
     written = []
     if found.get("counts") and named and (writing := needed(draft, "writing")) is not None:
@@ -481,8 +485,8 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     if any(named & set(s["rests_on"]) for s in versions.get("repaired", {}).get("sentences", [])):
         return "repair"
     first_version = versions.get("written")
-    if first_version and first_version["passed"] and any(named & set(s["rests_on"])
-                                                         for s in first_version["sentences"]):
+    passed = first_version["sentences"] if first_version and first_version["passed"] else checked.get("sentences", [])
+    if any(named & set(s["rests_on"]) for s in passed):
         return "sentence check"
     return "writing"
 

@@ -563,6 +563,19 @@ class CauseTests(unittest.TestCase):
         self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
         self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
 
+    def test_an_item_shortened_to_its_passing_sentences(self):
+        item = self.draft["checking"]["items"][0]
+        [stocks, record] = item["versions"][0]["sentences"]
+        item["versions"][0]["passed"] = False
+        # The repair left nothing to check, and the sentence that had passed as written was kept.
+        item.update(outcome="shortened", sentences=[stocks],
+                    versions=[item["versions"][0], {"version": "shortened", "passed": True, "sentences": [stocks]}])
+        self.assertEqual(self.cause(fact=0), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+        # Both were in the repaired item, and the check after it left the second out: the repair had it last.
+        item["versions"].insert(1, {"version": "repaired", "passed": False, "sentences": [stocks, record]})
+        self.assertEqual([self.cause(fact=fact) for fact in (0, 1)], [("generation failure", "repair")] * 2)
+
     # Unchecked: written, then dropped without being checked
 
     def drop_unchecked(self, **marks):
