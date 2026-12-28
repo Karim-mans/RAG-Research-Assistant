@@ -100,25 +100,34 @@ _QUARTER = re.compile(r"\b(first|second|third|fourth)[- ]quarters?\b|\bQ([1-4])\
 # A quarter, a half, a financial year or a season written short with its year, for any year: "3Q26", "Q3'26", "2026Q3",
 # "2H26", "FY26/27", "winter '26". An estimate's or a forecast's letter may follow the year ("3Q26E", "2027F").
 _YY, _ESTIMATE = r"((?:19|20)\d{2}|\d{2})", r"[EFef]?\b"
+# The periods that run from one year into the next, so may be written with both ("winter 26/27", "gas year 26-27").
+_TWO_YEARS = (r"[Ww]inter|[Ss]eason|(?:[Gg]as|[Ff]inancial|[Ff]iscal|[Tt]ax|[Mm]arketing|[Ss]torage|[Hh]eating|[Cc]ontract|"
+              r"[Dd]elivery|[Ww]ater) [Yy]ear")
+# What follows is no unit: "this winter 26-27 GW" is an amount.
+_NO_UNIT = rf"(?! ?(?:%|(?i:{_UNIT}|pp\b|points?\b|basis|tonnes?\b|mmbtu\b|therms?\b)|[$£€](?!\d))|[.,]\d)"
 _PERIODS = [(re.compile(pattern), whole) for pattern, whole in (
     (rf"\b([1-4][Qq]|[12]H)(?:[/-]| ?')?{_YY}{_ESTIMATE}", lambda m: f"{m[1][1].upper()}{m[1][0]} {_year(m[2])}"),
     (rf"\b([Qq][1-4]|H[12])(?:[/-]| ?'){_YY}{_ESTIMATE}", lambda m: f"{m[1].upper()} {_year(m[2])}"),
     (rf"\b([Qq][1-4]|H[12])((?:19|20)\d{{2}}){_ESTIMATE}", lambda m: f"{m[1].upper()} {m[2]}"),
     (rf"\b{_YY}([Qq][1-4]|H[12])\b", lambda m: f"{m[2].upper()} {_year(m[1])}"),
     (r"\b([12])H\b", r"H\1"),
-    (rf"\b([FC]Y)[ -]?'?{_YY}(?:[/-]{_YY})?{_ESTIMATE}", lambda m: f"{m[1]} {_years(m[2], m[3])}"),
-    (rf"({_MONTH.pattern}\.?|\b(?:{_NAMED})) '{_YY}\b(?![.,]\d|%)", lambda m: f"{m[1]} {_year(m[2])}"),
-    (rf"\b({_NAMED}) '?(\d{{2}})[/-](\d{{2}})\b(?![.,]\d|%)",
+    (rf"\b([FC]Y)[ -]?'?{_YY}(?:[/-]{_YY})?{_ESTIMATE}{_NO_UNIT}", lambda m: f"{m[1]} {_years(m[2], m[3])}"),
+    (rf"\b({_TWO_YEARS}) '?(\d{{2}})[/-](\d{{2}})\b{_NO_UNIT}",
      lambda m: f"{m[1]} {_years(m[2], m[3])}" if int(m[3]) == (int(m[2]) + 1) % 100 else m[0]),
+    (rf"({_MONTH.pattern}\.?|\b(?:{_NAMED})) '{_YY}\b(?![.,]\d|%)", lambda m: f"{m[1]} {_year(m[2])}"),
     (r"\b((?:19|20)\d{2})[EFe]\b", r"\1"))]
-# "Q3 26": the year, or a number of something ("in Q3 26 projects started").
-_MAYBE_YEAR = re.compile(r"\b[QH][1-4] +(\d{2})\b")
+# "Q3 26": the year, when what follows cannot be counted ("in Q3 26 projects started" is a number of projects).
+_MAYBE_YEAR = re.compile(r"\b[QH][1-4] +(\d{2})\b(?=\s*(?:$|[^\w\s%]|-?\d|[QH][1-4]\b|(?:and|or|but|to|than|from|through|until|is|was|"
+                         r"will|would|at|in|on|by|as|for|with|after|before|versus|vs|compared|while|when|which)\b))")
 # The months a statement may name for a part of the year the source gives. "H2" with no year is hydrogen.
 _PARTS = [(re.compile(pattern, re.I), months) for pattern, months in (
     (r"\bfirst half\b|\bH1\b", range(1, 7)), (r"\bsecond half\b|\bH2(?= (?:of )?(?:19|20)\d{2}\b)", range(7, 13)),
     (r"\bQ1\b", range(1, 4)), (r"\bQ2\b", range(4, 7)),
     (r"\bQ3\b", range(7, 10)), (r"\bQ4\b", range(10, 13)), (r"\bwinter\b", (10, 11, 12, 1, 2, 3)),
     (r"\bsummer\b", range(4, 10)))]
+# A half of a year, which a statement may name only when its source speaks of a month in it, as for a quarter.
+_HALF = re.compile(r"\b(?:(first)|second) half(?= (?:of )?(?:(?:19|20)\d{2}|(?:the|this|that|last|next) year)\b)|"
+                   r"\bH(?:(1)|2)(?= (?:of )?(?:19|20)\d{2}\b)", re.I)
 _FIRST_MONTHS = re.compile(r"\bfirst (\w+) months\b", re.I)
 _SEASONS = r"(?:year|winter|summer|spring|fall|autumn|heating season)"
 _YEAR_BEFORE = re.compile(rf"\b(?:last|previous|prior) {_SEASONS}|\byears? (?:ago|earlier|before)\b|\bthis winter", re.I)
@@ -412,6 +421,10 @@ def problems(statement, quotes, held, passed=()):
         last = 3 * int(match[2])
         if not any(held.has_month(month, None) for month in (last - 2, last - 1, last)):
             missing.append(f"Q{match[2]}")
+    for match in _HALF.finditer(text):
+        months = range(1, 7) if match[1] or match[2] else range(7, 13)
+        if not any(held.has_month(month, None) for month in months):
+            missing.append(match.group())
     for pattern in (_SPAN, _YEAR):
         for match in pattern.finditer(text):
             if not within(match.start(), read):

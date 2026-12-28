@@ -431,25 +431,34 @@ class AgentTests(unittest.TestCase):
 
     def test_a_statement_that_fails_again_is_left_out_with_no_third_try(self):
         again = dict(self.WRONG, statement="Working gas stocks increased by 6%.")
-        fixed = dict(self.SOUND, statement="Working gas stocks increased.")
-        both = [self.SOUND, self.WRONG, dict(self.WRONG, statement="Stocks increased by 7%.")]
-        for reply, kept, left_out in (
-                ([again], [], self.WRONG), ([dict(fixed, quote="invented quote")], [], self.WRONG), ([], [], self.WRONG),
-                ([again, fixed], ["Working gas stocks increased."], again)):
+        for reply in ([again], [dict(self.SOUND, statement="Working gas stocks increased.", quote="invented quote")], []):
             with self.subTest(reply=reply):
-                result = self.briefing_run(both if len(reply) > 1 else [self.SOUND, self.WRONG], reply)
+                result = self.briefing_run([self.SOUND, self.WRONG], reply)
                 self.assertEqual(self.invoke.call_count, 3)
-                self.assertEqual((result.outcome, self.statements(result)), ("cited_answer", ["Gas stocks increased.", *kept]))
-                self.assertEqual(result.left_out[0]["statement"], left_out["statement"])
+                self.assertEqual((result.outcome, self.statements(result)), ("cited_answer", ["Gas stocks increased."]))
+                self.assertEqual(result.left_out, result.sent_back)
                 self.assertNotRegex(result.actual_answer, r"\d%")
+
+    def test_a_statement_lost_beside_a_corrected_one_is_still_counted_as_left_out(self):
+        other = dict(self.WRONG, statement="Inventories rose by 7% over the week.")
+        fixed = dict(self.SOUND, statement="Working gas stocks increased.")
+        for lost in ([], [dict(other, statement="Inventories rose by 8% over the week.")],
+                     [dict(other, statement="Inventories rose over the week.", quote="invented quote")]):
+            with self.subTest(lost=lost):
+                result = self.briefing_run([self.SOUND, self.WRONG, other], [*lost, fixed])
+                self.assertEqual(self.statements(result), ["Gas stocks increased.", "Working gas stocks increased."])
+                self.assertEqual(result.left_out, [{"statement": other["statement"], "missing": ["7%"]}])
+                self.assertEqual(result.trace[-1], "Finish answer. Statements corrected: 1 of 2.")
 
     def test_a_correction_adds_no_statement_of_its_own(self):
         fixed = dict(self.SOUND, statement="Working gas stocks increased.")
-        extra = dict(self.SOUND, statement="Stocks increased.")
-        result = self.briefing_run([self.SOUND, self.WRONG], [fixed, extra])
-        self.assertEqual(self.statements(result), ["Gas stocks increased.", "Working gas stocks increased."])
-        result = self.briefing_run([self.SOUND, self.WRONG], [self.SOUND])  # one that was kept already
-        self.assertEqual(self.statements(result), ["Gas stocks increased."])
+        other = dict(self.WRONG, statement="Inventories rose by 7% over the week.")
+        for more in (dict(self.SOUND, statement="Stocks increased."), fixed, self.SOUND,  # a second one, the same, one kept
+                     dict(self.SOUND, statement="Exports reached Europe again.")):  # and one nothing was sent back about
+            with self.subTest(more["statement"]):
+                result = self.briefing_run([self.SOUND, self.WRONG, other], [fixed, more])
+                self.assertEqual(self.statements(result), ["Gas stocks increased.", "Working gas stocks increased."])
+                self.assertEqual([each["statement"] for each in result.left_out], [other["statement"]])
 
     def test_a_correction_the_provider_fails_keeps_the_statements_that_passed(self):
         failure = APIConnectionError(request=httpx.Request("POST", "https://example.com"))

@@ -558,6 +558,7 @@ class CauseTests(unittest.TestCase):
         self.asked("How did the crude outlook change?")
         self.runs = {"run-1": shown(self.TOLD)}
         self.assertEqual((self.found()["cause"], self.found()["step"]), ("generation failure", "shown to research"))
+        self.assertIn("a passage shown gives its figures, though not its quote", self.found()["detail"])
         for text in (self.TOLD.replace("0.3", "0.5"), self.TOLD.replace("2031", "2032"),
                      self.TOLD.replace("Crude output", "Exports").replace("barrels", "tonnes")):
             with self.subTest(text):

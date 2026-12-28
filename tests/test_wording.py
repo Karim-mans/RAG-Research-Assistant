@@ -152,9 +152,45 @@ class StatementTests(unittest.TestCase):
         self.passes("In Q3 26 projects started, up 5%.", "In the third quarter 26 projects started, up 5%", None)
         self.assertEqual(self.missing("In Q3 26 projects started, up 5%.", "In the third quarter 28 projects started, up 5%", None),
                          ["26"])
+        for things in ("projects started", "countries joined"):  # not the year, though the source gives 2026
+            self.assertEqual(self.missing(f"In Q3 26 {things}.", f"In Q3 2026, 31 {things}.", None), ["26"])
         self.assertEqual(self.missing("In Q3 26 GW was added.", "24 GW was added in the third quarter of 2026", None), ["26 GW"])
+        self.passes("In FY 26 GW was added.", "In fiscal year 2030, 26 GW was added.", None)
         self.assertEqual(self.missing("It met on June 28-29.", "It met on June 26-27.", None), ["June 28-29"])
         self.passes("H2 demand rises 5%.", "Hydrogen demand rises 5%.", None)
+
+    def test_a_range_after_fall_year_or_a_season_is_an_amount(self):
+        units = ("cents", "percent", "GW", "Bcf", "TWh", "million barrels", "basis points", "points", "€/MWh", "%")
+        for low in (10, 14, 25, 48, 77):
+            for unit in units:
+                for words in ("Prices fall", "Exports this year", "Output this winter", "Exports this season"):
+                    with self.subTest(low=low, unit=unit, words=words):
+                        space = "" if unit == "%" else " "
+                        statement = f"{words} {low}-{low + 1}{space}{unit}."
+                        self.passes(statement, f"{words} by {low} to {low + 1}{space}{unit}.", None, day="1990-01-10")
+                        # The source also gives the two years the digits could be taken for.
+                        other = f"{words} by 60 to 61{space}{unit} in {1900 + low + 100 * (low < 70)}-{low + 1}."
+                        self.assertTrue(self.missing(statement, other, None, day="1990-01-10"))
+
+    def test_a_period_that_runs_into_the_next_year_may_be_written_with_both(self):
+        for named in ("winter", "gas year", "financial year", "heating season"):
+            for written in ("26/27", "26-27", "'26/27"):
+                with self.subTest(named=named, written=written):
+                    self.passes(f"Prices rise 5% in the {named} {written}.", f"Prices rise 5% in the {named} 2026-27.", None)
+                    self.assertTrue(self.missing(f"Prices rise 5% in the {named} {written}.",
+                                                 f"Prices rise 5% in the {named} 2029-30.", None))
+
+    def test_a_half_of_a_year_must_be_one_its_source_speaks_of(self):
+        for year in (2003, 2028, 2041):
+            for n, word, other, months in ((1, "first", 2, "January to June"), (2, "second", 1, "July to December")):
+                for statement in (f"Output grew 5% in the {word} half of {year}.", f"Output grew 5% in {n}H{year % 100:02d}."):
+                    with self.subTest(statement):
+                        for source in (f"{n}H{year % 100:02d}", f"the {word} half of {year}", f"{months} {year}", f"Q{2 * n} {year}"):
+                            self.passes(statement, f"Output grew 5% in {source}.", None)
+                        # Published in that other half, since a source's own date is one it gives.
+                        self.assertEqual(len(self.missing(statement, f"Output grew 5% in {other}H{year % 100:02d}.", None,
+                                                          day=f"1990-{6 * other - 2:02d}-10")), 1)
+        self.passes("The first half of the match was quiet.", "It was quiet.", None)
 
     def test_cents_and_percentage_points_are_read_as_sources_shorten_them(self):
         self.passes("The average bid was 5.05 cents/kWh.", "the previous round (5.05 ct/kWh)", "5.05 ct/kWh")

@@ -43,9 +43,10 @@ cannot show here; a document archived but missing from the passages or the list 
 
 A fact is told in other words by a passage of the entry's own document that is on the entry's topic and gives every
 figure, unit and date of the fact, as research's own check reads them (`tells`), and by a claim that gives those of all
-the entry's facts, since one figure alone may be another story's. A fact without a figure can be known only by its
-quote, and its detail says so. When research's check left out the statement that told a fact, the detail says what its
-sources did not give.
+the entry's facts, since one figure alone may be another story's. That check sees neither direction nor subject, so the
+detail says when a fact was found by its figures alone, for a reader to look. A fact without a figure can be known only
+by its quote, and its detail says so. When research's check left out the statement that told a fact, the detail says
+what its sources did not give.
 
 An entry may name EIA values as its evidence (`figures`), instead of or beside a document. Each named value has a path
 of its own, tried in the same order:
@@ -267,8 +268,9 @@ def document_path(entry, facts, records):
     try:
         listed = present(entry, records)
         researched = selected(listed, records)
-        retrieved(entry, facts, listed, researched, records)
-        generated(facts, researched, records)
+        by_quote = retrieved(entry, facts, listed, researched, records)
+        generated(facts, researched, records, "its quotes were shown" if by_quote else
+                  "a passage shown gives its figures, though not its quote")
     except Proved as proved:
         return proved.found
     raise AssertionError("every path above ends in a cause")
@@ -431,13 +433,14 @@ def is_shown(quote, texts):
 
 
 def retrieved(entry, facts, listed, researched, records):
-    """The retrieval failure that a fact was shown to no research, or the selection failure that none asked for it."""
+    """Whether every fact was shown by its quote, and not only by its figures; or the retrieval failure that one was shown
+    to no research, or the selection failure that none asked for the story."""
     passages = shown_passages(researched, records)
     texts, own = [each["text"] for _, each in passages], [each for document, each in passages if document in listed]
-    unshown = [each for each in facts if not all(is_shown(quote, texts) for quote in each["quotes"])
-               and not any(tells(passage, each["topic"], each["fact"]) for passage in own)]
+    unquoted = [each for each in facts if not all(is_shown(quote, texts) for quote in each["quotes"])]
+    unshown = [each for each in unquoted if not any(tells(passage, each["topic"], each["fact"]) for passage in own)]
     if not unshown:
-        return
+        return not unquoted
     names = {each["id"]: each.get("development") or "" for each in records.draft["picking"]["accepted"]}
     asked = [f"{names.get(found['pick'], '')} {found.get('question') or ''}".strip() for found in researched]
     # Every fact of the story must be unshown: one told in part was found without being asked for.
@@ -611,11 +614,11 @@ def lost(step, pick, records, lead):
     raise Proved("generation failure", step, f"{lead}; the last step that still had it: {step}{stop}")
 
 
-def generated(facts, researched, records):
-    """The generation failure (or unchecked item), naming the furthest step any of the facts reached."""
+def generated(facts, researched, records, lead):
+    """The generation failure (or unchecked item), naming the furthest step any of the facts reached. `lead` says how
+    they were shown."""
     step, pick = max(((last_step(fact, found, records.draft), found["pick"]) for fact in facts for found in researched),
                      key=lambda each: late_step(each[0]))
-    lead = "it was shown"
     if step == "research claim" and (missing := figure_check(facts, researched, pick, records)):
         lead += f"; the figure check left out the statement that told it, whose sources do not give {', '.join(missing)}"
     lost(step, pick, records, lead)
