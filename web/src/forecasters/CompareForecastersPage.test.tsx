@@ -144,6 +144,16 @@ test("each publisher is credited", async () => {
   for (const { credit } of NOTICES) expect(credits).toHaveTextContent(credit!);
 });
 
+test("a credit ends in one full stop, whether or not its own text has one", async () => {
+  const credited = NOTICES.map((n) => n.id === "WB_BRENT" ? { ...n, credit: "Licensed under CC BY 3.0 IGO." } : n);
+  render(<CompareForecastersPage load={withNotices(credited)} />);
+  await chart();
+  const credits = screen.getByRole("region", { name: "Where the figures come from" });
+  expect(credits).toHaveTextContent("Licensed under CC BY 3.0 IGO. Its newest edition");
+  expect(credits).toHaveTextContent("Credit for EIA Brent forecast. Its newest edition");
+  expect(credits).not.toHaveTextContent("..");
+});
+
 test("a forecaster taken off the site is named as not shown, and the others stay", async () => {
   // Publishing leaves a series that may not be shown out of the file.
   const file = structuredClone(sample);
