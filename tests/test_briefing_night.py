@@ -535,6 +535,20 @@ class PickedFromTest(unittest.TestCase):
                       "Never pick one to fill a place", "none on a day without news"):
             self.assertIn(words, told)
 
+    def test_the_call_is_told_when_a_passing_mention_is_news_and_that_a_direct_report_is_however_short(self):
+        model = Model(picks())
+        picking.pick(listing(), {}, model)
+        told = model.calls[0]["instructions"]
+        rule = """A passing mention of a general event, such as weather, a conflict or politics, is news only when the material shown
+itself ties it to an energy or economic development. Do not work out such an effect yourself. A direct report of an
+energy project, policy, support scheme, market move, outage or economic decision stays news however short it is, in a
+roundup too. This does not change how an official release with neither a summary nor opening words is judged."""
+        paragraphs = told.split("\n\n")
+        self.assertIn(rule, paragraphs)
+        self.assertTrue(paragraphs[paragraphs.index(rule) - 1].startswith("However new the document, these are not news"))
+        self.assertIn("One with neither a summary nor opening words is judged by what that kind of release always reports.",
+                      " ".join(told.split()))
+
 
 class PickRulesTest(unittest.TestCase):
     def accepted(self, *chosen, listed=None):
