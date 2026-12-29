@@ -135,6 +135,7 @@ def coverage_lines(run):
         f"{facts['of']} ({facts['missing']} missing; {facts['wrong']} stated wrongly, counted under factual "
         f"accuracy); confirmed {facts['by_level']['confirmed']['covered']} of {facts['by_level']['confirmed']['of']}, "
         f"estimated {facts['by_level']['estimated']['covered']} of {facts['by_level']['estimated']['of']}.",
+        *told_lines(run, "covered"), *unread_lines(run),
         "- Why required entries and facts were missed or wrong: " + ", ".join(
             f"{CAUSE_LABELS.get(cause, cause)} {run['causes'][cause]}" for cause in CAUSES) + "."]
     lines += [f"  - {step}: {count}" for step, count in run["cause_steps"].items()]
@@ -150,6 +151,38 @@ def coverage_lines(run):
         "model's answer could not be read, or a call failed): this is not the writer's fault, and they are not "
         "counted as generation failures.")
     return lines
+
+
+def told_lines(run, verdict):
+    """Each fact with this verdict and the briefing's words behind it. (Older scores did not keep them.)"""
+    return [f"  - {fact_named(each)}: {verdict}, " + (words(each["excerpts"]) or (
+                "and no words that state it were found in an item the judge named"))
+            for each in run.get("facts_told", []) if each["verdict"] == verdict]
+
+
+def unread_lines(run):
+    """Each fact whose verdict could not be read, with why; the credits that failed only on their words counted."""
+    if "facts_unreadable" not in run:  # older scores
+        return []
+    found = run["facts_unreadable"]
+    return [f"- Required facts without a verdict that could be read: {sum(each['facts'] for each in found)}, of them "
+            f"credits that failed only on the words given for them: {sum(each['excerpts_failed'] for each in found)}."
+            ] + [f"  - {fact_named(each)}: {one_line(each['why'])}" for each in found]
+
+
+def fact_named(each):
+    named = f"{each['day']} {each['entry']}"
+    return f"{named}, all {each['facts']} facts" if each["fact"] is None else (
+        f"{named} fact {each['fact']} ({one_line(each['text'])})")
+
+
+def words(excerpts):
+    """"in the words "..."", or nothing when there are none."""
+    return "in the words " + ", ".join(f'"{one_line(each)}"' for each in excerpts) if excerpts else ""
+
+
+def one_line(text):
+    return " ".join(str(text).split())
 
 
 def pass_mark_line(own):
@@ -185,6 +218,7 @@ def accuracy_lines(run):
              + f"; source errors among them (the briefing repeated a source that was wrong): "
              f"{len(wrong['source_errors'])}; facts the judge's answer could not be read for, so any error there is "
              f"not counted: {run['facts'].get('unreadable', 0)}.",
+             *told_lines(run, "wrong"),
              f"- Corrections and source errors graded fail: {len(wrong['outcomes_failed'])}"
              + listed(wrong["outcomes_failed"]) + "; the judge's answer unreadable: "
              + f"{sum(each['grade'] == 'unreadable' for each in run['outcomes'])}."]
@@ -203,7 +237,20 @@ def fidelity_lines(run):
                 f"; wrong facts the judge did not compare with their source {len(unknown)}{listed(unknown)}"
                 if (unknown := fidelity.get("facts_source_unknown")) else "") + "."] + (
         ["- What could not be read of the judge's checks, so any error there is not counted: "
-         + "; ".join(run["items_unreadable"]) + "."] if run.get("items_unreadable") else [])
+         + "; ".join(run["items_unreadable"]) + "."] if run.get("items_unreadable") else []) + quiet_lines(run)
+
+
+def quiet_lines(run):
+    """The unsupported statements of quiet days, which no score counts. (Older scores did not keep them.)"""
+    if not (quiet := run.get("quiet_statements")):
+        return []
+    lines = [f"- Unsupported statements on days without news (listed for a person to read, not counted in the score): "
+             f"{len(quiet['unsupported'])}."]
+    lines += [f"  - {each['day']}: {one_line(each['statement'])}" for each in quiet["unsupported"]]
+    if quiet["unreadable"]:
+        lines.append("  - The judge's check of these days could not be read, so any such statement there is not "
+                     "listed: " + "; ".join(map(one_line, quiet["unreadable"])) + ".")
+    return lines
 
 
 def leakage_lines(run, production):
@@ -266,9 +313,11 @@ def unchecked_counts(steps):
 
 
 def outcome_line(outcome):
+    behind = words(outcome.get("excerpts")) or (one_line(outcome["why"]) if outcome["judged"] == "unreadable" else "")
     return (f"  - {outcome['day']} {outcome['kind']} on {outcome['entry']}: {outcome['grade']} (the briefing matches "
             f"response {outcome['response']}, graded {outcome['judged']}"
-            + ("; the later correction was in a model's input" if outcome["later_correction_in_input"] else "") + ")")
+            + ("; the later correction was in a model's input" if outcome["later_correction_in_input"] else "") + ")"
+            + (f": {behind}" if behind else ""))
 
 
 def day_share(found):

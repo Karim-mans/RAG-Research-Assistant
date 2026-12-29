@@ -25,6 +25,7 @@ from tests.test_briefing_scoring import NIGHTLY_IN_TESTS, REQUEST, an_entry
 
 ITEMS = [{"number": 1, "sentences": ["Stocks fell."], "claims": [], "figures": []},
          {"number": 2, "sentences": ["Prices rose."], "claims": [], "figures": []}]
+FINISHED = [{"number": 1, "text": "Stocks fell."}, {"number": 2, "text": "Prices rose."}]
 
 
 class Answering:
@@ -44,6 +45,9 @@ class Answering:
     def outcome(self, items, listed):
         return self.answer("outcome")
 
+    def source(self, item, fact, words):
+        return self.answer(fact)
+
     def answer(self, asked):
         self.asked.append(asked)
         answer = self.answers.pop(0)
@@ -52,8 +56,8 @@ class Answering:
         return answer
 
 
-def verdict(name, *items):
-    return {"verdict": name, "items": list(items), "why": "said"}
+def verdict(name, *items, words=("Stocks fell",)):
+    return {"verdict": name, "items": list(items), "excerpts": list(words), "why": "said"}
 
 
 class KeptAnswersTests(unittest.TestCase):
@@ -70,7 +74,7 @@ class KeptAnswersTests(unittest.TestCase):
         return call(kept.KeptJudge(judge, self.folder)), judge.asked
 
     def facts(self, *answers, **options):
-        return self.asked(lambda judge: judge.facts(ITEMS, self.entry), *answers, **options)
+        return self.asked(lambda judge: judge.facts(FINISHED, self.entry), *answers, **options)
 
     def items(self, *answers):
         return self.asked(lambda judge: judge.items(ITEMS), *answers)
@@ -92,6 +96,18 @@ class KeptAnswersTests(unittest.TestCase):
         answer, asked = self.facts()
         self.assertEqual(([each["verdict"] for each in answer["facts"]], asked), (["missing", "covered", "wrong"], []))
         self.assertEqual(kept.asked_again(self.folder), 1)
+
+    def test_a_credit_whose_words_are_not_in_its_item_is_asked_again_alone(self):
+        unfound = verdict("covered", 1, words=["Stocks rose"])
+        wrong = verdict("wrong", 1, words=["Stocks rose"])  # an error whatever its words, so never asked again
+        self.facts({"facts": [verdict("covered", 1), unfound, wrong]})
+        elsewhere = {"facts": [verdict("covered", 1, words=["Prices rose"])]}  # it is in item 2, which it does not name
+        self.assertEqual(self.facts(elsewhere)[1], [["Fact 2."]])
+        answer, asked = self.facts({"facts": [verdict("covered", 2, words=["Prices rose"])]})
+        self.assertEqual(asked, [["Fact 2."]])
+        self.assertEqual([each["verdict"] for each in judging.checked_facts(answer, self.entry, FINISHED)],
+                         ["covered", "covered", "wrong"])
+        self.assertEqual(self.facts()[1], [])
 
     def test_an_unreadable_answer_is_asked_for_whole_and_another_one_takes_nothing_from_a_partial_one(self):
         self.facts({"unreadable": "not JSON"})
@@ -122,10 +138,26 @@ class KeptAnswersTests(unittest.TestCase):
         listed = {"entry": "draw", "what": "x", "outcomes": [{"grade": "pass"}, {"grade": "fail"}]}
 
         def outcome(*answers):
-            return self.asked(lambda judge: judge.outcome(ITEMS, listed), *answers)
-        outcome({"response": 7})
-        self.assertEqual(outcome({"response": 1}), ({"response": 1}, ["outcome"]))
-        self.assertEqual(outcome(), ({"response": 1}, []))
+            return self.asked(lambda judge: judge.outcome(FINISHED, listed), *answers)
+        outcome({"unreadable": "cut off"})
+        self.assertEqual(outcome({"response": 7})[1], ["outcome"])
+        failed, unfounded = {"response": 1, "excerpts": ["Prices rose"]}, {"response": 1, "excerpts": ["Prices fell"]}
+        self.assertEqual(outcome(unfounded), (unfounded, ["outcome"]))
+        self.assertEqual(outcome(failed), (failed, ["outcome"]))  # a fail without words of an item is asked again
+        self.assertEqual(outcome(), (failed, []))
+
+    def test_a_source_answer_is_kept_for_its_item_fact_and_words_and_asked_for_again_only_when_unreadable(self):
+        item = {"number": 1, "text": "Stocks fell.", "claims": [], "figures": []}
+
+        def source(*answers, fact="Fact 1.", words=("Stocks fell",), **changed):
+            return self.asked(lambda judge: judge.source({**item, **changed}, fact, list(words)), *answers)
+        source({"as_in_source": "perhaps"})
+        self.assertEqual(source({"as_in_source": False}), ({"as_in_source": False}, ["Fact 1."]))
+        self.assertEqual(source(), ({"as_in_source": False}, []))
+        self.assertEqual(source({"as_in_source": True}, fact="Fact 2.")[1], ["Fact 2."])
+        self.assertEqual(source({"as_in_source": True}, text="Stocks rose.")[1], ["Fact 1."])
+        self.assertEqual(source({"as_in_source": True}, words=())[1], ["Fact 1."])
+        self.assertEqual(kept.asked_again(self.folder), 1)
 
     def test_another_judge_other_instructions_or_a_changed_entry_are_asked_anew(self):
         whole = {"facts": [verdict("missing")] * 3}
@@ -142,12 +174,13 @@ class FinalTestTests(unittest.TestCase):
     """The held-out part run twice, stopped partway, and completed."""
 
     Runner = scoring_tests.RunnerTests
-    write_days, models, score, approve_judge = Runner.write_days, Runner.models, Runner.score, Runner.approve_judge
+    write_days, models, score = Runner.write_days, Runner.models, Runner.score
+    approve_scoring = Runner.approve_scoring
     failing_models = scoring_tests.ProviderFailureTests.failing_models
 
     def setUp(self):
         self.Runner.setUp(self)
-        self.approve_judge()
+        self.approve_scoring()
         later = {**self.news, "cutoff": "2026-06-17", "items": [
             {**an_entry(document_id="eia_news:2", quotes=("Minor.",)), "id": "minor"}]}
         self.write_days([self.news], held_out=[self.news, later])
@@ -266,7 +299,8 @@ class FinalTestTests(unittest.TestCase):
     def test_a_pass_that_ended_with_unreadable_verdicts_is_completed_by_asking_for_those_alone(self):
         class Halting(ScriptedJudge):
             def facts(self, items, entry):
-                return {"facts": [{"verdict": "covered", "items": [1], "why": ""}, {}][:len(entry["facts"])]}
+                read = {"verdict": "covered", "items": [1], "excerpts": ["80 billion"]}
+                return {"facts": [read, {}][:len(entry["facts"])]}
         first = self.final(judge=Halting())
         self.assertEqual(self.recorded(first)[0], 0)
         with unittest.mock.patch("evals.briefing.run.brief_day") as made:
@@ -357,7 +391,8 @@ class ChangedVersionTests(unittest.TestCase):
         def reply(request):
             body = json.loads(request.content)
             answered.reported = versions.pop(0) if len(versions) > 1 else versions[0]
-            answered.answers = ['{"facts": [{"verdict": "covered", "items": [1]}, {"verdict": "missing"}]}'
+            answered.answers = ['{"facts": [{"verdict": "covered", "items": [1], "excerpts": ["80 billion"]}, '
+                                '{"verdict": "missing"}]}'
                                 if '"entry"' in json.dumps(body["input"]).replace("\\", "") else
                                 '{"items": [{"item": 1, "repeats": null}]}']
             return answered(request)
