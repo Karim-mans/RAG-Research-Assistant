@@ -14,20 +14,27 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from api.dashboard import PASSWORD_HEADER
-from scripts.briefing import money, published, publishing, trials
+from scripts.briefing import money, night, published, publishing, trials
 from api.mcp import Refused, archive_reading
 from scripts.deploy import briefing_ready, bundle
 from scripts.daily import report
 from scripts.deploy.cli import main
 from scripts.retrieval.keyword import search_bm25
 from tests import test_daily_run
-from tests.test_briefing_night import failing_models, fake_models
+from tests.test_briefing_night import Model, failing_models, fake_models, items, repair
 from tests.test_briefing_pages import GUESSES
 from tests.test_briefing_what_is_new import Nights, article
 
 PASSWORD = "test-dashboard-password"
 SENTENCE = b"PRIVATE DRAFT SENTENCE"
 NEVER = "1999-01-01"
+
+
+def dropping_models(index, withheld, spend):
+    """fake_models whose writer adds an item no claim supports, which its repair does not mend."""
+    models, false = fake_models(index, withheld, spend), "Henry Hub prices fell by 5%."
+    return night.Models(models.name, models.pick, Model(items(("pick-1", [(false, ["claim-1-1"])]))), models.research,
+                        models.check, Model(repair(false)))
 
 
 class TrialsTest(Nights):
@@ -84,6 +91,17 @@ class TrialsTest(Nights):
         for root in (self.paths.bundle_root, self.paths.public):
             self.assertFalse([path for path in Path(root).rglob("*") if b"Too vague" in _bytes(path)])
 
+    def test_a_night_whose_check_dropped_an_item_shows_what_it_said_and_why(self):
+        """The draft is the one the night itself saved, so what it saves and what the dashboard reads agree."""
+        self.night(13)
+        record = self.run_night(dropping_models)
+        [shown] = [each for each in self.dashboard(self.api(PASSWORD))["trials"] if each["night"] == record["version"]]
+        self.assertEqual(shown["state"], "all_dropped")
+        [dropped] = shown["dropped"]
+        self.assertEqual((dropped["stage"], dropped["what"], dropped["sentences"]),
+                         ("checking", "pick-1", ["Henry Hub prices fell by 5%."]))
+        self.assertIn("5%", dropped["reason"])
+
     def test_a_mark_needs_a_yes_or_no_a_reason_and_a_night_that_had_a_trial(self):
         self.night(13)
         record = self.run_night(fake_models)
@@ -95,9 +113,9 @@ class TrialsTest(Nights):
         reply = client.post(f"/api/dashboard/briefings/{record['version']}/mark", content=b"[1]",
                             headers={PASSWORD_HEADER: PASSWORD})
         self.assertEqual(reply.status_code, 422)
-        for night in ("daily-19990101T033000Z", "..%2Fnights%2Fx", "nights"):
-            with self.subTest(night=night):
-                self.assertEqual(self.mark(client, night, good=True, reason="Fine.").status_code, 404)
+        for made_up in ("daily-19990101T033000Z", "..%2Fnights%2Fx", "nights"):
+            with self.subTest(night=made_up):
+                self.assertEqual(self.mark(client, made_up, good=True, reason="Fine.").status_code, 404)
         self.assertFalse((self.store() / "marks").exists())
 
     def test_without_the_password_a_trial_answers_exactly_as_a_night_that_never_existed(self):
@@ -498,7 +516,7 @@ class TrialsOfTheStoreTest(unittest.TestCase):
                               {"pick": "pick-6", "counts": False, "error": "RuntimeError: down"}],
                  "writing": {"rejected": [{"item": 2, "pick": "pick-1", "reason": "names no claim"}]},
                  "checking": {"dropped": [{"pick": "pick-1", "reason": "the quote does not say it",
-                                           "sentences": [{"text": "Prices fell.", "rests_on": ["claim-1-1"]}]}]}}
+                                           "sentences": ["Prices fell."]}]}}
         self.assertEqual([(each["stage"], each["what"], each["reason"]) for each in trials.dropped(draft)], [
             ("picking", "pick-4", "names nothing new tonight"), ("picking", "pick-2", "shares doc-1 with pick-1"),
             ("research", "pick-3", "over the cap"), ("research", "pick-5", "no cited answer (refused)"),

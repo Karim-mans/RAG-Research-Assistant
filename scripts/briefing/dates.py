@@ -6,6 +6,9 @@ when a source was published. A word that places a thing by tonight ("today", "th
 stands for the days it means on the night the briefing is for, and one of the support's dates must fall in them; the
 support's own such words are read by when its sources were published, so what a source of November calls "this month" is
 "last month" in December. "Latest" needs such a word in the support, or something new tonight.
+
+The day a source was published may be given as that, though no claim states it ("EIA reported on 10 February"):
+publishers.py says when.
 """
 
 from dataclasses import dataclass
@@ -93,12 +96,34 @@ def month_year_problem(stated, support):
 
 
 @dataclass(frozen=True)
+class Source:
+    """A source as the code check reads it: the day it was published, who published it and the name of the publication
+    if it has one ("STEO"), as wording.py writes both, and for the later record of a meeting (minutes) the day that
+    meeting ended."""
+    published: date | None = None
+    publisher: str | None = None
+    publication: str | None = None
+    meeting: date | None = None
+
+
+@dataclass(frozen=True)
 class Tonight:
-    """When a sentence is read and what it rests on: the night's day, the days its sources were published, and whether
-    any of it is new tonight."""
+    """When a sentence is read and what it rests on: the night's day, its sources, whether any of it is new tonight,
+    and each claim or figure as (the publishers and publications of its sources, its text)."""
     day: date | None = None
-    published: tuple[date, ...] = ()
+    sources: tuple[Source, ...] = ()
     new: bool = False
+    rests_on: tuple[tuple[frozenset[str], str], ...] = ()
+
+    @property
+    def published(self):
+        """The days its sources were published, in order."""
+        return sorted({source.published for source in self.sources if source.published})
+
+    @property
+    def behind_all(self):
+        """The publishers and publications that every claim and figure has a source from."""
+        return frozenset.intersection(*(names for names, _ in self.rests_on)) if self.rests_on else frozenset()
 
 
 def nearest_year(month, day, published):

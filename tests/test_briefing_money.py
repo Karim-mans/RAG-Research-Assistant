@@ -166,13 +166,17 @@ class MoneyTest(unittest.TestCase):
         self.assertLessEqual(self.total(), money.CAP)
 
     def test_a_night_whose_research_all_failed_fails_and_one_that_lost_a_question_still_drafts(self):
+        waits = self.enterContext(patch.object(money, "sleep"))
+
         class Outage(Researcher):
             def __call__(self, question, **options):
                 if len(self.asked) >= self.answers:
-                    raise openai.APIConnectionError(request=httpx.Request("POST", "https://example.org"))
+                    for reserved, _ in self.metered:
+                        self.spend.reserve("gpt-6-luna", reserved)
+                    raise lost()
                 return super().__call__(question, **options)
         two = picks(["snapshot-41"], ["snapshot-42"])
-        down, half = Outage(), Outage()
+        down, half = Outage(metered=[(0.005, 0.005)]), Outage()
         down.answers, half.answers = 0, 1
         with self.assertRaises(night.BriefingFailed) as raised:
             self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())
@@ -180,14 +184,14 @@ class MoneyTest(unittest.TestCase):
         for pick in ("pick-1", "pick-2"):
             self.assertIn(f"research for {pick} failed: APIConnectionError", str(raised.exception))
         self.assertEqual((self.draft()["state"], self.draft()["failed_in"]), ("failed", "research"))
-        self.assertEqual(self.write.calls, [])
-        # Run again, the outage goes on and the money for these questions is gone: capped, as money alone is in the way.
-        self.assertEqual(self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())["state"], "capped")
-        with self.assertRaises(night.BriefingFailed) as raised:  # five picks: two fail, the money leaves out three
-            self.run_night(Model(picks(*([each] for each in FIVE))), Model(five_items(5)), down,
-                           listed={**five_documents(), "version": "daily-five", "day": "2026-12-02"})
-        self.assertIn("research for pick-2 failed", str(raised.exception))
+        self.assertEqual((self.write.calls, waits.call_count), ([], 2))  # three tries of the first, one of the second
+        down.spend = None  # the next run's own
+        with self.assertRaises(night.BriefingFailed) as raised:  # run again, the outage goes on until the money is gone
+            self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())
+        self.assertIn("research for pick-1 failed", str(raised.exception))
         self.assertIn("could pass the briefing's $0.1 cap", str(raised.exception))
+        # Capped, as money alone is in the way.
+        self.assertEqual(self.run_night(Model(two), Model(five_items(1)), down, listed=five_documents())["state"], "capped")
         detail = self.run_night(Model(two), Model(five_items(1)), half,
                                 listed={**five_documents(), "version": "daily-half", "day": "2026-12-01"})
         self.assertEqual((detail["state"], len(detail["problems"])), ("drafted", 1))
@@ -409,6 +413,118 @@ class MoneyTest(unittest.TestCase):
         path.write_text(json.dumps({"format": money.FORMAT, "night": night, "cap": cap, "steps": steps}))
 
 
+REQUEST = httpx.Request("POST", "https://example.org")
+
+
+def lost():
+    return openai.APIConnectionError(request=REQUEST)
+
+
+def refused(status):
+    kinds = {400: openai.BadRequestError, 429: openai.RateLimitError, 503: openai.InternalServerError}
+    return kinds[status]("no", response=httpx.Response(status, request=REQUEST), body=None)
+
+
+class Failing:
+    """A fake model that raises each of `errors` in turn, then answers as `model` does."""
+
+    def __init__(self, model, *errors):
+        self.model, self.errors, self.tries = model, list(errors), 0
+
+    def __call__(self, *args, **options):
+        self.tries += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.model(*args, **options)
+
+
+class TriedAgainTest(unittest.TestCase):
+    """A call the provider fails is tried again (money.NightSpend.tried), each try paid for as a step of its own."""
+    setUp = MoneyTest.setUp
+    run_night, draft, record, prefill = MoneyTest.run_night, MoneyTest.draft, MoneyTest.record, MoneyTest.prefill
+
+    def paying(self, stage="writing", most_tokens=4000):
+        """(the waits before each new try, `ask(call)`: that call made as a paid call of the stage)."""
+        waits = self.enterContext(patch.object(money, "sleep"))
+        self.spend = money.NightSpend(self.store, DAY.isoformat())
+
+        def ask(call, text="the input"):
+            return self.spend.paid_call(stage, call, model="gpt-6-luna", max_output_tokens=most_tokens,
+                                        usable=json.loads)("Do this.", text)
+        return waits, ask
+
+    def waited(self, waits):
+        return [call.args[0] for call in waits.call_args_list]
+
+    def test_a_call_the_provider_fails_is_tried_again_and_every_try_is_paid_for(self):
+        for errors in ([lost()], [openai.APITimeoutError(REQUEST), refused(429)], [refused(503)]):
+            with self.subTest(errors=errors):
+                shutil.rmtree(self.store, ignore_errors=True)
+                waits, ask = self.paying()
+                self.assertEqual(ask(Failing(Model("{}"), *errors)), "{}")
+                self.assertEqual(self.waited(waits), [5, 30][:len(errors)])
+                steps = self.spend.steps
+                self.assertEqual(len(steps), len(errors) + 1)
+                self.assertEqual({step["cost"] for step in steps}, {steps[0]["most"]})  # a failed one keeps its most
+                self.assertEqual(["bought" in step for step in steps], [False] * len(errors) + [True])
+
+    def test_a_call_that_keeps_failing_ends_with_the_providers_error_and_later_calls_get_one_try(self):
+        waits, ask = self.paying()
+        down = Failing(None, *(lost() for _ in range(5)))
+        with self.assertRaises(openai.APIConnectionError):
+            ask(down)
+        self.assertEqual((down.tries, self.waited(waits)), (3, [5, 30]))
+        with self.assertRaises(openai.APIConnectionError):
+            ask(down, "another input")
+        self.assertEqual((down.tries, self.waited(waits)), (4, [5, 30]))
+
+    def test_a_try_the_share_cannot_hold_is_not_made_and_the_providers_error_stands(self):
+        waits, ask = self.paying("picking", most_tokens=10_000)  # over half of picking's share for one call
+        down = Failing(None, lost(), lost())
+        with self.assertRaises(openai.APIConnectionError):
+            ask(down)
+        self.assertEqual((down.tries, self.waited(waits), len(self.spend.steps)), (1, [], 1))
+
+    def test_a_refusal_by_the_cap_and_any_error_of_our_own_are_never_tried_again(self):
+        waits, ask = self.paying("checking")
+        capped = lost()
+        capped.__cause__ = CapReached("the step's plan could be passed")
+        for error in (capped, refused(400), ValueError("not JSON"), CapReached("no room")):
+            with self.subTest(error=error):
+                call = Failing(None, error)
+                with self.assertRaises(type(error)):
+                    ask(call)
+                self.assertEqual((call.tries, self.waited(waits)), (1, []))
+        self.assertEqual(ask(Failing(Model("{}"), lost())), "{}")  # nor does one count as an outage
+
+    def test_a_night_that_loses_a_connection_in_every_stage_still_drafts(self):
+        waits = self.enterContext(patch.object(money, "sleep"))
+        pick, write = Failing(Model(picks(["snapshot-41"])), lost()), Failing(Model(five_items(1)), lost())
+        researcher = Researcher(metered=[(0.01, 0.005)])
+        asked = Failing(researcher, lost())
+        asked.spend = None
+        check = Failing(Checker(**{"80 Bcf.": "the claim says by 80 Bcf"}), lost())
+        fix = Failing(Model(repair("Storage fell by 80 Bcf in the week.")), lost())
+        researcher.spend = self.spend = money.NightSpend(self.store, DAY.isoformat())
+        self.listed = listing()
+        detail = night.make_briefing(self.listed, archive=self.archive, store=self.store, day=DAY, index=self.index,
+                                     spend=self.spend, models=night.Models("fake", pick, write, asked, check, fix))
+        self.assertEqual((detail["state"], detail["items"], detail["problems"]), ("drafted", 1, []))
+        self.assertEqual(self.waited(waits), [5] * 5)
+        self.assertEqual([step["stage"] for step in self.record()["steps"]],
+                         ["picking"] * 2 + ["research"] * 2 + ["writing"] * 2 + ["checking"] * 5)
+        self.assertLessEqual(self.spend.spent(), money.CAP)
+
+    def test_an_outage_costs_a_night_the_tries_of_one_call_and_one_of_each_later_one(self):
+        waits = self.enterContext(patch.object(money, "sleep"))
+        check = Failing(None, *(lost() for _ in range(9)))
+        with self.assertRaises(night.BriefingFailed) as failed:
+            self.run_night(Model(picks(["snapshot-41"], ["snapshot-42"])), Model(five_items(2)), Researcher(),
+                           listed=five_documents(), check=check)
+        self.assertEqual((check.tries, self.waited(waits)), (4, [5, 30]))
+        self.assertIn("APIConnectionError", str(failed.exception))
+
+
 class MeteredClientTest(unittest.TestCase):
     """The night's model calls through the metered client real models use (explanations.metered_client), answered by
     a mock transport: each step's plan must cover what the client reserves for the request it sends."""
@@ -549,11 +665,73 @@ class BriefingRerankerTest(unittest.TestCase):
     def test_reported_tokens_leave_room_for_a_third_question(self):
         self.assertEqual((self.questions(), self.questions(input_tokens=12_000)), (2, 3))
 
-    def test_a_failed_search_is_not_retried_and_keeps_its_candidates_in_their_order(self):
-        ranked, step = self.search(503)
-        self.assertEqual(len(self.requests), 1)  # the site's own reranker would have sent three
-        self.assertEqual(ranked, (["a", "b"], None))  # the search still shows passages; the question goes on
+    def replies(self, *statuses):
+        """A client answering each request with the next of `statuses` (an exception is raised), and then with 200."""
+        def reply(request):
+            self.requests.append(request)
+            status = statuses[len(self.requests) - 1] if len(self.requests) <= len(statuses) else 200
+            if isinstance(status, Exception):
+                raise status
+            return httpx.Response(status, json={"id": "r", "results": [
+                {"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}],
+                "meta": {"billed_units": {"input_tokens": 12_000}}} if status == 200 else {"message": "unavailable"})
+        return cohere.ClientV2(api_key="offline", httpx_client=httpx.Client(transport=httpx.MockTransport(reply)))
+
+    def searches(self, *statuses, times=1, most=money.QUESTION_MOST):
+        """What `times` searches of one question ranked, against these replies, with the step and the waits."""
+        self.requests.clear()
+        rerank = money.briefing_reranker(self.spend, client=self.replies(*statuses))
+        with patch.object(money, "sleep") as slept, \
+                self.spend.step("research", f"k{len(self.spend.steps)}", most, "pick-1") as step:
+            ranked = [rerank(f"storage {n}", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)[0]
+                      for n in range(times)]
+        return ranked, step, [each.args[0] for each in slept.call_args_list]
+
+    def test_a_rerank_cohere_failed_is_sent_once_more_and_each_request_is_paid_for(self):
+        for failure in (httpx.ReadTimeout("The read operation timed out"), httpx.ConnectError("lost"), 503, 500):
+            with self.subTest(failure):
+                self.spend = money.NightSpend(Path(tempfile.mkdtemp(dir=self.store)), "2026-12-14")
+                ranked, step, waits = self.searches(failure)
+                self.assertEqual((ranked, len(self.requests), waits), ([["b", "a"]], 2, [money.WAITS[0]]))
+                self.assertEqual(self.requests[0].content, self.requests[1].content)
+                self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search() + 0.0006)
+
+    def test_a_rerank_that_fails_twice_keeps_its_candidates_in_their_order_and_the_night_retries_no_other(self):
+        ranked, step, waits = self.searches(503, 503, 503, 200, 503, times=4)
+        # Two tries, then one each: the site's own reranker would have sent three for the first alone.
+        self.assertEqual(ranked, [["a", "b"], ["a", "b"], ["b", "a"], ["a", "b"]])
+        self.assertEqual((len(self.requests), waits), (5, [money.WAITS[0]]))
+        self.assertAlmostEqual(step["metered"][RERANK_MODEL], 4 * usd_per_search() + 0.0006)
+
+    def test_a_rerank_cohere_did_not_fail_is_not_sent_again(self):
+        for status in (400, 422, 429):
+            with self.subTest(status):
+                ranked, _, waits = self.searches(status)
+                self.assertEqual((ranked, len(self.requests), waits), ([["a", "b"]], 1, []))
+
+    def test_a_second_try_the_plan_cannot_hold_costs_the_search_its_ranking_and_not_the_night(self):
+        ranked, step, _ = self.searches(503, most=1.5 * usd_per_search())
+        self.assertEqual((ranked, len(self.requests)), ([["a", "b"]], 1))
         self.assertAlmostEqual(step["metered"][RERANK_MODEL], usd_per_search())
+        with self.assertRaises(CapReached):  # a first try that does not fit still stops the question
+            self.searches(most=0.5 * usd_per_search())
+
+    def test_a_price_setting_that_cannot_be_read_stops_the_search_unsent(self):
+        with patch.dict("os.environ", {"RAG_RERANK_USD_PER_SEARCH": "free"}), \
+                self.assertRaisesRegex(ValueError, "RAG_RERANK_USD_PER_SEARCH"):
+            self.searches()
+        self.assertEqual(self.requests, [])
+
+    def test_a_question_whose_every_rerank_is_sent_twice_fits_its_plan_beside_the_dearest_models(self):
+        """The dearest saved investigation reserved $0.0247 at its peak, its reranks at one unit each (QUESTION_MOST)."""
+        rerank = money.briefing_reranker(self.spend, client=self.replies(*[503, 200] * 5))
+        with patch.object(money, "sleep"), \
+                self.spend.step("research", "k", money.QUESTION_MOST, "pick-1") as step:
+            self.spend.reserve("gpt-6-luna", 0.0247 - 5 * usd_per_search())
+            ranked = [rerank("storage", {"a": "Storage fell.", "b": "Storage fell by 80 Bcf."}, top_n=2)[0]
+                      for _ in range(5)]
+        self.assertEqual((ranked, len(self.requests)), ([["b", "a"]] * 5, 10))
+        self.assertLessEqual(sum(step["metered"].values()), money.QUESTION_MOST)
 
     def test_five_searches_with_no_units_fit_one_questions_plan(self):
         rerank = money.briefing_reranker(self.spend, client=self.client(200))

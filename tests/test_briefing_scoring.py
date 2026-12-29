@@ -83,6 +83,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(listing["levels"], {"snapshot-1": "confirmed"})
         self.assertEqual((listing["state"], listing["cutoff"]), ("listed", "2026-06-16T23:59:59+00:00"))
 
+    def test_an_official_document_opens_as_the_copy_of_the_day_does_and_an_outlets_as_it_did(self):
+        then, later = (f"Gas storage in the region rose by {n} Bcf in the week to the first of May." for n in (10, 12))
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", then])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-16", "2026-06-20T08:00:00+00:00", [later])
+        save_copy(self.archive, 3, "clew", "clew:a", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", "Fees fell."])
+        for snapshot, document in ((1, "eia_news:1"), (3, "clew:a")):
+            add_passages(self.corpus, snapshot, document, ["Text."])
+        self.assertEqual({entry["id"]: entry["opening"] for entry in self.listing()["documents"]},
+                         {"snapshot-1": then, "snapshot-3": "Note Fees fell."})
+
     def test_material_of_another_source_unknown_or_unsearchable_is_left_out_with_its_rule(self):
         save_copy(self.archive, 1, "clew", "clew:a", "2026-06-16", "2026-11-19T08:00:00+00:00", ["A."])
         save_copy(self.archive, 2, "eia_news", "eia_news:2", "2026-06-16", "2026-11-19T08:00:00+00:00", ["B."],
@@ -242,7 +252,7 @@ class ReplayTests(unittest.TestCase):
         for snapshot, document, source in ((1, "eia_news:1", "eia_news"), (2, "clew:a", "clew")):
             add_passages(self.corpus, snapshot, document, ["Text."], source=source)
         by_id = {each["id"]: each for each in self.listing()["documents"]}
-        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.OUTLET_FIELDS)}, {
+        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.MORE_FIELDS)}, {
             "publisher": "Clean Energy Wire", "reporting": "relayed", "opening": "Reuters Demand for power peaked.",
             "reports_on": "snapshot-1"})
         self.assertNotIn("reporting", by_id["snapshot-1"])
@@ -509,6 +519,25 @@ class CauseTests(unittest.TestCase):
         self.draft["writing"]["items"][0]["sentences"] = []
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
+    def test_a_claim_gives_a_quote_it_overlaps_by_at_least_half_of_it(self):
+        """Quotes of a practice night: research started later than the reference does and ran on further."""
+        needed = ("reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved, "
+                  "resulting in production shut-ins of about 1.3 million barrels per day of crude oil")
+        ran_on = f"{needed.removeprefix('reports that ')} and 1.1 billion cubic feet per day of natural gas."
+        treaty = "agreed in its treaty to continue the energy transition without major adjustments"
+        for quote, of, given in ((needed, needed, True), (ran_on, needed, True), (needed, ran_on, True),
+                                 ("of about 1.3 million barrels per day of crude oil.", needed, True),
+                                 (f"{needed}, and more", needed, True),
+                                 ("continue the energy transition without major adjustments, and stick to its targets",
+                                  treaty, True),
+                                 ("prices averaged $4.20 in 2026", "output will rise to 13.8 million barrels per day in 2026",
+                                  False),
+                                 (ran_on.replace("1.3", "1.8"), needed, False),
+                                 ("major adjustments are not planned for now", treaty, False),  # two words of twelve
+                                 ("", needed, False), ("Prices rose.", needed, False)):
+            with self.subTest(quote=quote, of=of):
+                self.assertEqual(causes.gives(quote, of), given)
+
     def test_a_kept_claim_the_night_stopped_before_writing_names_the_stop(self):
         self.draft = {**self.draft, "state": "capped", "capped_in": "writing", "capped": "no money left",
                       "writing": None, "checking": None}
@@ -533,6 +562,19 @@ class CauseTests(unittest.TestCase):
             {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]})
         self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
         self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+
+    def test_an_item_shortened_to_its_passing_sentences(self):
+        item = self.draft["checking"]["items"][0]
+        [stocks, record] = item["versions"][0]["sentences"]
+        item["versions"][0]["passed"] = False
+        # The repair left nothing to check, and the sentence that had passed as written was kept.
+        item.update(outcome="shortened", sentences=[stocks],
+                    versions=[item["versions"][0], {"version": "shortened", "passed": True, "sentences": [stocks]}])
+        self.assertEqual(self.cause(fact=0), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+        # Both were in the repaired item, and the check after it left the second out: the repair had it last.
+        item["versions"].insert(1, {"version": "repaired", "passed": False, "sentences": [stocks, record]})
+        self.assertEqual([self.cause(fact=fact) for fact in (0, 1)], [("generation failure", "repair")] * 2)
 
     # Unchecked: written, then dropped without being checked
 
@@ -615,6 +657,9 @@ class CauseTests(unittest.TestCase):
     def test_a_night_the_provider_stopped_in_writing_lost_its_researched_stories_to_the_provider(self):
         self.draft.update(state="failed", failed_in="writing", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
+        ran_on = claim(1, f"{QUOTE.partition(' ')[2]} Prices rose after it.")  # a stretch neither of which holds the other
+        self.draft["research"][0].update(claims=[ran_on], draft_claims=[ran_on])
         self.assertEqual(self.cause(), ("provider failure", "writing"))
         self.draft["error"] = "ValueError: the writer's answer was not JSON"  # not the provider's
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
@@ -1367,6 +1412,8 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
     def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
             if day.isoformat() != "2026-06-17":
@@ -1810,6 +1857,8 @@ class ProviderFailureTests(unittest.TestCase):
                                          RunnerTests.scores)
 
     def failing_models(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -1875,6 +1924,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
     def failing_research(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -2709,6 +2760,7 @@ class RerankWatchTests(unittest.TestCase):
 
     def setUp(self):
         self.spend = money.NightSpend(Path(self.enterContext(tempfile.TemporaryDirectory())), "2026-06-16")
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # a rerank Cohere failed is sent again
         self.sent = []
 
     def watching(self, *replies):
@@ -2733,6 +2785,53 @@ class RerankWatchTests(unittest.TestCase):
         self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (3, 2))
         self.assertEqual(self.watch.counts["errors"][0], "Cohere returned an incomplete or invalid ranking")
         self.assertEqual(self.watch.refused, [])
+
+    def test_a_search_whose_second_try_ranks_did_not_fail(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        self.watching((503, None), (200, both), (503, None), (200, both), (200, both))
+        self.assertEqual([self.rerank(), self.rerank(), self.rerank()], [["b", "a"]] * 3)
+        self.assertEqual(len(self.sent), 5)
+        self.assertEqual(self.watch.counts, {"searches": 3, "failed": 0, "errors": []})
+
+    def test_a_search_whose_second_try_fails_too_failed_once_with_the_error_of_that_try(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        for last, error in (((503, None), "ServiceUnavailableError"), ((200, both[:1]), "Cohere returned an incomplete")):
+            with self.subTest(error):
+                self.sent = []
+                self.watching((500, None), last, (200, both))
+                self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+                self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
+                self.assertEqual(len(self.watch.counts["errors"]), 1)
+                self.assertTrue(self.watch.counts["errors"][0].startswith(error), self.watch.counts["errors"])
+
+    def test_a_second_try_takes_back_its_own_failure_alone(self):
+        """Also through the call that reads the gateway's cost header, which makes a new watch each time."""
+        def answers(*replies):
+            replies = iter(replies)
+
+            def rerank(**request):
+                if isinstance(reply := next(replies), Exception):
+                    raise reply
+                return reply
+            return SimpleNamespace(rerank=rerank)
+        ranked = SimpleNamespace(data=SimpleNamespace(results=[SimpleNamespace(index=0)]))
+        lost = [httpx.ReadTimeout(f"lost {n}") for n in range(6)]
+        real = answers(lost[0], lost[1], lost[2], ranked, lost[3], lost[4], lost[5], ranked)
+        watch = paid.RerankWatch(lambda: SimpleNamespace(with_raw_response=real))
+        for query in ("one", "one", "two", "two", "three", "three", "four", "four"):
+            try:
+                watch.with_raw_response.rerank(query=query, documents=["A"], top_n=1)
+            except httpx.ReadTimeout:
+                pass
+        self.assertEqual(watch.counts, {"searches": 4, "failed": 2,
+                                        "errors": ["ReadTimeout: lost 1", "ReadTimeout: lost 4"]})
+
+    def test_a_search_never_tried_again_stays_failed_and_the_next_is_its_own(self):
+        with unittest.mock.patch.object(money, "cohere_failed", return_value=False):  # the night sends it once
+            both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+            self.watching((503, None), (200, both))
+            self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+        self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
 
     def test_a_refused_key_stops_the_question_and_sends_no_later_rerank(self):
         self.watching((401, None))

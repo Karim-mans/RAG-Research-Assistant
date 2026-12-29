@@ -16,7 +16,10 @@ failed, before generation and unchecked for a night stopped before writing or a 
     retrieval failure   a pick names it, but a quote a fact needs is in none of the passages shown to the research
     generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
-                        it), research claim, quote check, writing, sentence check or repair
+                        it), research claim, quote check, writing, sentence check or repair. A sentence that a check
+                        left out was last in what the check read: writing for the first check, repair for the one
+                        after it. One the finished item kept got past its check: sentence check, or repair if it was
+                        repaired
     unchecked           it was written into an item, and the night dropped that item without checking it, so it is
                         not the writer's doing: money ran out (checking's share of the cap), answer unreadable (the
                         checking model's answer could not be read), call failed (a check or repair call failed, for a
@@ -32,8 +35,9 @@ failed, before generation and unchecked for a night stopped before writing or a 
                         another document the reference does not list as equal evidence
 
 No cause is a default: each is given only with the record that proves it. Quotes are matched as the quote check matches
-them (citations.compared_quote, comparable and contains). A test on past days collects nothing again, so a publisher's
-page a collector failed to read cannot show here; a document archived but missing from the passages or the list can.
+them (citations.compared_quote, comparable and contains), and a claim's quote also by what it shares with the
+reference's (`gives`). A test on past days collects nothing again, so a publisher's page a collector failed to read
+cannot show here; a document archived but missing from the passages or the list can.
 
 An entry may name EIA values as its evidence (`figures`), instead of or beside a document. Each named value has a path
 of its own, tried in the same order:
@@ -397,10 +401,22 @@ def retrieved(facts, researched, records):
                      f"a quote of {'; '.join(unshown)} is in none of the {len(texts)} passages shown to the research")
 
 
-def same_quote(one, other):
-    """True when either quote holds the other, compared as the quote check compares quotes."""
-    one, other = compared_quote(one), compared_quote(other)
-    return bool(one and other) and (contains(comparable(one), other) or contains(comparable(other), one))
+def words_of(quote):
+    return [word.rstrip(".,;:!") for word in quote.split()]
+
+
+def gives(quote, needed):
+    """Whether a claim's quote gives the reference's: one holds the other, or one ends with the words the other starts
+    with and these are at least half of the reference's (research often starts later than it does and runs on further).
+    Compared as the quote check compares quotes."""
+    quote, needed = compared_quote(quote), compared_quote(needed)
+    if not quote or not needed:
+        return False
+    if contains(comparable(quote), needed) or contains(comparable(needed), quote):
+        return True
+    ours, theirs = words_of(quote), words_of(needed)
+    return any(ours[-n:] == theirs[:n] or ours[:n] == theirs[-n:]
+               for n in range((len(theirs) + 1) // 2, min(len(ours), len(theirs))))
 
 
 def quotes_of(claim):
@@ -408,7 +424,7 @@ def quotes_of(claim):
 
 
 def has_fact(claim, fact):
-    return any(isinstance(quote, str) and same_quote(quote, needed)
+    return any(isinstance(quote, str) and gives(quote, needed)
                for quote in quotes_of(claim) for needed in fact["quotes"])
 
 
@@ -449,7 +465,8 @@ def last_step(fact, found, draft):
 def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     """The last step that still had it, from the claims of one pick's research: `first` when no draft claim held it,
     research claim when the quote check kept none, quote check when no written sentence rests on a kept claim or on
-    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair."""
+    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair. An item cut down
+    to its sentences that passed ("shortened") may keep one as written that the repair had left out."""
     named = kept | set(direct)
     written = []
     if found.get("counts") and named and (writing := needed(draft, "writing")) is not None:
@@ -468,8 +485,8 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     if any(named & set(s["rests_on"]) for s in versions.get("repaired", {}).get("sentences", [])):
         return "repair"
     first_version = versions.get("written")
-    if first_version and first_version["passed"] and any(named & set(s["rests_on"])
-                                                         for s in first_version["sentences"]):
+    passed = first_version["sentences"] if first_version and first_version["passed"] else checked.get("sentences", [])
+    if any(named & set(s["rests_on"]) for s in passed):
         return "sentence check"
     return "writing"
 

@@ -42,8 +42,6 @@ import sqlite3
 from threading import Lock
 from time import sleep
 
-import openai
-
 from scripts.briefing import money, screening
 from scripts.daily.checkout import archive_lock, lock_path, writer_lock
 from scripts.daily.spend import CapReached, price
@@ -72,11 +70,11 @@ JUDGE_MAX_REQUEST_BYTES = 48_000
 # How long a judge call may wait for its answer, instead of the OpenAI client's ten minutes: a reply is sent whole, and
 # 8,000 tokens take about 230 seconds at 35 tokens a second, slower than the answer model has been seen to write.
 JUDGE_TIMEOUT_SECONDS = 240
-# The waits, in seconds, before a judge call the provider failed (a timeout, a lost connection, overload, a server
-# error) is tried again: its night is already paid for, and one failed call would end the whole pass. Each try is
-# reserved like any call, and one that failed keeps its reservation, so the judge can still never pass its share.
+# The waits, in seconds, before a judge call the provider failed (money.PASSING: a timeout, a lost connection,
+# overload, a server error) is tried again: its night is already paid for, and one failed call would end the whole
+# pass. Each try is reserved like any call, and one that failed keeps its reservation, so the judge can still never
+# pass its share.
 JUDGE_WAITS = (5, 30)
-PASSING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)  # a timeout is the first
 JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
 
@@ -278,7 +276,7 @@ class ModelJudge:
                     raise PassStopped(str(capped)) from error
                 if refused := key_refused(error, f"the judge's {call} call"):
                     raise KeyRefused(f"{refused}; nothing more was called") from error
-                if wait is None or not isinstance(error, PASSING):
+                if wait is None or not isinstance(error, money.PASSING):
                     raise PassStopped(f"the judge's {call} call failed{f' {tries} times' if tries > 1 else ''}: "
                                       f"{type(error).__name__}: {error}") from error
             sleep(wait)
@@ -321,17 +319,26 @@ class RerankWatch:
     month, so counts once per month) and those whose reranking failed. The night's reranker (money.briefing_reranker)
     keeps the fused order when a rerank fails, which is right for a real night, but a pass with a wrong key, a rate
     limit or an outage would then look normal and its weaker results be blamed on the briefing; the counts go beside
-    the run's figures and can stop the pass (run.reranking_stop). A refused key goes into `refused`, which run_day
-    shares with the night's other models, so nothing more is sent to anyone. `make()` gives the real client, at the
-    first search, as the night makes it."""
+    the run's figures and can stop the pass (run.reranking_stop). The night sends a rerank Cohere failed once more: the
+    same request right after such a failure is that search's second try, not another search, and the search counts as
+    failed only if this one fails too. `lost` holds the request a second try may follow. A refused key goes into
+    `refused`, which run_day shares with the night's other models, so nothing more is sent to anyone. `make()` gives
+    the real client, at the first search, as the night makes it."""
 
-    def __init__(self, make=None, counts=None, refused=None):
+    def __init__(self, make=None, counts=None, refused=None, lost=None):
         self.make, self.client = make or (lambda: cohere_client()), None  # looked up at the first search
         self.counts = counts if counts is not None else {"searches": 0, "failed": 0, "errors": []}
         self.refused = refused if refused is not None else []
+        self.lost = lost if lost is not None else []
 
     def rerank(self, **request):
-        self.counts["searches"] += 1
+        second = self.lost == [request]
+        self.lost.clear()
+        if second:  # the first try's failure is taken back, and counted again if this one fails too
+            self.counts["failed"] -= 1
+            del self.counts["errors"][self.counts["failed"]:]
+        else:
+            self.counts["searches"] += 1
         if self.refused:
             self.failed(self.refused[0])
             raise CohereKeyRefused(self.refused[0])
@@ -342,6 +349,8 @@ class RerankWatch:
             if why := key_refused(error, "reranking"):
                 self.refused.append(why)
                 raise CohereKeyRefused(why) from error
+            if not second and money.cohere_failed(error):
+                self.lost.append(request)
             raise
         if not complete(response, request):  # the night's reranker will refuse it and keep the fused order
             self.failed("Cohere returned an incomplete or invalid ranking")
@@ -360,7 +369,7 @@ class RerankWatch:
     @property
     def with_raw_response(self):
         """The same counts, for the call that reads the gateway's cost header (rerank.rerank_passages)."""
-        return RerankWatch(lambda: self.real().with_raw_response, self.counts, self.refused)
+        return RerankWatch(lambda: self.real().with_raw_response, self.counts, self.refused, self.lost)
 
 
 def complete(response, request):
