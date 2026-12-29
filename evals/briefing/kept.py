@@ -64,17 +64,17 @@ class KeptJudge:
 
     def outcome(self, items, listed):
         def unread(answer):
-            judging.checked_outcome(answer, listed)  # one verdict: BadVerdict, or nothing is left
+            judging.checked_outcome(answer, listed, items)  # one verdict: BadVerdict, or nothing is left
             return []
         return self.answered("outcome", listed["entry"], (items, listed), lambda: self.judge.outcome(items, listed),
                              unread, None)
 
-    def source(self, item, fact):
+    def source(self, item, fact, words):
         def unread(answer):
             judging.checked_source(answer)  # one answer: BadVerdict, or nothing is left
             return []
-        return self.answered("source", f"item {item['number']}", (item, fact), lambda: self.judge.source(item, fact),
-                             unread, None)
+        return self.answered("source", f"item {item['number']}", (item, fact, words),
+                             lambda: self.judge.source(item, fact, words), unread, None)
 
     def answered(self, call, about, asked, ask, unread, completed):
         """The kept answer to this call, asked for now when there is none, asked again when it could not be read, and

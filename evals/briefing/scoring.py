@@ -43,12 +43,15 @@ RULES = {
                "covered and not all (a wrong fact beside them keeps them their credit), wrong when none is covered "
                "and any is stated wrongly, and missed when none is covered or wrong. It appears (counts for recall) "
                "when complete or partial. Facts covered counts every covered fact, in partial entries too.",
-    "judge_answers": "The judge's answers are read part by part. A wrong fact counts as wrong even when the judge named "
-                     "no item for it or did not say whether its source was wrong (then it is neither a source error "
-                     "nor a fidelity error, and is listed apart), and a finding on an item counts in whatever form it "
-                     "is written. A covered fact counts only when its whole answer can be read. A fact without a "
-                     "readable verdict is left out of the facts and counted beside the factual errors; an entry with "
-                     "none covered and such a fact is left out of recall. Every answer is saved whole.",
+    "judge_answers": "The judge's answers are read part by part. A wrong fact counts as wrong even when the judge "
+                     "named no item for it or did not say whether its source was wrong (then it is neither a source "
+                     "error nor a fidelity error, and is listed apart), and a finding on an item counts in whatever "
+                     "form it is written. A covered fact counts only when its whole answer can be read and code finds "
+                     "every excerpt the judge copied for it in the finished text of an item it named (quotation "
+                     "marks, dashes and spaces read alike). A response to a correction or source error graded fail or "
+                     "leak needs such an excerpt too, or it counts as unreadable. A fact without a readable verdict "
+                     "is left out of the facts and counted beside the factual errors; an entry with none covered and "
+                     "such a fact is left out of recall. Every answer is saved whole.",
     "optional": "Optional entries are not graded: they neither earn nor cost anything.",
     "availability": "An entry whose evidence was unknown at the cutoff is not evaluable, never a pass. That includes "
                     "a document whose own text says it was edited after the day or gives no day for the edit, also "
@@ -193,6 +196,38 @@ def wrong_facts(rows, as_in_source=None):
             if each["verdict"] == "wrong" and each["as_in_source"] in wanted]
 
 
+def facts_told(rows):
+    """Each credited or wrong fact with the briefing's words the judge gave for it, found in an item it named."""
+    return [{"day": row["day"], "entry": row["id"], "fact": number, "text": each.get("fact"),
+             "verdict": each["verdict"], "excerpts": each.get("excerpts", [])}
+            for row in rows for number, each in enumerate(row["facts"] or [], 1)
+            if each["verdict"] in ("covered", "wrong")]
+
+
+def facts_unreadable(rows):
+    """Each fact whose verdict could not be read, with why, and whether it is a credit that failed only on its words
+    (`excerpts_failed`). An entry whose whole answer could not be read is one row for its `facts`, with no `fact`."""
+    found = []
+    for row in rows:
+        about = {"day": row["day"], "entry": row["id"]}
+        if row["status"] == "unreadable" and row["facts"] is None:
+            found.append({**about, "fact": None, "facts": unread_facts(row), "text": None,
+                          "why": row.get("judge_unreadable"), "excerpts_failed": False})
+        found += [{**about, "fact": number, "facts": 1, "text": each.get("fact"), "why": each.get("unread"),
+                   "excerpts_failed": each.get("excerpts_failed", False)}
+                  for number, each in enumerate(row["facts"] or [], 1) if each["verdict"] == "unreadable"]
+    return found
+
+
+def quiet_statements(quiet):
+    """What the judge found unsupported in the items of quiet days, and which of those days' checks could not be read:
+    listed for a person to read, and counted in no other figure."""
+    return {"unsupported": [{"day": result["day"], "statement": statement} for result in quiet
+                            for each in result["items"] for statement in each["unsupported"]],
+            "unreadable": [f"{result['day']}: {result['items_unreadable']}" for result in quiet
+                           if result.get("items_unreadable")]}
+
+
 def day_average(rows, group):
     """The average of the days' own recalls, over the days that have the group; None when no day has it."""
     found = [recall([row for row in rows if row["day"] == day], group)["share"] for day in dict.fromkeys(
@@ -246,6 +281,9 @@ def run_scores(kind, results):
                                                       if row["level"] == level for v in judged_facts(row)),
                                        "of": sum(len(judged_facts(row)) for row in evaluable if row["level"] == level)}
                                for level in ("confirmed", "estimated")}},
+        # For a person to read: the words behind each credit and error, and why a verdict could not be read.
+        "facts_told": facts_told(rows), "facts_unreadable": facts_unreadable(rows),
+        "quiet_statements": quiet_statements([result for result in results if result["quiet_test"]]),
         # What research's own figure check did to the statements it drafted (scripts/rag_assistant/research_agent).
         "statements": {part: sum(result.get("statements", {}).get(part, 0) for result in results)
                        for part in ("sent_back", "left_out")},

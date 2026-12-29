@@ -180,7 +180,7 @@ class ScriptedJudge:
     """A fake judge. A fact is covered by an item whose text holds all its quotes, wrong where an item's text holds its
     scripted wrong wording, and as in its source when that wording is also in the item's own quotes or figures; an
     item's statements holding a scripted phrase are unsupported or wrong figures; a correction or source error is
-    matched by a scripted phrase. Nothing here is a model."""
+    matched by a scripted phrase. The quotes, wording or phrase found are its excerpts. Nothing here is a model."""
 
     name = "scripted fake judge"
 
@@ -197,7 +197,9 @@ class ScriptedJudge:
             wrong = [item["number"] for item in items
                      if fact["fact"] in self.wrong and self.wrong[fact["fact"]] in item["text"]]
             verdict = "wrong" if wrong else "covered" if covered else "missing"
-            verdicts.append({"verdict": verdict, "items": wrong or covered, "why": "scripted"})
+            words = {"wrong": [self.wrong.get(fact["fact"])], "missing": [],
+                     "covered": [compared_quote(quote) for quote in fact["quotes"]]}[verdict]
+            verdicts.append({"verdict": verdict, "items": wrong or covered, "excerpts": words, "why": "scripted"})
         return {"facts": verdicts}
 
     def items(self, items):
@@ -210,10 +212,11 @@ class ScriptedJudge:
 
     def outcome(self, items, listed):
         text = " ".join(item["text"] for item in items)
-        chosen = next((index for phrase, index in self.outcomes.get(listed["entry"], []) if phrase in text), None)
-        return {"response": chosen, "why": "scripted"}
+        phrase, chosen = next((each for each in self.outcomes.get(listed["entry"], []) if each[0] in text),
+                              (None, None))
+        return {"response": chosen, "excerpts": [phrase] if phrase else [], "why": "scripted"}
 
-    def source(self, item, fact):
+    def source(self, item, fact, words):
         rests_on = [quote for claim in item["claims"] for quote in claim["quotes"]] + [json.dumps(item["figures"])]
         return {"as_in_source": any(self.wrong[fact] in each for each in rests_on), "why": "scripted"}
 

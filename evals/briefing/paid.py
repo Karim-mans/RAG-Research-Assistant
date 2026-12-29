@@ -244,8 +244,8 @@ class ModelJudge:
     def outcome(self, items, listed):
         return self.ask("outcome", {"items": items, "listed": listed})
 
-    def source(self, item, fact):
-        return self.ask("source", {"item": item, "fact": fact})
+    def source(self, item, fact, words):
+        return self.ask("source", {"item": item, "fact": fact, **({"words": words} if words else {})})
 
     def ask(self, call, payload):
         # Screened as everything the briefing sends a model is: personal data redacted, and an input holding text that
