@@ -12,11 +12,16 @@ failed, before generation and unchecked for a night stopped before writing or a 
                         searchable passages or from the day's list (the first place it is missing is named)
     selection failure   it was on the list, and no pick that went on to research names it: held back before the
                         picking call, not picked, a pick code rejected, or the money ran out before its question or
-                        during it
-    retrieval failure   a pick names it, but a quote a fact needs is in none of the passages shown to the research
-    generation failure  the quotes were shown, but the finished briefing leaves the fact out or states it wrongly;
+                        during it. Or picks name its document, but none asked about its topic (not asked for): one
+                        document can hold several stories, and nothing shown to the research told this one
+    retrieval failure   a pick names it, but the fact was not shown to the research: none of the passages holds its
+                        quote, and none tells it in other words (below)
+    generation failure  it was shown, but the finished briefing leaves the fact out or states it wrongly;
                         the last step that still had it is named: shown to research (no claim was drafted from
-                        it), research claim, quote check, writing, sentence check or repair
+                        it), research claim, quote check, writing, sentence check or repair. A sentence that a check
+                        left out was last in what the check read: writing for the first check, repair for the one
+                        after it. One the finished item kept got past its check: sentence check, or repair if it was
+                        repaired
     unchecked           it was written into an item, and the night dropped that item without checking it, so it is
                         not the writer's doing: money ran out (checking's share of the cap), answer unreadable (the
                         checking model's answer could not be read), call failed (a check or repair call failed, for a
@@ -32,8 +37,16 @@ failed, before generation and unchecked for a night stopped before writing or a 
                         another document the reference does not list as equal evidence
 
 No cause is a default: each is given only with the record that proves it. Quotes are matched as the quote check matches
-them (citations.compared_quote, comparable and contains). A test on past days collects nothing again, so a publisher's
-page a collector failed to read cannot show here; a document archived but missing from the passages or the list can.
+them (citations.compared_quote, comparable and contains), and a claim's quote also by what it shares with the
+reference's (`gives`). A test on past days collects nothing again, so a publisher's page a collector failed to read
+cannot show here; a document archived but missing from the passages or the list can.
+
+A fact is told in other words by a passage of the entry's own document that is on the entry's topic and gives every
+figure, unit and date of the fact, as research's own check reads them (`tells`), and by a claim that gives those of all
+the entry's facts, since one figure alone may be another story's. That check sees neither direction nor subject, so the
+detail says when a fact was found by its figures alone, for a reader to look. A fact without a figure can be known only
+by its quote, and its detail says so. When research's check left out the statement that told a fact, the detail says
+what its sources did not give.
 
 An entry may name EIA values as its evidence (`figures`), instead of or beside a document. Each named value has a path
 of its own, tried in the same order:
@@ -79,6 +92,7 @@ import openai
 from scripts.briefing.screening import UnreadableAnswer
 from scripts.ingestion.availability import document_at
 from scripts.rag_assistant.research_agent.utils.citations import comparable, compared_quote, contains, quoted
+from scripts.rag_assistant.research_agent.utils.wording import numbers_of, problems, support, written_out
 
 from .replay import KIND_RULES, LIMITATIONS, UNBUILT_KINDS, feed_named, value_seen
 
@@ -93,11 +107,20 @@ UNCHECKED_STEPS = (*UNCHECKED.values(), "cause not known")
 # The steps of each cause, in the order a story gets through them: how far a path reached.
 STEPS = {"coverage gap": ("publisher", "kind"),
          "collection failure": ("archive", "searchable passages", "list"),
-         "selection failure": ("screened out before picking", "not picked", "code rejected the pick", "money ran out"),
+         "selection failure": ("screened out before picking", "not picked", "code rejected the pick", "money ran out",
+                               "not asked for"),
          "retrieval failure": ("passages shown", "figure handed in"),
          "generation failure": GENERATION_STEPS,
          "unchecked": UNCHECKED_STEPS,
          "provider failure": ("picking", "research", "writing", "checking")}
+# The words that show a text is on an entry's topic. Wide on purpose: a pick counts as having asked about the story, and a
+# text as telling it, unless it names nothing of the topic at all.
+TOPICS = {topic: re.compile(rf"\b(?:{words})\b", re.I) for topic, words in {
+    "oil": r"oil|crude|brent|wti|opec|petroleum|petrol|gasoline|diesel|fuels?|barrels?|b/d|refiner\w*|tankers?",
+    "gas": r"gas|lng|henry hub|ttf|jkm|nbp|bcf|storage|heating",
+    "electricity": r"electric\w*|power|grids?|nuclear|coal|energy|bills?|cap",
+    "renewables": r"renewabl\w*|wind|offshore|solar|hydro\w*|batter\w*|energy|electric\w*|power",
+    "inflation_and_rates": r"inflation|cpih?|prices?|index|rates?|monetary|interest|fed|reserve|bank|bonds?"}.items()}
 # The provider's errors: timeouts, lost connections, overload and server errors. Never an answer the briefing could
 # not use, a request it got wrong (too long, a bad key) or the cap's refusal.
 PROVIDER_BASES = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError, httpx.TimeoutException,
@@ -199,7 +222,9 @@ def cause_of(entry, records, *, fact=None, covering=None):
     """{"cause", "step", "detail"} for a missed required entry (fact None), or for its fact number `fact` (from 0),
     missing or wrong, with items `covering` (numbers from 1 of the draft's items) that told the rest of its story, if
     any."""
-    facts = [entry["facts"][fact]] if fact is not None else entry["facts"]
+    story = " ".join(each["fact"] for each in entry["facts"] if has_figure(each["fact"]))
+    facts = [{**each, "topic": entry["topic"], "story": story} for each in
+             ([entry["facts"][fact]] if fact is not None else entry["facts"])]
     if covering:
         try:
             told_elsewhere(entry, records, covering)
@@ -241,9 +266,11 @@ def has_document(entry):
 
 def document_path(entry, facts, records):
     try:
-        researched = selected(present(entry, records), records)
-        retrieved(facts, researched, records)
-        generated(facts, researched, records)
+        listed = present(entry, records)
+        researched = selected(listed, records)
+        by_quote = retrieved(entry, facts, listed, researched, records)
+        generated(facts, researched, records, "its quotes were shown" if by_quote else
+                  "a passage shown gives its figures, though not its quote")
     except Proved as proved:
         return proved.found
     raise AssertionError("every path above ends in a cause")
@@ -375,41 +402,88 @@ def selected(listed, records):
     raise Proved("selection failure", "not picked", "the picking call did not pick it")
 
 
-def shown_texts(researched, records):
-    texts = []
+def on_topic(text, topic):
+    return TOPICS[topic].search(text) is not None
+
+
+def has_figure(text):
+    return any(each.unit or each.scale for each in numbers_of(written_out(text)))
+
+
+def tells(source, topic, wanted):
+    """Whether a text (a passage as saved, or {"text"}) tells what is wanted in its own words: it is on the topic and
+    gives every figure, unit and date of it, as research's own check reads them. Never when that has no figure, since
+    nothing here could tell it from another."""
+    return has_figure(wanted) and on_topic(source["text"], topic) and not problems(wanted, [], support([source]))
+
+
+def shown_passages(researched, records):
+    """[(list id of its document, the passage)] of what the picks' research was shown."""
+    passages = []
     for found in researched:
         run = records.runs.get(found.get("run_id"))
         if run is None:
             raise unknown("research run")
-        texts += [passage["text"] for passage in run.passages().values()]
-    return texts
+        passages += [(f"snapshot-{ref[1:].partition('.')[0]}", passage) for ref, passage in run.passages().items()]
+    return passages
 
 
 def is_shown(quote, texts):
     return any(quoted(text, compared_quote(quote)) for text in texts)
 
 
-def retrieved(facts, researched, records):
-    texts = shown_texts(researched, records)
-    unshown = [each["fact"] for each in facts if not all(is_shown(quote, texts) for quote in each["quotes"])]
-    if unshown:
-        raise Proved("retrieval failure", "passages shown",
-                     f"a quote of {'; '.join(unshown)} is in none of the {len(texts)} passages shown to the research")
+def retrieved(entry, facts, listed, researched, records):
+    """Whether every fact was shown by its quote, and not only by its figures; or the retrieval failure that one was shown
+    to no research, or the selection failure that none asked for the story."""
+    passages = shown_passages(researched, records)
+    texts, own = [each["text"] for _, each in passages], [each for document, each in passages if document in listed]
+    unquoted = [each for each in facts if not all(is_shown(quote, texts) for quote in each["quotes"])]
+    unshown = [each for each in unquoted if not any(tells(passage, each["topic"], each["fact"]) for passage in own)]
+    if not unshown:
+        return not unquoted
+    names = {each["id"]: each.get("development") or "" for each in records.draft["picking"]["accepted"]}
+    asked = [f"{names.get(found['pick'], '')} {found.get('question') or ''}".strip() for found in researched]
+    # Every fact of the story must be unshown: one told in part was found without being asked for.
+    if len(unshown) == len(entry["facts"]) and any(asked) and not any(on_topic(each, entry["topic"]) for each in asked):
+        raise Proved("selection failure", "not asked for", "picks name its document, but none asked about this story: "
+                     + "; ".join(asked))
+    wordless = [each["fact"] for each in unshown if not has_figure(each["fact"])]
+    raise Proved("retrieval failure", "passages shown",
+                 f"a quote of {'; '.join(each['fact'] for each in unshown)} is in none of the {len(texts)} passages shown "
+                 "to the research, and none tells it in other words" + (
+                     f" (with no figure to look for, {'; '.join(wordless)} was looked for by its quote alone)"
+                     if wordless else ""))
 
 
-def same_quote(one, other):
-    """True when either quote holds the other, compared as the quote check compares quotes."""
-    one, other = compared_quote(one), compared_quote(other)
-    return bool(one and other) and (contains(comparable(one), other) or contains(comparable(other), one))
+def words_of(quote):
+    return [word.rstrip(".,;:!") for word in quote.split()]
+
+
+def gives(quote, needed):
+    """Whether a claim's quote gives the reference's: one holds the other, or one ends with the words the other starts
+    with and these are at least half of the reference's (research often starts later than it does and runs on further).
+    Compared as the quote check compares quotes."""
+    quote, needed = compared_quote(quote), compared_quote(needed)
+    if not quote or not needed:
+        return False
+    if contains(comparable(quote), needed) or contains(comparable(needed), quote):
+        return True
+    ours, theirs = words_of(quote), words_of(needed)
+    return any(ours[-n:] == theirs[:n] or ours[:n] == theirs[-n:]
+               for n in range((len(theirs) + 1) // 2, min(len(ours), len(theirs))))
 
 
 def quotes_of(claim):
-    return [claim.get("quote"), *(each.get("quote") for each in claim.get("citations") or [])]
+    """The quotes of a claim, drafted (its own and its additional_sources') or kept (its citations')."""
+    more = [*(claim.get("citations") or []), *(claim.get("additional_sources") or [])]
+    return [claim.get("quote"), *(each.get("quote") for each in more if isinstance(each, dict))]
 
 
 def has_fact(claim, fact):
-    return any(isinstance(quote, str) and same_quote(quote, needed)
-               for quote in quotes_of(claim) for needed in fact["quotes"])
+    """Whether a claim quotes a fact as the reference does, or tells the entry's facts in its own words."""
+    if any(isinstance(quote, str) and gives(quote, needed) for quote in quotes_of(claim) for needed in fact["quotes"]):
+        return True
+    return has_figure(fact["fact"]) and tells({"text": str(claim.get("statement") or "")}, fact["topic"], fact["story"])
 
 
 def finished(draft):
@@ -449,7 +523,8 @@ def last_step(fact, found, draft):
 def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     """The last step that still had it, from the claims of one pick's research: `first` when no draft claim held it,
     research claim when the quote check kept none, quote check when no written sentence rests on a kept claim or on
-    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair."""
+    one of the `direct` ids (a figure the writer was handed), then writing, sentence check or repair. An item cut down
+    to its sentences that passed ("shortened") may keep one as written that the repair had left out."""
     named = kept | set(direct)
     written = []
     if found.get("counts") and named and (writing := needed(draft, "writing")) is not None:
@@ -468,8 +543,8 @@ def reached(found, draft, *, drafted, kept, direct=frozenset(), first):
     if any(named & set(s["rests_on"]) for s in versions.get("repaired", {}).get("sentences", [])):
         return "repair"
     first_version = versions.get("written")
-    if first_version and first_version["passed"] and any(named & set(s["rests_on"])
-                                                         for s in first_version["sentences"]):
+    passed = first_version["sentences"] if first_version and first_version["passed"] else checked.get("sentences", [])
+    if any(named & set(s["rests_on"]) for s in passed):
         return "sentence check"
     return "writing"
 
@@ -539,11 +614,30 @@ def lost(step, pick, records, lead):
     raise Proved("generation failure", step, f"{lead}; the last step that still had it: {step}{stop}")
 
 
-def generated(facts, researched, records):
-    """The generation failure (or unchecked item), naming the furthest step any of the facts reached."""
+def generated(facts, researched, records, lead):
+    """The generation failure (or unchecked item), naming the furthest step any of the facts reached. `lead` says how
+    they were shown."""
     step, pick = max(((last_step(fact, found, records.draft), found["pick"]) for fact in facts for found in researched),
                      key=lambda each: late_step(each[0]))
-    lost(step, pick, records, "its quotes were shown")
+    if step == "research claim" and (missing := figure_check(facts, researched, pick, records)):
+        lead += f"; the figure check left out the statement that told it, whose sources do not give {', '.join(missing)}"
+    lost(step, pick, records, lead)
+
+
+def figure_check(facts, researched, pick, records):
+    """What the sources of the pick's left-out statements that told any of the facts do not give (wording.held_claims)."""
+    found = next(each for each in researched if each["pick"] == pick)
+    told = {claim.get("statement") for claim in found.get("draft_claims") or [] if any(has_fact(claim, fact) for fact in facts)}
+    run = records.runs.get(found.get("run_id"))
+    left = [each for each in (run and run.left_out) or () if each["statement"] in told]
+    return list(dict.fromkeys(missing for each in left for missing in each["missing"]))
+
+
+def statements(runs):
+    """How many statements of a run's research the figure check sent back to be corrected, and left out in the end."""
+    runs = [run for run in runs.values() if run]
+    return {"sent_back": sum(len(run.sent_back or ()) for run in runs),
+            "left_out": sum(len(run.left_out or ()) for run in runs)}
 
 
 # A named EIA value's own path

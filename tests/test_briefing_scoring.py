@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 import unittest
 import unittest.mock
 
@@ -82,6 +82,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in listing["documents"]], ["snapshot-1"])
         self.assertEqual(listing["levels"], {"snapshot-1": "confirmed"})
         self.assertEqual((listing["state"], listing["cutoff"]), ("listed", "2026-06-16T23:59:59+00:00"))
+
+    def test_an_official_document_opens_as_the_copy_of_the_day_does_and_an_outlets_as_it_did(self):
+        then, later = (f"Gas storage in the region rose by {n} Bcf in the week to the first of May." for n in (10, 12))
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", then])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-16", "2026-06-20T08:00:00+00:00", [later])
+        save_copy(self.archive, 3, "clew", "clew:a", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", "Fees fell."])
+        for snapshot, document in ((1, "eia_news:1"), (3, "clew:a")):
+            add_passages(self.corpus, snapshot, document, ["Text."])
+        self.assertEqual({entry["id"]: entry["opening"] for entry in self.listing()["documents"]},
+                         {"snapshot-1": then, "snapshot-3": "Note Fees fell."})
 
     def test_material_of_another_source_unknown_or_unsearchable_is_left_out_with_its_rule(self):
         save_copy(self.archive, 1, "clew", "clew:a", "2026-06-16", "2026-11-19T08:00:00+00:00", ["A."])
@@ -242,7 +252,7 @@ class ReplayTests(unittest.TestCase):
         for snapshot, document, source in ((1, "eia_news:1", "eia_news"), (2, "clew:a", "clew")):
             add_passages(self.corpus, snapshot, document, ["Text."], source=source)
         by_id = {each["id"]: each for each in self.listing()["documents"]}
-        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.OUTLET_FIELDS)}, {
+        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.MORE_FIELDS)}, {
             "publisher": "Clean Energy Wire", "reporting": "relayed", "opening": "Reuters Demand for power peaked.",
             "reports_on": "snapshot-1"})
         self.assertNotIn("reporting", by_id["snapshot-1"])
@@ -374,10 +384,10 @@ class CauseTests(unittest.TestCase):
         self.sources = {"eia_news"}
         self.draft = {"state": "drafted", "items": [{"pick": "pick-1"}], "picking": {
             "received": {"documents": [{"id": "snapshot-1"}], "figures": [], "outlook_changes": []},
-            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": ["snapshot-1"], "question": "Why?"}],
+            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": ["snapshot-1"], "question": "Why did gas stocks fall?"}],
             "rejected": [], "merged": [], "skipped_for_money": []},
             "research": [{"pick": "pick-1", "run_id": "run-1", "outcome": "cited_answer", "counts": True,
-                          "claims": [claim(1, QUOTE), claim(2, OTHER)],
+                          "question": "Why did gas stocks fall?", "claims": [claim(1, QUOTE), claim(2, OTHER)],
                           "draft_claims": [{"statement": "Claim 1.", "ref": "P1.1", "quote": QUOTE},
                                            {"statement": "Claim 2.", "ref": "P1.1", "quote": OTHER}],
                           "removed_claims": []}],
@@ -509,6 +519,108 @@ class CauseTests(unittest.TestCase):
         self.draft["writing"]["items"][0]["sentences"] = []
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
+    # A fact told in other words than the reference's quote
+
+    STORY = MappingProxyType({**an_entry(), "topic": "oil", "facts": [
+        {"fact": "Crude output is forecast at 14.2 million barrels per day in 2031.", "quotes": ["will average 14.2 million b/d"]},
+        {"fact": "That is 0.3 million more than a month earlier.", "quotes": ["0.3 million b/d higher than last month"]}]})
+    TOLD = "Crude output is put at 14.2 million barrels per day in 2031, 0.3 million b/d more than in the last outlook."
+
+    def asked(self, question, statement=None, *, left_out=None, quote="another sentence"):
+        """The day's one pick asked this question, and its research drafted this statement and kept nothing of it."""
+        self.draft["picking"]["accepted"][0]["question"] = question
+        self.draft["research"][0] |= {"question": question, "claims": [], "draft_claims": [
+            {"statement": statement, "ref": "P1.1", "quote": quote}] if statement else []}
+        for run in self.runs.values():
+            run.left_out = left_out
+
+    def found(self, entry=None, fact=None):
+        return causes.cause_of(entry or self.STORY, self.records(), fact=fact)
+
+    def test_a_statement_the_figure_check_left_out_is_no_retrieval_failure_and_says_what_was_missing(self):
+        self.runs = {"run-1": shown(*self.TOLD.split(", "))}
+        self.asked("How did the crude outlook change?", self.TOLD, left_out=[{"statement": self.TOLD, "missing": ["May"]}])
+        found = self.found()
+        self.assertEqual((found["cause"], found["step"]), ("generation failure", "research claim"))
+        self.assertIn("the figure check left out the statement that told it, whose sources do not give May", found["detail"])
+
+    def test_a_claim_with_only_some_of_the_storys_figures_may_be_another_story(self):
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.asked("How did the crude outlook change?", "Crude stocks rose by 0.3 million barrels per day in 2031.")
+        self.assertEqual(self.found()["step"], "shown to research")
+
+    def test_a_statement_whose_facts_no_passage_shown_tells_does_not_prove_they_were_shown(self):
+        self.runs = {"run-1": shown("Something else entirely.")}
+        self.asked("How did the crude outlook change?", self.TOLD)
+        self.assertEqual(self.found()["cause"], "retrieval failure")
+
+    def test_another_passage_of_the_entrys_document_can_show_a_fact(self):
+        self.asked("How did the crude outlook change?")
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.assertEqual((self.found()["cause"], self.found()["step"]), ("generation failure", "shown to research"))
+        self.assertIn("a passage shown gives its figures, though not its quote", self.found()["detail"])
+        for text in (self.TOLD.replace("0.3", "0.5"), self.TOLD.replace("2031", "2032"),
+                     self.TOLD.replace("Crude output", "Exports").replace("barrels", "tonnes")):
+            with self.subTest(text):
+                self.runs = {"run-1": shown(text)}
+                self.assertEqual(self.found()["cause"], "retrieval failure")
+        other = shown(self.TOLD)
+        other.context = [line.replace("[P1.", "[P2.") for line in other.context]  # another document's passage
+        self.runs = {"run-1": other}
+        self.assertEqual(self.found()["cause"], "retrieval failure")
+
+    def test_a_story_no_question_asked_about_was_not_selected(self):
+        self.runs = {"run-1": shown("Something else entirely.")}
+        self.asked("How much did wind farms produce?")
+        found = self.found()
+        self.assertEqual((found["cause"], found["step"]), ("selection failure", "not asked for"))
+        self.assertIn("How much did wind farms produce?", found["detail"])
+        # One fact of a story told in part was looked for with the rest, whatever the question said.
+        self.assertEqual(self.found(fact=1)["cause"], "retrieval failure")
+        # One that was shown all the same was the research's to use.
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.assertEqual(self.found()["cause"], "generation failure")
+
+    def test_a_fact_without_a_figure_is_known_by_its_quote_alone_and_the_detail_says_so(self):
+        entry = {**self.STORY, "facts": [{"fact": "The cause is lower demand.", "quotes": ["because of lower demand"]}]}
+        self.runs = {"run-1": shown("Crude prices fell as demand was lower.")}
+        self.asked("Why did crude prices fall?")
+        found = self.found(entry)
+        self.assertEqual((found["cause"], found["step"]), ("retrieval failure", "passages shown"))
+        self.assertIn("The cause is lower demand. was looked for by its quote alone", found["detail"])
+
+    def test_a_quote_in_a_drafted_claims_additional_sources_counts(self):
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.asked("How did the crude outlook change?", "It rose.")
+        self.draft["research"][0]["draft_claims"][0]["additional_sources"] = [
+            {"ref": "P1.1", "quote": each["quotes"][0]} for each in self.STORY["facts"]]
+        self.assertEqual((self.found()["cause"], self.found()["step"]), ("generation failure", "research claim"))
+
+    def test_the_statements_the_figure_check_sent_back_and_left_out_are_counted(self):
+        one = shown("A.")
+        one.sent_back, one.left_out = [{"statement": "A.", "missing": ["5%"]}] * 2, [{"statement": "A.", "missing": ["5%"]}]
+        self.assertEqual(causes.statements({"run-1": one, "run-2": shown("B."), "run-3": None}),
+                         {"sent_back": 2, "left_out": 1})
+
+    def test_a_claim_gives_a_quote_it_overlaps_by_at_least_half_of_it(self):
+        """Quotes of a practice night: research started later than the reference does and ran on further."""
+        needed = ("reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved, "
+                  "resulting in production shut-ins of about 1.3 million barrels per day of crude oil")
+        ran_on = f"{needed.removeprefix('reports that ')} and 1.1 billion cubic feet per day of natural gas."
+        treaty = "agreed in its treaty to continue the energy transition without major adjustments"
+        for quote, of, given in ((needed, needed, True), (ran_on, needed, True), (needed, ran_on, True),
+                                 ("of about 1.3 million barrels per day of crude oil.", needed, True),
+                                 (f"{needed}, and more", needed, True),
+                                 ("continue the energy transition without major adjustments, and stick to its targets",
+                                  treaty, True),
+                                 ("prices averaged $4.20 in 2026", "output will rise to 13.8 million barrels per day in 2026",
+                                  False),
+                                 (ran_on.replace("1.3", "1.8"), needed, False),
+                                 ("major adjustments are not planned for now", treaty, False),  # two words of twelve
+                                 ("", needed, False), ("Prices rose.", needed, False)):
+            with self.subTest(quote=quote, of=of):
+                self.assertEqual(causes.gives(quote, of), given)
+
     def test_a_kept_claim_the_night_stopped_before_writing_names_the_stop(self):
         self.draft = {**self.draft, "state": "capped", "capped_in": "writing", "capped": "no money left",
                       "writing": None, "checking": None}
@@ -533,6 +645,19 @@ class CauseTests(unittest.TestCase):
             {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]})
         self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
         self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+
+    def test_an_item_shortened_to_its_passing_sentences(self):
+        item = self.draft["checking"]["items"][0]
+        [stocks, record] = item["versions"][0]["sentences"]
+        item["versions"][0]["passed"] = False
+        # The repair left nothing to check, and the sentence that had passed as written was kept.
+        item.update(outcome="shortened", sentences=[stocks],
+                    versions=[item["versions"][0], {"version": "shortened", "passed": True, "sentences": [stocks]}])
+        self.assertEqual(self.cause(fact=0), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+        # Both were in the repaired item, and the check after it left the second out: the repair had it last.
+        item["versions"].insert(1, {"version": "repaired", "passed": False, "sentences": [stocks, record]})
+        self.assertEqual([self.cause(fact=fact) for fact in (0, 1)], [("generation failure", "repair")] * 2)
 
     # Unchecked: written, then dropped without being checked
 
@@ -615,6 +740,9 @@ class CauseTests(unittest.TestCase):
     def test_a_night_the_provider_stopped_in_writing_lost_its_researched_stories_to_the_provider(self):
         self.draft.update(state="failed", failed_in="writing", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
+        ran_on = claim(1, f"{QUOTE.partition(' ')[2]} Prices rose after it.")  # a stretch neither of which holds the other
+        self.draft["research"][0].update(claims=[ran_on], draft_claims=[ran_on])
         self.assertEqual(self.cause(), ("provider failure", "writing"))
         self.draft["error"] = "ValueError: the writer's answer was not JSON"  # not the provider's
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
@@ -1367,6 +1495,8 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
     def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
             if day.isoformat() != "2026-06-17":
@@ -1810,6 +1940,8 @@ class ProviderFailureTests(unittest.TestCase):
                                          RunnerTests.scores)
 
     def failing_models(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -1833,7 +1965,7 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("Recall against its own sources (archive): not available (no entry scored; 1 lost to the "
                       "provider, 0.0% if counted as missed)", report)
         self.assertIn("nights the provider stopped: 1", report)
-        self.assertIn("generation failure (bad writing) 0", report)  # a timeout is never counted as bad writing
+        self.assertIn("generation failure (it was shown, then lost or misstated) 0", report)  # never a timeout
 
     def test_a_writing_error_that_is_not_the_providers_still_counts_against_the_briefing(self):
         result = self.score(models_for=self.failing_models(ValueError("not JSON")))
@@ -1875,6 +2007,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
     def failing_research(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -2709,6 +2843,7 @@ class RerankWatchTests(unittest.TestCase):
 
     def setUp(self):
         self.spend = money.NightSpend(Path(self.enterContext(tempfile.TemporaryDirectory())), "2026-06-16")
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # a rerank Cohere failed is sent again
         self.sent = []
 
     def watching(self, *replies):
@@ -2733,6 +2868,53 @@ class RerankWatchTests(unittest.TestCase):
         self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (3, 2))
         self.assertEqual(self.watch.counts["errors"][0], "Cohere returned an incomplete or invalid ranking")
         self.assertEqual(self.watch.refused, [])
+
+    def test_a_search_whose_second_try_ranks_did_not_fail(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        self.watching((503, None), (200, both), (503, None), (200, both), (200, both))
+        self.assertEqual([self.rerank(), self.rerank(), self.rerank()], [["b", "a"]] * 3)
+        self.assertEqual(len(self.sent), 5)
+        self.assertEqual(self.watch.counts, {"searches": 3, "failed": 0, "errors": []})
+
+    def test_a_search_whose_second_try_fails_too_failed_once_with_the_error_of_that_try(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        for last, error in (((503, None), "ServiceUnavailableError"), ((200, both[:1]), "Cohere returned an incomplete")):
+            with self.subTest(error):
+                self.sent = []
+                self.watching((500, None), last, (200, both))
+                self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+                self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
+                self.assertEqual(len(self.watch.counts["errors"]), 1)
+                self.assertTrue(self.watch.counts["errors"][0].startswith(error), self.watch.counts["errors"])
+
+    def test_a_second_try_takes_back_its_own_failure_alone(self):
+        """Also through the call that reads the gateway's cost header, which makes a new watch each time."""
+        def answers(*replies):
+            replies = iter(replies)
+
+            def rerank(**request):
+                if isinstance(reply := next(replies), Exception):
+                    raise reply
+                return reply
+            return SimpleNamespace(rerank=rerank)
+        ranked = SimpleNamespace(data=SimpleNamespace(results=[SimpleNamespace(index=0)]))
+        lost = [httpx.ReadTimeout(f"lost {n}") for n in range(6)]
+        real = answers(lost[0], lost[1], lost[2], ranked, lost[3], lost[4], lost[5], ranked)
+        watch = paid.RerankWatch(lambda: SimpleNamespace(with_raw_response=real))
+        for query in ("one", "one", "two", "two", "three", "three", "four", "four"):
+            try:
+                watch.with_raw_response.rerank(query=query, documents=["A"], top_n=1)
+            except httpx.ReadTimeout:
+                pass
+        self.assertEqual(watch.counts, {"searches": 4, "failed": 2,
+                                        "errors": ["ReadTimeout: lost 1", "ReadTimeout: lost 4"]})
+
+    def test_a_search_never_tried_again_stays_failed_and_the_next_is_its_own(self):
+        with unittest.mock.patch.object(money, "cohere_failed", return_value=False):  # the night sends it once
+            both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+            self.watching((503, None), (200, both))
+            self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+        self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
 
     def test_a_refused_key_stops_the_question_and_sends_no_later_rerank(self):
         self.watching((401, None))
@@ -3339,6 +3521,7 @@ class CommandTests(unittest.TestCase):
         storage = [(each["cause"], each["step"]) for each in archive["missed"] if each["entry"] == "us-storage-draw"]
         self.assertEqual(storage, [("unchecked", "money ran out")])
         self.assertIn("Lost unchecked: 1 (money ran out 1)", printed)
+        self.assertIn("did not find in their sources: 0 sent back once to be corrected, 0 left out.", printed)
         self.assertIn("2026-06-16: drafted; items lost unchecked 1 (money ran out 1)", printed)
         self.assertEqual(archive["leaks"]["outcomes_leaked"], ["2026-06-16 uk-cpi-may"])
         figure = [each for each in production["missed"] if each["entry"] == "henry-hub-spot"]

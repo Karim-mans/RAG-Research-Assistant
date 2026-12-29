@@ -50,3 +50,6 @@ class AgentContext:
     figures: tuple = ()
     # The publishers whose text may not be read now (scripts.sources.permissions.WithheldText), asked at each step.
     withheld: Callable[[], frozenset[str]] = frozenset
+    # A briefing's question, whose statements are published beside their quotes: each quote is whole sentences
+    # (prompts.SENTENCES), and a statement whose figures or dates its sources do not give goes back once to be corrected.
+    briefing: bool = False

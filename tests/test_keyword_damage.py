@@ -78,7 +78,8 @@ class ResearchSearchTests(unittest.TestCase):
 
         from scripts.rag_assistant.research_agent.utils import nodes
 
-        run = SimpleNamespace(retrievals=1, fallback=fallback, outcome=None, open_search_due=True)
+        run = SimpleNamespace(retrievals=1, fallback=fallback, outcome=None, open_search_due=True,
+                              correction_due=False)
         state = {"messages": [AIMessage(content="", tool_calls=[{"name": "search_articles", "args": {}, "id": "c1"}])]}
         runtime = SimpleNamespace(context=SimpleNamespace(run=run, scope=None))
         damaged = keyword.Damaged("The keyword index in /x cannot be read: EOFError.")

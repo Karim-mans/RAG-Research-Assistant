@@ -30,6 +30,9 @@ class SavedRun:
     # The claims left out of the answer because their sources do not give a number, unit or date they state:
     # [{"statement", "missing"}] (see wording.held_claims). None, and left out of the row, when there were none.
     left_out: list[dict] | None = None
+    # A briefing's question: the claims that check sent back for one correction, in the same form, whatever came of them.
+    # None, and left out of the row, when there were none.
+    sent_back: list[dict] | None = None
     # The case ID in an evaluation; the run ID otherwise.
     id: str | None = None
     trace: list[str] = field(default_factory=list)
@@ -115,7 +118,7 @@ class SavedRun:
         # Live runs never had the retry fields unless they were retries, an index unless one was named, nor
         # `escalated` unless they escalated, nor a scope check or a date before they existed; keep their rows as they were.
         for key in ("retry_of", "retry_hint", "index", "escalated", "scope_check", "as_of", "cutoff", "figures", "service_call_log",
-                    "detail_kind", "detail_reply", "withheld", "publishers", "left_out"):
+                    "detail_kind", "detail_reply", "withheld", "publishers", "left_out", "sent_back"):
             if row[key] is None:
                 del row[key]
         labels = row.pop("labels")

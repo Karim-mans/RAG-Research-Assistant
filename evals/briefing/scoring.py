@@ -245,6 +245,9 @@ def run_scores(kind, results):
                                                       if row["level"] == level for v in judged_facts(row)),
                                        "of": sum(len(judged_facts(row)) for row in evaluable if row["level"] == level)}
                                for level in ("confirmed", "estimated")}},
+        # What research's own figure check did to the statements it drafted (scripts/rag_assistant/research_agent).
+        "statements": {part: sum(result.get("statements", {}).get(part, 0) for result in results)
+                       for part in ("sent_back", "left_out")},
         "items": {"items": len(items), "repeats": sum(each["repeats"] is not None for each in items)},
         "wrong_answers": {"wrong_facts": wrong_facts(evaluable),
                           "source_errors": wrong_facts(evaluable, as_in_source=True),

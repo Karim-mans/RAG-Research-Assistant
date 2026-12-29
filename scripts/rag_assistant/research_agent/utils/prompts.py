@@ -60,6 +60,27 @@ figure with its citation. Preserve units, geography and dates in your statements
 as forecasts. Check publication dates on time-sensitive questions. If the evidence answers no part of
 the question, return an empty claims list."""
 
+# What a briefing's question is told of quotes instead (states.AgentContext.briefing): its readers are shown them as the
+# proof of each statement, so they must show all of it. Whole sentences give a passage's own context with its figures.
+PHRASE = """For each ref, copy a short continuous
+phrase containing the relevant figure directly from that passage. Preserve its exact words,
+numbers and punctuation in the quote."""
+SENTENCES = """The quotes are published as the proof
+of each statement, so together they must show all it says: every figure, date and period, who said it and any cause it
+gives. For each ref, copy the whole sentence or sentences that say it, or the whole table row, directly from that
+passage. When they do not stand together, quote each in an additional_sources entry of its own, with the same ref if it
+is the same passage. Preserve their exact words, numbers and punctuation. Say nothing in a statement that its quotes
+do not show, and add no figure, month or explanation of your own. Every figure and date is checked against the passages
+the statement cites."""
+BRIEFING_INSTRUCTIONS = INSTRUCTIONS.replace(PHRASE, SENTENCES)
+
+# Sent once when some statements of a briefing's answer give a figure or date their sources do not (nodes.finish).
+CORRECTION = """The other statements are kept as they are. Send finish_answer once more with only the statements named
+here, each corrected so that the passages it cites give every figure and date in it: cite the passage that gives the
+missing one, with its quote, or write what the passage gives, or leave that detail out. Keep the rest of the statement
+and its quotes. Do not guess a figure, add a new statement or repeat one that was kept. Leave out a statement that
+cannot be corrected from the evidence. Use null for limitation."""
+
 # Added after INSTRUCTIONS, so the long part before it stays the same from day to day (and cached). Without it the
 # model takes "now" from its training data and answers about the present from editions a year or more old.
 AS_OF_NOTE = """Today's date is {day} ({iso}). Read "now", "current", "latest", "recent", "this winter", "this year"
@@ -81,14 +102,15 @@ WITHHELD_NOTE = """{note} Do not search those publishers. If the question needs 
 are not available at present, not that the archive lacks them."""
 
 
-def instructions(as_of, latest_editions=None, figures=(), withheld=frozenset()):
+def instructions(as_of, latest_editions=None, figures=(), withheld=frozenset(), briefing=False):
     """The research agent's system prompt for a run that assumes `as_of` (a date) is today.
 
     `latest_editions` maps a source ID to its latest edition month on that date (corpus.latest_reference_months).
     Checked figures handed in to the run (figures.CheckedFigure) are stated last, apart from retrieved text.
-    `withheld` are the publishers whose text the run may not read.
+    `withheld` are the publishers whose text the run may not read. `briefing` asks for quotes as a briefing's question does.
     """
-    prompt = INSTRUCTIONS + "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
+    prompt = BRIEFING_INSTRUCTIONS if briefing else INSTRUCTIONS
+    prompt += "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
     if latest_editions:
         editions = ", ".join(f"{source} {month}" for source, month in latest_editions.items())
         prompt += "\n" + LATEST_NOTE.format(editions=editions)

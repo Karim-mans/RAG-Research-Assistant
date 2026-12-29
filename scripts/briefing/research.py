@@ -5,7 +5,9 @@ Each question is answered by run_question as any question is, with its own searc
 - the night's day as the day it takes as today, and the date of the list's cutoff (UTC) as the publication cutoff of
   every search (`published_through`), so nothing dated later is read;
 - the pick's checked figures handed in as figures, stated apart from retrieved text and citable as figure-1, ...: the
-  figures it names, the figures of an outlook change it names, and the two values of a move it names.
+  figures it names, the figures of an outlook change it names, and the two values of a move it names;
+- quotes of whole sentences, since the briefing's readers see them as the proof, and one chance to correct a statement
+  that gives a figure or date its sources do not (`briefing` of run_question). One that fails again is left out.
 
 Older documents may be used for context, but an answer counts only if at least one claim that survived the quote
 check rests on what the pick named as new: a passage of one of its documents (by snapshot) or one of its new figures.
@@ -32,8 +34,8 @@ RUNS = "runs"
 
 
 def own_question(question):
-    """The scope check of a briefing's question: the picking call wrote it from the night's list of energy releases,
-    so no model need judge it (as for the prepared explanations' questions)."""
+    """The scope check of a briefing's question: the picking call wrote it from the night's list, whose sources are
+    the briefing's own, so no model need judge it (as for the prepared explanations' questions)."""
     return {"verdict": "in_scope", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
 
 
@@ -44,7 +46,7 @@ def assistant(index, collection, *, withheld, client=None, reranker=None):
 
     def ask(question, **options):
         return run_question(question, index=index, collection=collection, client=client, reranker=reranker,
-                            withheld=withheld, scope_check=own_question, clarify=False, **options)
+                            withheld=withheld, scope_check=own_question, clarify=False, briefing=True, **options)
     return ask
 
 
@@ -129,8 +131,8 @@ def saved_run(store, run_id):
 def prompt_version():
     """A digest of the prompt texts a briefing question's answer depends on: the agent's instructions and its notes on
     the day, the latest editions and handed-in figures. Editing any of them changes it."""
-    texts = [prompts.INSTRUCTIONS, prompts.AS_OF_NOTE, prompts.LATEST_NOTE, checked_figures.NOTE,
-             checked_figures.MIXED_NOTE]
+    texts = [prompts.BRIEFING_INSTRUCTIONS, prompts.CORRECTION, prompts.AS_OF_NOTE, prompts.LATEST_NOTE,
+             checked_figures.NOTE, checked_figures.MIXED_NOTE]
     return sha256(json.dumps(texts).encode()).hexdigest()[:16]
 
 

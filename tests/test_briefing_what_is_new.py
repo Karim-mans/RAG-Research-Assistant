@@ -84,6 +84,17 @@ class WhatIsNewTest(Nights):
         self.assertEqual(saved["state"], "listed")
         self.assertEqual(saved["publishing"], "off")
 
+    def test_an_official_document_is_listed_with_how_the_listed_copy_opens(self):
+        old, new = (f"Gas storage in the region rose by {n} Bcf in the week to the first of May." for n in (10, 12))
+        first = article(date(2026, 11, 2), "old", old)
+        self.archived(first, 12)
+        self.night(13)
+        self.archived({**first, "paragraphs": ["Energy office", new]}, 13)
+        self.archived(article(date(2026, 12, 13), "bare", "A table follows."), 13)
+        listed = {entry["title"]: entry for entry in self.saved(self.night(14))["documents"]}
+        self.assertEqual(listed["Article old"]["opening"], new)
+        self.assertNotIn("opening", listed["Article bare"])  # no prose
+
     def test_what_a_briefing_listed_is_not_listed_again_and_what_came_in_between_is(self):
         self.night(13)
         self.collectors.articles = [article(date(2026, 12, 13), "1", "Henry Hub prices rose.")]
