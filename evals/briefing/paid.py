@@ -42,8 +42,6 @@ import sqlite3
 from threading import Lock
 from time import sleep
 
-import openai
-
 from scripts.briefing import money, screening
 from scripts.daily.checkout import archive_lock, lock_path, writer_lock
 from scripts.daily.spend import CapReached, price
@@ -72,11 +70,11 @@ JUDGE_MAX_REQUEST_BYTES = 48_000
 # How long a judge call may wait for its answer, instead of the OpenAI client's ten minutes: a reply is sent whole, and
 # 8,000 tokens take about 230 seconds at 35 tokens a second, slower than the answer model has been seen to write.
 JUDGE_TIMEOUT_SECONDS = 240
-# The waits, in seconds, before a judge call the provider failed (a timeout, a lost connection, overload, a server
-# error) is tried again: its night is already paid for, and one failed call would end the whole pass. Each try is
-# reserved like any call, and one that failed keeps its reservation, so the judge can still never pass its share.
+# The waits, in seconds, before a judge call the provider failed (money.PASSING: a timeout, a lost connection,
+# overload, a server error) is tried again: its night is already paid for, and one failed call would end the whole
+# pass. Each try is reserved like any call, and one that failed keeps its reservation, so the judge can still never
+# pass its share.
 JUDGE_WAITS = (5, 30)
-PASSING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)  # a timeout is the first
 JUDGE_FORMAT = "briefing-judge-spend/1"
 MARGIN = 1e-9  # for float sums, not for spending
 
@@ -278,7 +276,7 @@ class ModelJudge:
                     raise PassStopped(str(capped)) from error
                 if refused := key_refused(error, f"the judge's {call} call"):
                     raise KeyRefused(f"{refused}; nothing more was called") from error
-                if wait is None or not isinstance(error, PASSING):
+                if wait is None or not isinstance(error, money.PASSING):
                     raise PassStopped(f"the judge's {call} call failed{f' {tries} times' if tries > 1 else ''}: "
                                       f"{type(error).__name__}: {error}") from error
             sleep(wait)

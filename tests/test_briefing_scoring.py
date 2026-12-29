@@ -83,6 +83,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(listing["levels"], {"snapshot-1": "confirmed"})
         self.assertEqual((listing["state"], listing["cutoff"]), ("listed", "2026-06-16T23:59:59+00:00"))
 
+    def test_an_official_document_opens_as_the_copy_of_the_day_does_and_an_outlets_as_it_did(self):
+        then, later = (f"Gas storage in the region rose by {n} Bcf in the week to the first of May." for n in (10, 12))
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", then])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-16", "2026-06-20T08:00:00+00:00", [later])
+        save_copy(self.archive, 3, "clew", "clew:a", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", "Fees fell."])
+        for snapshot, document in ((1, "eia_news:1"), (3, "clew:a")):
+            add_passages(self.corpus, snapshot, document, ["Text."])
+        self.assertEqual({entry["id"]: entry["opening"] for entry in self.listing()["documents"]},
+                         {"snapshot-1": then, "snapshot-3": "Note Fees fell."})
+
     def test_material_of_another_source_unknown_or_unsearchable_is_left_out_with_its_rule(self):
         save_copy(self.archive, 1, "clew", "clew:a", "2026-06-16", "2026-11-19T08:00:00+00:00", ["A."])
         save_copy(self.archive, 2, "eia_news", "eia_news:2", "2026-06-16", "2026-11-19T08:00:00+00:00", ["B."],
@@ -242,7 +252,7 @@ class ReplayTests(unittest.TestCase):
         for snapshot, document, source in ((1, "eia_news:1", "eia_news"), (2, "clew:a", "clew")):
             add_passages(self.corpus, snapshot, document, ["Text."], source=source)
         by_id = {each["id"]: each for each in self.listing()["documents"]}
-        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.OUTLET_FIELDS)}, {
+        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.MORE_FIELDS)}, {
             "publisher": "Clean Energy Wire", "reporting": "relayed", "opening": "Reuters Demand for power peaked.",
             "reports_on": "snapshot-1"})
         self.assertNotIn("reporting", by_id["snapshot-1"])
@@ -1367,6 +1377,8 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
     def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
             if day.isoformat() != "2026-06-17":
@@ -1810,6 +1822,8 @@ class ProviderFailureTests(unittest.TestCase):
                                          RunnerTests.scores)
 
     def failing_models(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -1875,6 +1889,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
     def failing_research(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
