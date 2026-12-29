@@ -229,7 +229,7 @@ function Sources({ price, notices }: { price: ForecasterPrice; notices: SeriesNo
           const newest = forecaster.editions[forecaster.editions.length - 1];
           return (
             <li key={forecaster.series_id}>
-              <strong>{forecaster.name}</strong>, {forecaster.publication}.{credit && ` ${credit}.`}{" "}
+              <strong>{forecaster.name}</strong>, {forecaster.publication}.{credit && ` ${credit.replace(/\.$/, "")}.`}{" "}
               {newest && <a href={newest.url}>Its newest edition, {newest.name}</a>}
             </li>
           );
