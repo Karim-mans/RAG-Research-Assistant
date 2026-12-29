@@ -177,9 +177,10 @@ def fake_models(corpus, *, questions, answers, leave_out=(), flagged=(), unpaid=
 
 
 class ScriptedJudge:
-    """A fake judge. A fact is covered by an item whose sentences hold all its quotes, wrong where an item holds its
-    scripted wrong wording (as in its source when that wording is also in the item's own quotes or figures); an item's statements holding a scripted phrase are unsupported or wrong figures; a
-    correction or source error is matched by a scripted phrase. Nothing here is a model."""
+    """A fake judge. A fact is covered by an item whose text holds all its quotes, wrong where an item's text holds its
+    scripted wrong wording, and as in its source when that wording is also in the item's own quotes or figures; an
+    item's statements holding a scripted phrase are unsupported or wrong figures; a correction or source error is
+    matched by a scripted phrase. Nothing here is a model."""
 
     name = "scripted fake judge"
 
@@ -191,18 +192,12 @@ class ScriptedJudge:
         verdicts = []
         for fact in entry["facts"]:
             covered = [item["number"] for item in items
-                       if all(contains(comparable(" ".join(item["sentences"])), compared_quote(quote))
+                       if all(contains(comparable(item["text"]), compared_quote(quote))
                               for quote in fact["quotes"])]
             wrong = [item["number"] for item in items
-                     if fact["fact"] in self.wrong and self.wrong[fact["fact"]] in " ".join(item["sentences"])]
+                     if fact["fact"] in self.wrong and self.wrong[fact["fact"]] in item["text"]]
             verdict = "wrong" if wrong else "covered" if covered else "missing"
-            answer = {"verdict": verdict, "items": wrong or covered, "why": "scripted"}
-            if wrong:  # as its source gave it when the wrong wording is in a quote or figure the item rests on
-                rests_on = [quote for item in items if item["number"] in wrong for claim in item["claims"]
-                            for quote in claim["quotes"]] + [json.dumps(item["figures"]) for item in items
-                                                             if item["number"] in wrong]
-                answer["as_in_source"] = any(self.wrong[fact["fact"]] in each for each in rests_on)
-            verdicts.append(answer)
+            verdicts.append({"verdict": verdict, "items": wrong or covered, "why": "scripted"})
         return {"facts": verdicts}
 
     def items(self, items):
@@ -214,9 +209,13 @@ class ScriptedJudge:
                           for item in items]}
 
     def outcome(self, items, listed):
-        text = " ".join(s for item in items for s in item["sentences"])
+        text = " ".join(item["text"] for item in items)
         chosen = next((index for phrase, index in self.outcomes.get(listed["entry"], []) if phrase in text), None)
         return {"response": chosen, "why": "scripted"}
+
+    def source(self, item, fact):
+        rests_on = [quote for claim in item["claims"] for quote in claim["quotes"]] + [json.dumps(item["figures"])]
+        return {"as_in_source": any(self.wrong[fact] in each for each in rests_on), "why": "scripted"}
 
 
 # The invented world: three days of 2026 that never happened

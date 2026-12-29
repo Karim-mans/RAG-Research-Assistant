@@ -344,7 +344,7 @@ def entry_level(entry, dated, day):
 
 def entry_result(entry, level, items, judge, nightly):
     """One entry graded: its groups, level (entry_level), status and, for a required one, the judge's verdict per
-    fact."""
+    fact, with whether each wrong one was as in its source."""
     evidence = entry["evidence"]
     groups = ["overall"] + (["archive"] if evidence["held"] else []) + (
         ["production"] if evidence["held"] and evidence["source"] in nightly else [])
@@ -357,14 +357,37 @@ def entry_result(entry, level, items, judge, nightly):
         facts = [{"verdict": "missing", "items": [], "why": "the run left no finished item", "as_in_source": None}
                  ] * len(entry["facts"])
     else:
-        result["judge_answer"] = answer = judge.facts(items, entry)  # kept whole, as the judge gave it
+        result["judge_answer"] = answer = judge.facts(judging.finished(items), entry)  # kept whole, as the judge gave it
         facts = unreadable(judging.checked_facts, answer, entry, items)
         if isinstance(facts, dict):
             return {**result, "status": "unreadable", "facts": None, "judge_unreadable": facts["unreadable"],
                     "facts_asked": len(entry["facts"])}
+        facts, answers = with_sources(facts, entry, items, judge)
+        if answers:
+            result["source_answers"] = answers
         if unread := [f"fact {n}: {each['unread']}" for n, each in enumerate(facts, 1) if "unread" in each]:
             result["judge_unreadable"] = "; ".join(unread)
     return {**result, "status": entry_status([each["verdict"] for each in facts]), "facts": facts}
+
+
+def with_sources(facts, entry, items, judge):
+    """(the graded facts, each wrong one with whether the first item the judge named for it states it as its own source
+    does; the judge's answers to that, whole, by "fact <n>"). A wrong fact it cannot be asked of, or whose answer
+    cannot be read, stays wrong, with why in its `unread`."""
+    found, answers = [], {}
+    for n, (each, stated) in enumerate(zip(facts, entry["facts"], strict=True), 1):
+        if each["verdict"] == "wrong":
+            said = {"unreadable": "the judge named no item whose source it could be asked about"}
+            if each["items"]:
+                answers[f"fact {n}"] = answer = judge.source(judging.evidence(items[each["items"][0] - 1]),
+                                                             stated["fact"])
+                said = unreadable(judging.checked_source, answer)
+            if isinstance(said, dict):
+                each = {**each, "unread": "; ".join(filter(None, (each.get("unread"), said["unreadable"])))}
+            else:
+                each = {**each, "as_in_source": said}
+        found.append(each)
+    return found, answers
 
 
 def entry_status(verdicts):
@@ -411,7 +434,7 @@ def outcome_results(day, items, judge, leaks):
     listed = [("correction", each) for each in day.get("source_corrections", [])]
     listed += [("source error", each) for each in day.get("source_errors", [])]
     for kind, each in listed:
-        answer = judge.outcome(items, each) if items else None
+        answer = judge.outcome(judging.finished(items), each) if items else None
         chosen = unreadable(judging.checked_outcome, answer, each) if items else {
             "response": None, "why": "the run left no finished item"}
         if "unreadable" in chosen:

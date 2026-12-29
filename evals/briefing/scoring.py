@@ -33,11 +33,12 @@ THRESHOLDS = {"nightly_source_coverage_minimum": COVERAGE_MINIMUM, "nightly_sour
               "unreadable_stop_nights": UNREADABLE_STOP}
 
 RULES = {
-    "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. One item may cover the "
+    "facts": "Required facts are graded one by one by the judge: covered, missing or wrong. It is shown the finished "
+             "text of the items for this, never the claims, figures and quotes they rest on. One item may cover the "
              "facts of several entries. Pass and fail measure factual accuracy: a fact stated otherwise than the "
-             "reference is wrong even when the source the briefing was given was itself wrong. The judge also says "
-             "of each wrong fact whether the item stated it as the claims and figures it rests on do (a source "
-             "error) or not (a fidelity error as well).",
+             "reference is wrong even when the source the briefing was given was itself wrong. Of each wrong fact "
+             "the judge is then asked apart, and shown the claims and figures its item rests on, whether the item "
+             "stated it as they do (a source error) or not (a fidelity error as well).",
     "entries": "Credit is per fact. A required entry is complete when every fact is covered, partial when some are "
                "covered and not all (a wrong fact beside them keeps them their credit), wrong when none is covered "
                "and any is stated wrongly, and missed when none is covered or wrong. It appears (counts for recall) "

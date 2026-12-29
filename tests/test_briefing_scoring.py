@@ -23,7 +23,7 @@ import openai
 from evals.briefing import audit, causes, copies, judge, leakage, paid, publishing_record, reference, replay, scoring
 from evals.briefing.report import reranking_line
 from evals.briefing.demo import (
-    ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
+    ScriptedJudge, Writer, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import carried, money, picking
 from scripts.deploy import briefing_ready
@@ -1174,22 +1174,24 @@ class JudgeTests(unittest.TestCase):
         self.entry = {"id": "storage-draw", "facts": [{"fact": "Fact 1."}, {"fact": "Fact 2."}]}
         self.items = [{"number": 1}]
 
-    def test_a_wrong_fact_says_whether_the_item_stated_it_as_its_own_sources_did(self):
-        answer = {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98", "as_in_source": True},
-                            {"verdict": "covered", "items": [1], "why": "", "as_in_source": True}]}
-        checked = judge.checked_facts(answer, self.entry, self.items)
-        self.assertEqual([each["as_in_source"] for each in checked], [True, None])
+    def test_the_facts_answer_says_nothing_of_the_source_whatever_a_judge_puts_there(self):
+        for given in ({}, {"as_in_source": True}, {"as_in_source": "yes"}):
+            with self.subTest(given):
+                answer = {"facts": [{"verdict": "wrong", "items": [1], **given}, {"verdict": "missing", "items": []}]}
+                [wrong, missing] = judge.checked_facts(answer, self.entry, self.items)
+                self.assertEqual((wrong["verdict"], wrong["as_in_source"], missing["verdict"]), ("wrong", None, "missing"))
+                self.assertNotIn("unread", wrong)
 
-    def test_a_wrong_fact_without_a_yes_or_no_on_its_source_is_still_wrong_with_its_source_unknown(self):
-        for given in ({}, {"as_in_source": "yes"}, {"as_in_source": None}):
-            answer = {"facts": [{"verdict": "wrong", "items": [1], **given}, {"verdict": "missing", "items": []}]}
-            [wrong, missing] = judge.checked_facts(answer, self.entry, self.items)
-            self.assertEqual((wrong["verdict"], wrong["as_in_source"], missing["verdict"]), ("wrong", None, "missing"))
-            self.assertIn("as_in_source", wrong["unread"])
-            self.assertNotIn("unread", missing)
+    def test_the_source_answer_is_true_or_false_and_nothing_else(self):
+        self.assertIs(judge.checked_source({"as_in_source": True, "why": "said"}), True)
+        self.assertIs(judge.checked_source({"as_in_source": False}), False)
+        for answer in ({}, {"as_in_source": "true"}, {"as_in_source": None}, {"as_in_source": 1}, {"unreadable": "cut off"},
+                       [True], True, None, "x"):
+            with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
+                judge.checked_source(answer)
 
     def test_one_fact_that_cannot_be_read_does_not_hide_the_others(self):
-        wrong = {"verdict": "wrong", "items": [1], "as_in_source": False, "why": "80 not 98"}
+        wrong = {"verdict": "wrong", "items": [1], "why": "80 not 98"}
         for bad in ("covered", None, {"verdict": ["covered"], "items": [1]}, {"verdict": {"x": 1}, "items": [1]},
                     {"verdict": "right", "items": [1]}, {"items": [1]},
                     # Credit for an item the briefing does not have is no credit.
@@ -1200,7 +1202,7 @@ class JudgeTests(unittest.TestCase):
                 [unread, read] = judge.checked_facts({"facts": [bad, wrong]}, self.entry, self.items)
                 self.assertEqual((unread["verdict"], unread["items"]), ("unreadable", []))
                 self.assertTrue(unread["unread"])
-                self.assertEqual((read["verdict"], read["as_in_source"]), ("wrong", False))
+                self.assertEqual((read["verdict"], read["items"]), ("wrong", [1]))
         # A wrong fact is an error whatever its items say, and so is counted.
         [read, _] = judge.checked_facts({"facts": [{**wrong, "items": "1"}, wrong]}, self.entry, self.items)
         self.assertEqual((read["verdict"], read["items"]), ("wrong", []))
@@ -1273,7 +1275,7 @@ class JudgeTests(unittest.TestCase):
                                             "credits": ["Reuters"]},
                                            {"statement": "Prices rose.", "quotes": ["fell by 98"],
                                             "sources": [source]}]})
-        for instructions in (judge.FACTS, judge.ITEMS):
+        for instructions in (judge.ITEMS, judge.SOURCE):
             self.assertIn("reported_by", instructions)
 
     def test_an_outcome_answer_of_any_other_shape_cannot_be_scored(self):
@@ -1329,9 +1331,12 @@ class RunnerTests(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(briefing_ready, "TEST", self.root / "briefing_test.json"))
         self.made = []
 
-    def approve_judge(self, name=ScriptedJudge.name):
-        """The held-out days are scored by the approved judge model alone: here a fake."""
-        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", name))
+    def approve_scoring(self, judge_model=ScriptedJudge.name):
+        """The held-out days are scored by the approved rules, judge's instructions and judge model alone: here the
+        code's own rules and instructions, whatever Karim has approved of them, and a fake judge."""
+        for name, approved in (("APPROVED_RULES", scoring.RULES_VERSION), ("APPROVED_JUDGE", judge.PROMPT_VERSION),
+                               ("APPROVED_JUDGE_MODEL", judge_model)):
+            self.enterContext(unittest.mock.patch.object(briefing_ready, name, approved))
 
     def write_days(self, development, model="fake-model", held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
                                                  "quiet_test": "empty"},)):
@@ -1379,6 +1384,54 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["causes"]["generation failure"], 1)
         self.assertEqual(run["recall"]["own"]["share"], 1.0)
 
+    def noted_models(self, day, kind, withheld):
+        """The models, whose research also notes the record the item leaves out."""
+        return fake_models(self.corpus, questions={"snapshot-1": "Why did storage fall?"}, answers={
+            "Why did storage fall?": {"shown": ["P1.1"], "claims": [
+                (f"Stocks: {QUOTE}.", "P1.1", f"{QUOTE}, {OTHER}"), (f"It was {OTHER}.", "P1.1", OTHER)]}},
+            leave_out=("It was",), withheld=withheld)
+
+    def test_a_fact_that_stands_only_in_the_notes_behind_an_item_is_missing(self):
+        class Generous(ScriptedJudge):  # credits a quote found anywhere in what it is shown of the items
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered" if fact["quotes"][0] in json.dumps(items) else "missing",
+                                   "items": [1], "why": ""} for fact in entry["facts"]]}
+
+        for grading in (ScriptedJudge(), Generous()):
+            with self.subTest(type(grading).__name__):
+                result = self.score(judge=grading, models_for=self.noted_models)
+                day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+                self.assertEqual([each["verdict"] for each in day["entries"][0]["facts"]], ["covered", "missing"])
+
+    def test_the_facts_and_outcome_questions_are_shown_the_finished_text_alone_and_the_items_question_its_evidence(self):
+        self.write_days([{**self.news, "source_errors": [
+            {"entry": "storage-draw", "what": "The bulletin was wrong.", "outcomes": [{"response": "x", "grade": "pass"}]}]}])
+        approve("development", "Karim", folder=self.days)
+        shown = {}
+
+        class Watching(ScriptedJudge):
+            def facts(self, items, entry):
+                shown["facts"] = items
+                return super().facts(items, entry)
+
+            def items(self, items):
+                shown["items"] = items
+                return super().items(items)
+
+            def outcome(self, items, listed):
+                shown["outcome"] = items
+                return super().outcome(items, listed)
+
+        def models(day, kind, withheld):  # an item of two sentences
+            return replace(self.noted_models(day, kind, withheld), write=Writer())
+        self.score(judge=Watching(), models_for=models)
+        finished = [{"number": 1, "text": f"Stocks: {QUOTE}. It was {OTHER}."}]
+        self.assertEqual((shown["facts"], shown["outcome"]), (finished, finished))
+        [item] = shown["items"]
+        self.assertEqual(set(item), {"number", "sentences", "claims", "figures"})
+        self.assertEqual(item["sentences"], [f"Stocks: {QUOTE}.", f"It was {OTHER}."])
+        self.assertEqual([claim["quotes"] for claim in item["claims"]], [[f"{QUOTE}, {OTHER}"], [OTHER]])
+
     def test_a_story_its_publisher_edited_on_a_day_it_does_not_give_is_left_out_of_the_scores_never_missed(self):
         note = "This article was updated to correct a figure."
         with closing(sqlite3.connect(self.archive)) as db, db:
@@ -1410,6 +1463,54 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["fidelity"]["facts_unlike_source"], ["2026-06-16 storage-draw fact 2"])
         [cause] = [each for each in run["missed"] if each["entry"] == "storage-draw"]
         self.assertEqual((cause["verdict"], cause["source_error"]), ("wrong", False))
+
+    def test_the_source_question_is_asked_once_of_each_wrong_fact_about_one_item_with_its_evidence(self):
+        asked = []
+
+        class Watching(ScriptedJudge):
+            def source(self, item, fact):
+                asked.append((item, fact))
+                return {**super().source(item, fact), "why": "as its quote"}
+
+        result = self.score(judge=Watching(wrong={"Fact 2.": "80 billion"}))
+        self.assertEqual(len(asked), 2)  # one wrong fact in each of the day's two runs, and one covered beside it
+        self.assertEqual(asked[0], ({"number": 1, "text": f"Stocks: {QUOTE}.", "figures": [],
+                                     "claims": [{"statement": f"Stocks: {QUOTE}.", "quotes": [QUOTE], "sources": []}]},
+                                    "Fact 2."))
+        [entry] = json.loads((result / "days/2026-06-16/archive/day.json").read_text())["entries"]
+        self.assertEqual([each["as_in_source"] for each in entry["facts"]], [None, True])
+        self.assertEqual(entry["source_answers"], {"fact 2": {"as_in_source": True, "why": "as its quote"}})
+        asked.clear()
+        entry = json.loads((self.score(judge=Watching()) / "days/2026-06-16/archive/day.json").read_text())["entries"][0]
+        self.assertEqual((asked, "source_answers" in entry), ([], False))
+
+    def test_a_wrong_fact_whose_source_question_has_no_readable_answer_stays_wrong_and_is_listed_apart(self):
+        class Unsaid(ScriptedJudge):
+            def __init__(self, items, answer):
+                super().__init__()
+                self.named, self.answer = items, answer
+
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered", "items": [1]}, {"verdict": "wrong", "items": self.named}]}
+
+            def source(self, item, fact):
+                return self.answer
+
+        for named, answer, why in (([1], {"unreadable": "the judge's answer was not JSON: maybe"}, "not JSON: maybe"),
+                                   ([1], {"as_in_source": "yes"}, "'yes'"),
+                                   ([], {"as_in_source": True}, "named no item"),
+                                   ([9], {"as_in_source": True}, "named no item")):
+            with self.subTest(why, named=named):
+                result = self.score(judge=Unsaid(named, answer))
+                [entry] = json.loads((result / "days/2026-06-16/archive/day.json").read_text())["entries"]
+                self.assertEqual((entry["facts"][1]["verdict"], entry["facts"][1]["as_in_source"]), ("wrong", None))
+                self.assertIn(why, entry["judge_unreadable"])
+                self.assertEqual(entry.get("source_answers"), {"fact 2": answer} if named == [1] else None)
+                run = self.scores(result)["runs"]["archive"]
+                wrong = ["2026-06-16 storage-draw fact 2"]
+                self.assertEqual((run["wrong_answers"]["wrong_facts"], run["fidelity"]["facts_source_unknown"],
+                                  run["wrong_answers"]["source_errors"], run["fidelity"]["facts_unlike_source"]),
+                                 (wrong, wrong, [], []))
 
     def test_an_item_dropped_unchecked_is_reported_apart_and_never_counted_as_a_wrong_statement(self):
         def unpaid(instructions, text):
@@ -1588,7 +1689,7 @@ class RunnerTests(unittest.TestCase):
         self.score()
         with self.assertRaisesRegex(Refused, "the judge model scripted fake judge, not the approved gpt-6-luna"):
             self.score("held_out")
-        self.approve_judge()
+        self.approve_scoring()
         first = self.score("held_out")
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
@@ -1596,7 +1697,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_held_out_days_wait_for_a_complete_development_pass_of_the_same_code_and_judge(self):
         """The rules' version is a digest of their words: a change to entry_level, say, leaves it as it was."""
-        self.approve_judge()
+        self.approve_scoring()
         approve("held_out", "Karim", folder=self.days)
         (self.days / "frozen.json").write_text(json.dumps({"commit": "f00d"}))
         with self.assertRaisesRegex(Refused, "there is none"):
@@ -1635,7 +1736,7 @@ class RunnerTests(unittest.TestCase):
     def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
                 "items": [an_entry(), {**an_entry(held=False), "id": "elsewhere"}]}
-        self.approve_judge()
+        self.approve_scoring()
         self.write_days([], held_out=[news])
         approve("held_out", "Karim", folder=self.days)
         approve("development", "Karim", folder=self.days)
@@ -1706,10 +1807,17 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(saved["not_evaluable"], sum(own["levels"].values()) - of)
                 self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS) == [], passes)
 
-    def test_the_approved_versions_are_the_ones_the_test_uses(self):
-        """Changing the scoring rules or the judge's instructions needs Karim's approval again: then change both."""
-        self.assertEqual((briefing_ready.APPROVED_RULES, briefing_ready.APPROVED_JUDGE),
-                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
+    def test_held_out_days_are_refused_while_the_scoring_rules_and_judges_instructions_wait_for_approval(self):
+        """Karim approved earlier versions of both. Once he approves these, briefing_ready.py names them, and this test
+        says that they are the approved ones."""
+        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", ScriptedJudge.name))
+        approve("held_out", "Karim", folder=self.days)
+        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
+        self.score()
+        with self.assertRaisesRegex(Refused, "would be scored by the scoring rules .*, not the approved 02174540bb09a4b4 "
+                                             "and by the judge's instructions .*, not the approved 812664a7831a8ac7$"):
+            self.score("held_out")
+        self.assertEqual(list(self.out.glob("held_out-*")), [])
 
     def test_a_model_changed_without_a_new_version_is_refused(self):
         (self.days / "model.json").write_text(json.dumps({"model": "other"}))
@@ -2153,6 +2261,37 @@ class SavedNightsTests(unittest.TestCase):
             "fingerprint": reference.current_version(self.days)["fingerprint"],
             "read": checksums(self.archive, self.corpus), **changed})
 
+    def test_a_round_graded_by_other_instructions_is_graded_anew_and_none_of_its_answers_is_used(self):
+        class Asked(ScriptedJudge):
+            def __init__(self, **scripted):
+                super().__init__(**scripted)
+                self.asked = []
+
+            def facts(self, items, entry):
+                self.asked.append("facts")
+                return super().facts(items, entry)
+
+            def items(self, items):
+                self.asked.append("items")
+                return super().items(items)
+
+            def source(self, item, fact):
+                self.asked.append("source")
+                return super().source(item, fact)
+
+        with unittest.mock.patch.object(judge, "PROMPT_VERSION", "812664a7831a8ac7"):
+            before = self.score(judge=ScriptedJudge())
+        def scores(result):
+            return json.loads((result / "scores.json").read_text())
+
+        regrading, again = Asked(wrong={"Fact 2.": "Stocks:"}), Asked()
+        after = self.score(saved=self.saved(before), judge=regrading)
+        self.assertEqual(regrading.asked, ["facts", "source", "items"] * 2)
+        self.assertEqual(scores(after)["runs"]["archive"]["fidelity"]["facts_unlike_source"],
+                         ["2026-06-16 storage-draw fact 2"])
+        self.assertEqual(scores(self.score(saved=self.saved(after), judge=again)), scores(after))
+        self.assertEqual(again.asked, [])  # those to the instructions as they are now were kept, the source's too
+
     def test_the_night_a_failed_judge_call_left_ungraded_is_taken_and_only_the_others_are_made(self):
         whole = self.score()
         stopped = self.stopped_by_its_judge(after=1)  # the second run's night was paid for and never graded
@@ -2312,17 +2451,18 @@ class MostItCouldSpendTests(unittest.TestCase):
         # once replayed, so each night counts at $0.10.
         self.assertEqual(most["runs"], 6)
         self.assertAlmostEqual(most["nights"], 0.60)
-        # Per run, at most: one facts call per evaluable required entry, one items call and one per listed outcome.
+        # Per run, at most: one facts call per evaluable required entry and one source call beside it, one items call
+        # and one per listed outcome.
         # The news day has one entry and no outcome; the quiet days have neither, so only an items call each.
-        self.assertEqual(most["judge_calls"], 8)
+        self.assertEqual(most["judge_calls"], 10)
         # 48,000 request bytes at $0.10 a million and 8,000 output tokens at $0.50 a million.
         self.assertAlmostEqual(most["judge_call_most"], 0.0088)
-        self.assertAlmostEqual(most["judge"], 0.0704)
-        self.assertAlmostEqual(most["total"], 0.6704)
+        self.assertAlmostEqual(most["judge"], 0.088)
+        self.assertAlmostEqual(most["total"], 0.688)
 
     def test_without_a_judge_model_only_the_nights_are_priced(self):
         most = paid.most_it_could_spend("development", judge_model=None, folder=self.days, repo=self.repo)
-        self.assertEqual((most["judge_calls"], most["judge"], most["total"]), (8, None, None))
+        self.assertEqual((most["judge_calls"], most["judge"], most["total"]), (10, None, None))
 
 
 class FakeProvider:
@@ -2373,19 +2513,22 @@ class ModelJudgeTests(unittest.TestCase):
 
     def test_each_call_sends_its_instructions_and_input_and_returns_the_parsed_answer_metered_on_its_own_cap(self):
         provider = FakeProvider('{"facts": [{"verdict": "covered", "items": [1], "why": "said"}]}',
-                                '{"items": []}', '{"response": null, "why": "not mentioned"}')
+                                '{"items": []}', '{"response": null, "why": "not mentioned"}',
+                                '{"as_in_source": true, "why": "as quoted"}')
         made = self.judge(provider)
         items, entry = [{"number": 1, "sentences": ["Stocks fell."]}], {"id": "e", "facts": ["Stocks fell."]}
         self.assertEqual(made.facts(items, entry)["facts"][0]["verdict"], "covered")
         self.assertEqual(made.items(items), {"items": []})
         self.assertEqual(made.outcome(items, {"entry": "e", "outcomes": []})["response"], None)
+        self.assertEqual(made.source(items[0], "Stocks fell.")["as_in_source"], True)
         instructions = [body["instructions"] for body in provider.sent]
-        self.assertEqual(instructions, [judge.FACTS, judge.ITEMS, judge.OUTCOME])
+        self.assertEqual(instructions, [judge.FACTS, judge.ITEMS, judge.OUTCOME, judge.SOURCE])
         first = provider.sent[0]
         self.assertEqual((first["model"], first["max_output_tokens"], first["store"]),
                          ("gpt-6-luna", paid.JUDGE_MAX_OUTPUT_TOKENS, False))
         self.assertEqual(json.loads(first["input"]), {"items": items, "entry": entry})
-        self.assertEqual(round(self.spend.spent(), 6), round(3 * price("gpt-6-luna", 1000, 200), 6))
+        self.assertEqual(json.loads(provider.sent[3]["input"]), {"item": items[0], "fact": "Stocks fell."})
+        self.assertEqual(round(self.spend.spent(), 6), round(4 * price("gpt-6-luna", 1000, 200), 6))
         self.assertEqual(made.name, "gpt-6-luna")
 
     def test_an_answer_that_is_not_json_or_was_cut_off_is_unreadable_never_guessed(self):
@@ -2497,6 +2640,9 @@ class UnreadableJudgeTests(unittest.TestCase):
         class Partly(ScriptedJudge):
             def facts(self, items, entry):
                 return {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98"}, "covered"]}
+
+            def source(self, item, fact):
+                return {"why": "hard to say"}
 
             def items(self, items):
                 return {"items": [{"item": 1, "unsupported": [{"statement": "a cause"}], "repeats": "none"}]}
@@ -2733,7 +2879,7 @@ class PaidPassTests(unittest.TestCase):
             return provider(request)
         result = self.score_paid(transport=httpx.MockTransport(answer))
         manifest = json.loads((result / "result.json").read_text())
-        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 0.0352)  # 4 calls at most, $0.0088 each
+        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 0.0528)  # 6 calls at most, $0.0088 each
         self.assertTrue(timeouts)
         self.assertEqual(set(timeouts), {240})
 
@@ -2801,6 +2947,7 @@ class PaidPassTests(unittest.TestCase):
         self.assertIn("judge judge-x-2026-01-01", report)
 
     def held_out_after(self, development_version, held_out_version):
+        RunnerTests.approve_scoring(self, "gpt-6-luna")
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
         complete = {"state": "complete", "runs": {"scored": 2, "planned": 2}, "uncommitted_design_changes": [],
                     "model": "gpt-6-luna", "judge": {"name": "gpt-6-luna", "prompt_version": judge.PROMPT_VERSION},
@@ -3167,12 +3314,12 @@ class PaidCommandTests(unittest.TestCase):
                      ("development", "--judge-model", "gpt-6-luna", "--most", "1")):
             code, printed = self.run_main(*argv)
             self.assertEqual(code, 2)
-            # One day, two runs: two nights at $0.10; the judge at most 4 calls (a facts and an items call a run).
+            # One day, two runs: two nights at $0.10; the judge at most 6 calls (a facts, a source and an items call a run).
             self.assertIn("Nights: at most $0.20 (2 nights at $0.10;", printed)
-            self.assertIn("Judge (gpt-6-luna): at most $0.04 (4 calls at most, if every run leaves finished items, each at "
+            self.assertIn("Judge (gpt-6-luna): at most $0.05 (6 calls at most, if every run leaves finished items, each at "
                           "most $0.0088", printed)
-            self.assertIn("At most $0.24 in all.", printed)
-            self.assertIn("A lower --most is allowed, down to $0.14 (one night and the judge's most)", printed)
+            self.assertIn("At most $0.25 in all.", printed)
+            self.assertIn("A lower --most is allowed, down to $0.15 (one night and the judge's most)", printed)
             self.assertIn("stops before any night that could take it past the cap", printed)
             self.assertNotIn("recommended", printed)
             self.assertIn("Nothing was called", printed)
@@ -3216,14 +3363,15 @@ class PaidCommandTests(unittest.TestCase):
         self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again; the "
                       "judge is asked only for what it has not answered readably", printed)
         self.assertIn("Nights: at most $0.00 (0 nights at $0.10;", printed)
-        self.assertIn("down to $0.04 (the judge's most)", printed)
-        code, _ = self.run_main(*argv, "--most", "0.04", "--yes")
+        self.assertIn("down to $0.05 (the judge's most)", printed)
+        code, _ = self.run_main(*argv, "--most", "0.06", "--yes")
         self.assertEqual((code, self.paid.call_args.kwargs["earlier"]), (0, made))
         code, printed = self.run_main("development", "--from", str(self.root / "nowhere"))
         self.assertEqual(code, 2)
         self.assertIn("refused: there is no result to take nights from", printed)
 
     def test_a_held_out_dry_run_says_whether_the_pass_would_count_and_refuses_another_judge(self):
+        RunnerTests.approve_scoring(self, "gpt-6-luna")
         self.write_days([self.news], model="gpt-6-luna", held_out=[self.news])
         for part in ("development", "held_out"):
             approve(part, "Karim", folder=self.days)
@@ -3278,7 +3426,7 @@ class PaidCommandTests(unittest.TestCase):
     def test_a_cap_below_the_nights_maximum_or_a_judge_without_a_price_is_refused(self):
         code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.13", "--yes")
         self.assertEqual(code, 2)
-        self.assertIn("below one night and the judge's most ($0.14)", printed)
+        self.assertIn("below one night and the judge's most ($0.15)", printed)
         for most in ("nan", "inf", "-1"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.run_main("development", "--judge-model", "gpt-6-luna", "--most", most, "--yes")
@@ -3292,11 +3440,11 @@ class PaidCommandTests(unittest.TestCase):
         result.mkdir(parents=True)
         (result / "report.md").write_text("# The report")
         self.paid.return_value = result
-        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.15", "--yes")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.16", "--yes")
         self.assertEqual(code, 0)
-        self.assertIn("--most $0.15 is below the most the pass could spend ($0.24)", printed)
+        self.assertIn("--most $0.16 is below the most the pass could spend ($0.25)", printed)
         self.assertIn("stops before any night that could take it past", printed)
-        self.assertEqual(self.paid.call_args.kwargs["most"], 0.15)
+        self.assertEqual(self.paid.call_args.kwargs["most"], 0.16)
 
     def test_a_paid_pass_the_runner_refuses_prints_why_and_calls_nothing(self):
         self.paid.side_effect = Refused("the archive is at version 5, and the scorer needs version 7 or later")

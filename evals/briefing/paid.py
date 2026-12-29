@@ -226,7 +226,7 @@ class PassGuard:
 
 
 class ModelJudge:
-    """The judge's three calls (judge.py) answered by one model. An answer that is not JSON, or was cut off, is
+    """The judge's four calls (judge.py) answered by one model. An answer that is not JSON, or was cut off, is
     returned as {"unreadable": why} for the runner to record; it is never guessed, and so is an input too long to send
     (JUDGE_MAX_REQUEST_BYTES). A call the provider fails is tried again after each of JUDGE_WAITS, every try reserved
     (the client itself never retries, so nothing is sent unreserved); one that keeps failing, any other error, or a
@@ -243,6 +243,9 @@ class ModelJudge:
 
     def outcome(self, items, listed):
         return self.ask("outcome", {"items": items, "listed": listed})
+
+    def source(self, item, fact):
+        return self.ask("source", {"item": item, "fact": fact})
 
     def ask(self, call, payload):
         # Screened as everything the briefing sends a model is: personal data redacted, and an input holding text that
@@ -531,10 +534,11 @@ def vectors_of(index, ids):
 
 
 def judge_calls(days):
-    """The most judge calls a pass of these days can make: in each run, one facts call per required entry whose
-    evidence has a level, one items call and one call per listed correction or source error. A run with no finished
-    item calls none of them, so this is the most, reached only when every run leaves items (a quiet day's too)."""
-    per_kind = sum(sum(1 for entry in day["items"] if entry["required"]
+    """The most judge calls a pass of these days is given room for: in each run, one facts call and one source call per
+    required entry whose evidence has a level, one items call and one call per listed correction or source error. A run
+    with no finished item calls none of them, and a source call is made only for a wrong fact, so most passes make far
+    fewer. An entry with several wrong facts asks one of each, which the unused room pays for."""
+    per_kind = sum(sum(2 for entry in day["items"] if entry["required"]
                       and entry["evidence"]["availability"] != "unknown")
                   + 1 + len(day.get("source_corrections", [])) + len(day.get("source_errors", [])) for day in days)
     return per_kind * len(RUN_KINDS)

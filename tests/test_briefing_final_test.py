@@ -44,6 +44,9 @@ class Answering:
     def outcome(self, items, listed):
         return self.answer("outcome")
 
+    def source(self, item, fact):
+        return self.answer(fact)
+
     def answer(self, asked):
         self.asked.append(asked)
         answer = self.answers.pop(0)
@@ -127,6 +130,18 @@ class KeptAnswersTests(unittest.TestCase):
         self.assertEqual(outcome({"response": 1}), ({"response": 1}, ["outcome"]))
         self.assertEqual(outcome(), ({"response": 1}, []))
 
+    def test_a_source_answer_is_kept_for_its_item_and_fact_and_asked_for_again_only_when_it_could_not_be_read(self):
+        item = {"number": 1, "text": "Stocks fell.", "claims": [], "figures": []}
+
+        def source(*answers, fact="Fact 1.", **changed):
+            return self.asked(lambda judge: judge.source({**item, **changed}, fact), *answers)
+        source({"as_in_source": "perhaps"})
+        self.assertEqual(source({"as_in_source": False}), ({"as_in_source": False}, ["Fact 1."]))
+        self.assertEqual(source(), ({"as_in_source": False}, []))
+        self.assertEqual(source({"as_in_source": True}, fact="Fact 2.")[1], ["Fact 2."])
+        self.assertEqual(source({"as_in_source": True}, text="Stocks rose.")[1], ["Fact 1."])
+        self.assertEqual(kept.asked_again(self.folder), 1)
+
     def test_another_judge_other_instructions_or_a_changed_entry_are_asked_anew(self):
         whole = {"facts": [verdict("missing")] * 3}
         self.facts(whole)
@@ -142,12 +157,13 @@ class FinalTestTests(unittest.TestCase):
     """The held-out part run twice, stopped partway, and completed."""
 
     Runner = scoring_tests.RunnerTests
-    write_days, models, score, approve_judge = Runner.write_days, Runner.models, Runner.score, Runner.approve_judge
+    write_days, models, score = Runner.write_days, Runner.models, Runner.score
+    approve_scoring = Runner.approve_scoring
     failing_models = scoring_tests.ProviderFailureTests.failing_models
 
     def setUp(self):
         self.Runner.setUp(self)
-        self.approve_judge()
+        self.approve_scoring()
         later = {**self.news, "cutoff": "2026-06-17", "items": [
             {**an_entry(document_id="eia_news:2", quotes=("Minor.",)), "id": "minor"}]}
         self.write_days([self.news], held_out=[self.news, later])
