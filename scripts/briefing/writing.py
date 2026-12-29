@@ -2,8 +2,9 @@
 
 The writer is given, for each pick whose research counts, the claims that survived the assistant's quote check (with
 the title, date and publisher of what each quotes) and the checked figures handed in to its question, each marked as
-new tonight or as background (research.py). Nothing else: no list, no passage, no question. Each entry is screened
-first (screening.py).
+new tonight or as background (research.py), and the question the research was asked. The question guides which facts to
+tell and is no source: it has no id, so no sentence can rest on it. Nothing else: no list, no passage. Each entry is
+screened first (screening.py), and a question held back leaves its development without one.
 
 It answers with one item per development, each a few sentences, and every sentence names the ids of the claims and
 figures it rests on. Ids go beside the text, never in it: code takes out a bracket that holds nothing but the item's
@@ -53,6 +54,11 @@ ids of the claims and figures it rests on, in "rests_on" only, never in "text", 
 other facts, no cause they do not state, no arithmetic of your own, a forecast called a forecast and a past figure a
 past figure, and the day a price or storage figure is for. Leave out a development its claims do not support.
 
+"question" is what the research was asked. It says what the item should tell and states nothing: take no fact, figure,
+name or cause from it, and say nothing about a part of it the claims leave unanswered. When the claims hold more than
+the item can, tell first what happened, then the comparison or breakdown that explains it best, then the cause and any
+condition.
+
 "tonight" is the day the briefing is for. Say when a thing happened by the date its claim or figure gives, not by
 "today", "yesterday" or "this week", and add no year they do not give. Call a thing a record, the largest, the latest or
 the first only where they do. {SOURCES}
@@ -70,10 +76,10 @@ PROMPT_VERSION = sha256(INSTRUCTIONS.encode()).hexdigest()[:16]
 
 
 def writer_input(picks, research, figure_texts, origins=None, publishers=None, *, day):
-    """(what the writer receives, ids screened out): for each counted pick, its claims and its figures, each with
-    whether it is new tonight. `day` is the night's, told to the writer. `origins` are the outlets behind quoted
-    documents (outlets.origins); a claim only they support says so. `publishers` says who published each quoted document
-    (outlets.publishers)."""
+    """(what the writer receives, what was screened out: ids, or "the question of pick-1"): for each counted pick, the
+    question its research was asked, and its claims and its figures, each with whether it is new tonight. `day` is the
+    night's, told to the writer. `origins` are the outlets behind quoted documents (outlets.origins); a claim only they
+    support says so. `publishers` says who published each quoted document (outlets.publishers)."""
     developments, screened_out = [], []
     for pick in picks:
         found = research[pick["id"]]
@@ -91,7 +97,11 @@ def writer_input(picks, research, figure_texts, origins=None, publishers=None, *
                 screened_out.append(entry["id"])
             else:
                 kept.append(shown)
+        asked = for_model({"question": pick["question"]})
+        if asked is None:
+            screened_out.append(f"the question of {pick['id']}")
         developments.append({"pick": pick["id"], "development": pick["development"],
+                             **(asked or {}),
                              "claims": [entry for entry in kept if entry["id"].startswith("claim-")],
                              "figures": [entry for entry in kept if not entry["id"].startswith("claim-")]})
     return {"tonight": day.isoformat(), "developments": developments}, screened_out

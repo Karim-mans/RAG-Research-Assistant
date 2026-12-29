@@ -243,7 +243,8 @@ class Origins(unittest.TestCase):
     def test_the_writer_is_told_which_claims_are_an_outlets(self):
         claims = [{"id": f"claim-1-{n}", "statement": "s", "citations": [{"title": "t", "date": "d", "entry": f"snapshot-{n}"}]}
                   for n in (1, 2)]
-        payload, _ = writer_input([{"id": "pick-1", "development": "d"}], {"pick-1": {"claims": claims, "figures": {}}}, {},
+        payload, _ = writer_input([{"id": "pick-1", "development": "d", "question": "q"}],
+                                  {"pick-1": {"claims": claims, "figures": {}}}, {},
                                   outlets.origins(self.archive, {1, 2}), day=date(2026, 12, 14))
         official, outlet = payload["developments"][0]["claims"]
         self.assertNotIn("reported_by", official)
@@ -266,7 +267,8 @@ class Origins(unittest.TestCase):
         citations = [{"title": "Minutes", "date": "2026-02-18", "entry": "snapshot-4"},
                      {"title": None, "date": None, "entry": "observed-RNGWHHD-2026-12-12-v1"}]  # a quoted figure
         claims = [{"id": "claim-1-1", "statement": "The Fed kept the rate.", "citations": citations, "on_new": True}]
-        payload, _ = writer_input([{"id": "pick-1", "development": "d"}], {"pick-1": {"claims": claims, "figures": {}}}, {},
+        payload, _ = writer_input([{"id": "pick-1", "development": "d", "question": "q"}],
+                                  {"pick-1": {"claims": claims, "figures": {}}}, {},
                                   publishers=publishers, day=date(2026, 2, 19))
         [claim] = payload["developments"][0]["claims"]
         self.assertEqual(claim["sources"], [{"title": "Minutes", "date": "2026-02-18", "publisher": "Federal Reserve Board",
