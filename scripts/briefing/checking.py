@@ -43,11 +43,12 @@ percentage points, 9 cents for $0.09). After "to" or "from" it is a level: never
 other of the two, or gives as a change ("fell 80 Bcf", "$6 lower"). After "by" it is a change: never an amount the
 support gives after "to" or "from" (but for a rate in percent, which is itself a change). Its value is the support's,
 or the support's rounded half up to the decimals the sentence shows (never one at an exact half, where rounding rules
-disagree, and never to zero). An amount with two scales ("1.1 billion million cubic feet") fails even where a claim
-has it, since its source miswrote it. A dated day must be a dated day of the support, or the day a source was
-published and given as its publisher's ("EIA reported on 10 February", publishers.py), a month with its year one of its
-months, and a bare number is never read from a date. "Today", "this week" or "last month" is read from the night's own
-day and must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support
+disagree, and never to zero). Where the support gives the unit of a from/to comparison once ("from 1.3 million barrels
+per day to 0.9 million"), both figures have it, each with its own scale. An amount with two scales ("1.1 billion
+million cubic feet") fails even where a claim has it, since its source miswrote it. A dated day must be a dated day of
+the support, or the day a source was published and given as its publisher's ("EIA reported on 10 February",
+publishers.py), a month with its year one of its months, and a bare number is never read from a date. "Today", "this
+week" or "last month" is read from the night's own day and must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support
 gives (wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
 "CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled", "by
 half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third"; "doubled",
@@ -248,7 +249,8 @@ def support_text(rests_on, given, sources=None):
     # An outlet's name is not in its claims, nor whose report it passes on, and the sentence has to give them.
     parts += dict.fromkeys(given[each]["reported_by"] for each in rests_on if given[each].get("reported_by"))
     parts += dict.fromkeys(name for each in rests_on for name in given[each].get("credits", ()))
-    return plain(" \n ".join(parts))
+    # Joined once plain, which writes every space alike: the break keeps two notes from being read as one comparison.
+    return " \n ".join(map(plain, parts))
 
 
 # Amounts: a number with its unit beside it, and the range word before it ("from 7% to 2%"). A sentence's
@@ -300,6 +302,22 @@ _THAN_BEFORE = re.compile(r"^(?:(?: (?:per|an?) |/)\w+)?,? (?:lower|higher|less|
                           r"rise|fall|cut|drop|gain|decline|reduction|worked out by code)\b", re.I)
 _JOINED = re.compile(r"^(?:(?: (?:per|an?) |/)\w+)?,? (?:and|or) $", re.I)
 
+# A source often gives the unit of a comparison once: "from 1.3 million barrels per day in the March STEO to 0.9
+# million", or "to 13.8 million barrels per day from 13.3 million". The second figure takes the first one's unit, and
+# keeps its own scale, if it has a scale and no unit. One must follow "from" and the other "to", with nothing between
+# them but the rest of the unit ("a day") and a month, a year or an edition. After the second must come a stop, a
+# comma, such a date or a word that is no noun: "3 million cargoes" are no barrels. A third figure in a row shares
+# nothing, nor does one that restates another ("equivalent to", "compared to"), nor a rate, which has no scale. Only the
+# support is read so. A sentence is read as it stands, so this never refuses one that passed without it.
+_WHEN = (rf"(?: (?:in|for|of)(?: (?:the|its|this|last|next|previous|prior|EIA's|last month's))*| (?:this|last|next))"
+         rf"(?: (?:{MONTH.pattern}|{_YEAR.pattern}|STEO|Short-Term Energy Outlook|outlook|forecast|report|edition|month|"
+         r"year)\b(?![-']))+| a (?:year|month|week) (?:earlier|ago)\b")
+_BETWEEN_ENDS = re.compile(rf"(?: (?:a|per) day|/d)?(?:{_WHEN})*,? ")
+_AFTER_ENDS = re.compile(rf"(?:{_WHEN})*(?:\s*(?:$|\n)|[.;](?!\w)|,(?! (?:or\b|(?:and )?[$£€]?\d))|"
+                         r" (?:as|while|because|after|when|since|compared)\b(?!-))")
+_NO_END = re.compile(r"\b(?:equivalent|equal|compared|close|or) $", re.I)
+_RATES = ("%", "percentage points", "basis points")
+
 
 def unit_of(written):
     return next(name for pattern, name in _AFTER if re.fullmatch(pattern, written, re.I))
@@ -339,6 +357,23 @@ def amounts(text, skip=()):
     return found
 
 
+def with_shared_units(text):
+    """The amounts of a support, where the second end of a comparison takes the unit its first end gives (above)."""
+    found = amounts(text)
+    ends = [n for n, each in enumerate(found) if each["range"] in ("to", "from")]
+    shared, in_a_row = {}, False
+    for first, second in pairwise(ends):
+        this, after = found[first], found[second]
+        compared = (this["range"] != after["range"]
+                    and _BETWEEN_ENDS.fullmatch(text[this["span"][1]:after["span"][0]]) is not None)
+        if (compared and not in_a_row and this["unit"] and this["unit"] not in _RATES and after["scale"]
+                and not after["unit"] and not _NO_END.search(text[:this["span"][0]])
+                and _AFTER_ENDS.match(text[after["span"][1]:])):
+            shared[second] = this["unit"]
+        in_a_row = compared
+    return [{**each, "unit": shared.get(n, each["unit"])} for n, each in enumerate(found)]
+
+
 def value(number):
     return Decimal(number.replace(",", ""))
 
@@ -373,7 +408,7 @@ def same_amount(written, held, rate=False):
 def amount_problems(sentence, support, skip):
     """(why each amount of a sentence with a unit is not one of its support's, the spans of those that are). An amount
     with no unit is held to appearing in the support as written (code_problems)."""
-    held = [each for each in amounts(support) if each["unit"]]
+    held = [each for each in with_shared_units(support) if each["unit"]]
     inflation = re.search(r"\binflation\b", sentence, re.I) is not None
     problems, found = [], []
     for written in amounts(sentence, skip):

@@ -922,6 +922,86 @@ class CodeCheckTest(unittest.TestCase):
             ("The scheme is worth 11 billion euros.", "The scheme is worth 11 billion yuan."),
             ("The line is 40 miles long.", "The line is 40 km long.")])
 
+    def test_the_two_ends_of_a_comparison_share_a_unit_given_once(self):
+        self.assert_code(True, [
+            ("Growth was cut from 1.3 million barrels per day in the March STEO to 0.9 million in the April STEO, a "
+             "0.4 million-barrel-per-day reduction.",
+             "Growth was cut to 0.9 million barrels per day in the April STEO."),
+            ("Output rises to 13.8 million barrels per day from 13.3 million.",
+             "Output rises from 13.3 million barrels per day."),
+            *((support, "Output rises to 14 million barrels per day.") for support in (
+                "Output rises from 13.3 million barrels a day in 2025 to 14 million in 2026.",
+                "Output rises from 13.3 million b/d last year to about 14 million this year, EIA said.",
+                "Output rises from 13.3 million b/d in its March 2025 outlook to 14 million as demand grows.",
+                "Output rises from 950,000 barrels per day to 14 million; prices fall to 3 million.",
+                "Output rises from 13.3 million b/d in the April report to 14 million in the May report.",
+                "Output rises from 13.3 million b/d in EIA's March STEO to 14 million.",
+                "Output rises from 13.3 million b/d in last month's outlook to 14 million in the previous forecast.",
+                "Output rises to 13.3 million b/d in May from 14 million a month earlier. It rises to 14 million b/d "
+                "from 13 million a week ago.")),
+            ("Output was 13.8 million barrels per day, up from 13.7 million barrels per day in May, and rises to 14 "
+             "million barrels per day in 2026, from 13.3 million a year earlier.",
+             "Output was 13.3 million barrels per day."),
+            ("Exports rise from 15.2 Bcf/d to 16.1 billion in 2026.", "Exports rise to 16.1 Bcf/d in 2026."),
+            ("Spending falls from $1.3 billion to 900 million.", "Spending falls to $900 million.")])
+        two_comparisons = ("Growth was cut from 1.3 million barrels per day to 0.9 million in 2025, and to 1.0 million "
+                           "barrels per day in 2026 from 1.2 million.")
+        self.assert_code(True, [(two_comparisons, "Growth was cut to 0.9 million barrels per day in 2025."),
+                                (two_comparisons, "Growth was cut from 1.2 million barrels per day.")])
+        unit_missing = two_comparisons.replace("1.0 million barrels per day", "1.0 million")
+        self.assert_code(False, [(unit_missing, sentence) for sentence in (
+            "Growth was cut to 1.0 million barrels per day.", "Growth was cut from 1.2 million barrels per day.")])
+
+    def test_a_shared_unit_makes_no_wrong_figure_right(self):
+        cut = "Growth was cut from 1.3 million barrels per day to 0.9 million."
+        self.assert_code(False, [
+            (cut, "Growth was cut to 0.8 million barrels per day."),
+            (cut, "Growth was raised from 0.9 to 1.3 million barrels per day."),
+            (cut, "Growth was cut from 0.9 million barrels per day."),
+            (cut, "Growth was cut by 0.9 million barrels per day."),
+            (cut, "Growth was cut to 0.9 million barrels."),
+            ("Stocks rose from 2 million barrels to 3 billion.", "Stocks rose to 3 million barrels."),
+            ("The share rose from 5% in 2025 to 2026.", "The share rose to 2026%."),
+            ("Stocks fell from 5 million barrels to 3.", "Stocks fell to 3 barrels."),
+            ("Sales went from 5% to 3 million.", "Sales went to 3 million %.")])
+
+    def test_a_figure_of_something_else_never_takes_a_unit(self):
+        barrels = "Stocks fell to 3 million barrels."
+        self.assert_code(False, [
+            ("Stocks fell from 5 million barrels to 3 million cargoes.", barrels),
+            ("Output fell from 5 million barrels per day; spending rose to 3 million.",
+             "Spending rose to 3 million barrels per day."),
+            *((support, barrels) for support in (
+                "Stocks fell from 5 million barrels in 2025. To 3 million homes it was a relief.",
+                "Stocks fell from 5 million barrels in the U.S. to 3 million.",
+                "Stocks fell from 5 million barrels while spending rose to 3 million.",
+                "Stocks fell from 5 million barrels, equivalent to 3 million.",
+                "Stocks were 5 million barrels and 3 million.",
+                "Stocks fell from 5 million barrels and 4 million tonnes to 3 million.",
+                "Stocks fell from 5 million barrels to $3 million.",
+                "Stocks fell from 5 million barrels to 3 million metric tons.",
+                "Stocks fell from 5 million barrels to 3 million new homes.",
+                "Stocks fell from 5 million barrels to 3 million 2025 homes.",
+                "Stocks fell from 5 million barrels to 3 million in 2025 homes.",
+                "Stocks fell from 5 million barrels to 3 million or 4 million tonnes.",
+                "Stocks fell from 5 million barrels to 3 million, 4 million and 5 million cargoes.",
+                "Stocks fell from 5 million barrels to 3 million a year.",
+                "Stocks fell from 5 million barrels to 3 million-dollar homes.",
+                "Stocks fell from 5 million barrels by 2 million to 3 million.")),
+            ("Stocks fell from 5 million barrels to 4 million to 3 million.", barrels),
+            ("Stocks fell from 5 million barrels to 4 million from 3 million.", "Stocks fell from 3 million barrels."),
+            ("Stocks fell from 5 million barrels to 4 million barrels from 3 million.",
+             "Stocks fell from 3 million barrels."),
+            ("Exports rose to 2 million tonnes, equivalent to 15 million barrels, from 1.5 million.",
+             "Exports rose from 1.5 million barrels.")])
+
+    def test_the_figures_of_two_notes_never_share_a_unit(self):
+        def problems(*statements):
+            given = {f"claim-1-{n}": {"statement": statement} for n, statement in enumerate(statements, 1)}
+            return checking.code_problems("Stocks fell to 3 million barrels.", checking.support_text(given, given))
+        self.assertEqual(problems("Stocks fell from 5 million barrels to 3 million"), [])
+        self.assertNotEqual(problems("Stocks fell from 5 million barrels", "to 3 million"), [])
+
     def test_an_amount_in_a_larger_unit_is_never_rounded_far(self):
         self.assert_code(False, [("Stocks were 2,397 Bcf.", "Stocks were about 2 trillion cubic feet."),
                                  ("Demand reached 759,180 MW.", "Demand reached 0.8 TW."),
