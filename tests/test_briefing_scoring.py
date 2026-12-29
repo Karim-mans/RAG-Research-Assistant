@@ -2021,17 +2021,10 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(saved["not_evaluable"], sum(own["levels"].values()) - of)
                 self.assertEqual(briefing_ready.test_problems(record, NIGHTLY_IN_TESTS) == [], passes)
 
-    def test_held_out_days_are_refused_while_the_scoring_rules_and_judges_instructions_wait_for_approval(self):
-        """Karim approved earlier versions of both. Once he approves these, briefing_ready.py names them, and this test
-        says that they are the approved ones."""
-        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", ScriptedJudge.name))
-        approve("held_out", "Karim", folder=self.days)
-        (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
-        self.score()
-        with self.assertRaisesRegex(Refused, "would be scored by the scoring rules .*, not the approved 02174540bb09a4b4 "
-                                             "and by the judge's instructions .*, not the approved 812664a7831a8ac7$"):
-            self.score("held_out")
-        self.assertEqual(list(self.out.glob("held_out-*")), [])
+    def test_the_approved_versions_are_the_ones_the_test_uses(self):
+        """Changing the scoring rules or the judge's instructions needs Karim's approval again: then change both."""
+        self.assertEqual((briefing_ready.APPROVED_RULES, briefing_ready.APPROVED_JUDGE),
+                         (scoring.RULES_VERSION, judge.PROMPT_VERSION))
 
     def test_a_model_changed_without_a_new_version_is_refused(self):
         (self.days / "model.json").write_text(json.dumps({"model": "other"}))

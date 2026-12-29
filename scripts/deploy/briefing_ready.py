@@ -35,11 +35,12 @@ COVERAGE_MINIMUM = 0.50  # Karim, 2026-12-22; the scorer reports against it too 
 # 2026-12-18; so few stories are in the test that a briefing that truly tells 90% would often fall below 90% by chance.
 PASS_MARK = 0.80
 PASS_MARK_SET = "2026-12-24"
-# The scoring rules and the judge's instructions Karim approved on that day too, before any paid pass: the versions
-# evals/briefing/scoring.py (RULES_VERSION) and judge.py (PROMPT_VERSION) give them. A change to either changes its
-# version, and needs his approval again before it is written here.
-APPROVED_RULES = "02174540bb09a4b4"
-APPROVED_JUDGE = "812664a7831a8ac7"
+# The scoring rules and the judge's instructions Karim approved: the versions evals/briefing/scoring.py (RULES_VERSION)
+# and judge.py (PROMPT_VERSION) give them. The first ones on that day too, before any paid pass; these on 2026-12-29,
+# after four practice rounds and before the final test, so that facts are graded from the briefing's finished text
+# alone. A change to either changes its version, and needs his approval again before it is written here.
+APPROVED_RULES = "ba90f47cce6ad7e6"
+APPROVED_JUDGE = "509211820016041d"
 APPROVED_JUDGE_MODEL = "gpt-6-luna"
 
 
