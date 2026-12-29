@@ -103,8 +103,9 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
     `withheld()` gives the publishers whose text may not be read now (scripts.sources.permissions). The run searches the
     others, records those it could not read, and raises TakenOff if text it has read is withheld before a model call.
 
-    `briefing` asks it as the daily briefing does: quotes are whole sentences, and a statement that gives a figure or date
-    its sources do not goes back once to be corrected, where any other run leaves it out at once.
+    `briefing` asks it as the daily briefing does: quotes are whole sentences, statements keep a forecast's course and a
+    source's conditions, and one that gives a figure or date its sources do not goes back once to be corrected, where
+    any other run leaves it out at once.
     """
     figures = checked_figures.as_figures(figures)
     cutoff = filters.published_through if filters else None

@@ -186,9 +186,10 @@ A briefing draws on official publishers and on the outlets marked `"briefing": "
 
 ### What each question's research must show
 
-A question is answered by the same agent that answers a visitor's, with two rules of its own (`briefing` in `scripts/rag_assistant/research_agent/runner.py`):
+A question is answered by the same agent that answers a visitor's, with three rules of its own (`briefing` in `scripts/rag_assistant/research_agent/runner.py`):
 
 - **Quotes are whole sentences.** Readers see them as the proof of a statement, so together they must show all it says.
+- **A forecast's course and a source's conditions are kept.** A statement says where a forecast is heading and when it turns, beside its yearly average, and what its source only proposes, doubts or makes depend on something.
 - **One chance to correct.** A statement that gives a figure or date its cited passages do not is sent back once, with what is missing. The statements that passed are kept as they are. A corrected one is checked as strictly as before, and one that fails again is left out. If the call fails, the statements that passed are the answer. A run records what went back under `sent_back` and what was left out under `left_out`.
 
 ### After a night without a briefing

@@ -57,6 +57,11 @@ However new the document, these are not news: a look back at a period that ended
 ranking or comparison of countries or companies, an opinion or a survey, a profile of one company, project or technology.
 Never pick one to fill a place. Fewer picks are right on a day with less to say, and none on a day without news.
 
+A passing mention of a general event, such as weather, a conflict or politics, is news only when the material shown
+itself ties it to an energy or economic development. Do not work out such an effect yourself. A direct report of an
+energy project, policy, support scheme, market move, outage or economic decision stays news however short it is, in a
+roundup too. This does not change how an official release with neither a summary nor opening words is judged.
+
 For each pick, give a short name, the ids of the entries it rests on (only ids from the input, at least one of them
 new) and one research question that a research assistant searching official publications will answer about it. One
 development per pick: put everything about one development in the same pick.

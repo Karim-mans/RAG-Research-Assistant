@@ -6,8 +6,9 @@ Each question is answered by run_question as any question is, with its own searc
   every search (`published_through`), so nothing dated later is read;
 - the pick's checked figures handed in as figures, stated apart from retrieved text and citable as figure-1, ...: the
   figures it names, the figures of an outlook change it names, and the two values of a move it names;
-- quotes of whole sentences, since the briefing's readers see them as the proof, and one chance to correct a statement
-  that gives a figure or date its sources do not (`briefing` of run_question). One that fails again is left out.
+- quotes of whole sentences, since the briefing's readers see them as the proof, a forecast's course and a source's
+  conditions kept beside the figures (prompts.COURSE), and one chance to correct a statement that gives a
+  figure or date its sources do not (`briefing` of run_question). One that fails again is left out.
 
 Older documents may be used for context, but an answer counts only if at least one claim that survived the quote
 check rests on what the pick named as new: a passage of one of its documents (by snapshot) or one of its new figures.

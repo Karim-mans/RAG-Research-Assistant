@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -485,6 +486,54 @@ class AgentTests(unittest.TestCase):
             result = self.briefing_run([self.SOUND], briefing=briefing)
             self.assertTrue(self.invoke.call_args.args[0][0].content.startswith(told))
             self.assertNotIn("sent_back", result.to_row())
+
+    def test_only_a_briefings_question_is_told_to_keep_a_forecasts_course_and_a_sources_conditions(self):
+        told = """
+When a source says how a forecast moves over its period, state that course with its dates as well as the yearly average
+or change: the level it gives for the coming months, each turn, and where it ends. When the sentence you quote states a
+condition or a doubt, or says that something is only proposed or planned, keep that in the statement too. Report only
+what the source states, and add no caution of your own.
+"""
+        for briefing, times in ((True, 1), (False, 0)):
+            with self.subTest(briefing=briefing):
+                self.briefing_run([self.SOUND], briefing=briefing)
+                self.assertEqual(self.invoke.call_args.args[0][0].content.count(told), times)
+
+    def test_the_live_assistant_receives_the_same_instructions_to_the_letter(self):
+        # The digest is of the text from before the briefing had wording added after it, with that day's note.
+        self.briefing_run([self.SOUND], briefing=False, as_of="2026-12-01")
+        received = sha256(self.invoke.call_args.args[0][0].content.encode()).hexdigest()
+        self.assertEqual(received, "92a57292950caec863d28b620cc4c22c17f60dbc7c6e423332e4a77957ad23db",
+                         "The instructions the live Assistant receives have changed. Wording meant for the briefing "
+                         "alone belongs in BRIEFING_INSTRUCTIONS. Updating this digest is a deliberate change to the "
+                         "live Assistant: do it only when that is what you mean to change.")
+
+    def test_a_forecasts_course_and_a_condition_are_checked_as_any_other_statement(self):
+        course = ("The Henry Hub price stays above $4.10 through February 2027, falls below $3.20 in April 2027 and "
+                  "ends the year near $3.60.")
+        condition = "The regulator proposed raising the storage target to 85% by November 2027, if member states agree."
+        self.collection.query.return_value["documents"] = [[f"{course} {condition}"]]
+        kept = dict(statement="The regulator proposed a storage target.", ref="P2.1", quote=condition)
+        for passage_says, wrong, missing in (
+                (course, course.replace("$3.20", "$2.90"), "$2.90"),  # a turn's figure
+                (course, course.replace("April", "June"), "June 2027"),  # and its date
+                (condition, condition.replace("85%", "90%"), "90%"),
+                (condition, condition.replace("November", "October"), "October 2027")):
+            sound = dict(statement=passage_says, ref="P2.1", quote=passage_says)
+            with self.subTest(missing=missing):
+                result = self.briefing_run([sound])
+                self.assertEqual((self.invoke.call_count, self.statements(result)), (2, [passage_says]))
+                self.assertIsNone(result.left_out)
+                failing = dict(sound, statement=wrong)
+                result = self.briefing_run([failing, kept], [sound])
+                self.assertEqual(result.sent_back, [{"statement": wrong, "missing": [missing]}])
+                self.assertEqual(self.statements(result), [kept["statement"], passage_says])
+                result = self.briefing_run([failing, kept], [failing])
+                self.assertEqual(self.statements(result), [kept["statement"]])
+                self.assertEqual(result.left_out, [{"statement": wrong, "missing": [missing]}])
+                # A quote its passage does not hold is refused too.
+                result = self.briefing_run([dict(sound, quote=wrong)], [dict(sound, quote=wrong)])
+                self.assertEqual(result.outcome, "citation_failure")
 
     def test_an_answer_with_no_statement_left_gets_the_one_repair(self):
         wrong = dict(statement="Gas stocks increased by 5%.", ref="P2.1", quote="gas stocks increased.")

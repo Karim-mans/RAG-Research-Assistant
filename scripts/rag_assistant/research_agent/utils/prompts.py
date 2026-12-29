@@ -72,7 +72,13 @@ passage. When they do not stand together, quote each in an additional_sources en
 is the same passage. Preserve their exact words, numbers and punctuation. Say nothing in a statement that its quotes
 do not show, and add no figure, month or explanation of your own. Every figure and date is checked against the passages
 the statement cites."""
-BRIEFING_INSTRUCTIONS = INSTRUCTIONS.replace(PHRASE, SENTENCES)
+# What it is told besides, after the rest: a briefing says where a forecast is heading, and what its source leaves open.
+COURSE = """\
+When a source says how a forecast moves over its period, state that course with its dates as well as the yearly average
+or change: the level it gives for the coming months, each turn, and where it ends. When the sentence you quote states a
+condition or a doubt, or says that something is only proposed or planned, keep that in the statement too. Report only
+what the source states, and add no caution of your own."""
+BRIEFING_INSTRUCTIONS = INSTRUCTIONS.replace(PHRASE, SENTENCES) + "\n" + COURSE
 
 # Sent once when some statements of a briefing's answer give a figure or date their sources do not (nodes.finish).
 CORRECTION = """The other statements are kept as they are. Send finish_answer once more with only the statements named
@@ -107,7 +113,7 @@ def instructions(as_of, latest_editions=None, figures=(), withheld=frozenset(), 
 
     `latest_editions` maps a source ID to its latest edition month on that date (corpus.latest_reference_months).
     Checked figures handed in to the run (figures.CheckedFigure) are stated last, apart from retrieved text.
-    `withheld` are the publishers whose text the run may not read. `briefing` asks for quotes as a briefing's question does.
+    `withheld` are the publishers whose text the run may not read. `briefing` gives BRIEFING_INSTRUCTIONS.
     """
     prompt = BRIEFING_INSTRUCTIONS if briefing else INSTRUCTIONS
     prompt += "\n" + AS_OF_NOTE.format(day=f"{as_of.day} {as_of:%B %Y}", iso=as_of.isoformat())
