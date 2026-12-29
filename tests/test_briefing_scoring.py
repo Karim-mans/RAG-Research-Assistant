@@ -1199,6 +1199,11 @@ class JudgeTests(unittest.TestCase):
                         "Stocks  fell by\n80 billion", "was -4.2 billion", "-4.2 billion"):
             with self.subTest(excerpt):
                 self.assertEqual(self.credited([excerpt])["verdict"], "covered")
+        for text, excerpt in (("Output fell 5–6% in May.", "fell 5 – 6%"), ("In 2025 – 2026 it rose.", "2025–2026"),
+                              ("It rose — 2.5% in all.", "rose—2.5% in all")):
+            with self.subTest(excerpt):
+                self.items = [{"number": 1, "text": text}]
+                self.assertEqual(self.credited([excerpt])["verdict"], "covered")
 
     def test_a_covered_fact_with_an_excerpt_that_is_not_in_its_item_cannot_be_read_and_says_which(self):
         for wrong in ("Stocks fell by 90 billion cubic feet", "Stocks dropped by 80 billion",  # another figure or word
@@ -1221,6 +1226,8 @@ class JudgeTests(unittest.TestCase):
         for signless in ("US$2 billion", "3-US$2 billion", "4 billion", "5-4 billion"):
             with self.subTest(signless):
                 self.assertEqual(self.credited([signless])["verdict"], "unreadable")
+        self.items = [{"number": 1, "text": "The range was 4 - 2.5 billion."}]
+        self.assertEqual(self.credited(["-2.5 billion"])["verdict"], "unreadable")
 
     def test_a_covered_fact_without_words_or_without_an_item_cannot_be_read(self):
         for excerpts in (None, [], "Stocks fell", {"a": "Stocks fell"}, [""], ["  "], ["..."], [80], [None],
@@ -1353,7 +1360,7 @@ class JudgeTests(unittest.TestCase):
     def test_an_outcome_answer_of_any_other_shape_cannot_be_scored(self):
         listed = {"outcomes": [{"grade": "pass"}, {"grade": "pass"}]}
         for answer in ({"response": "0"}, {"response": True}, {"response": [0]}, {"response": 2}, {"response": 0.0},
-                       [0], None, "x"):
+                       {}, {"unreadable": "cut off"}, [0], None, "x"):
             with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
                 judge.checked_outcome(answer, listed, self.items)
         self.assertEqual(judge.checked_outcome({"response": None}, listed, self.items)["response"], None)

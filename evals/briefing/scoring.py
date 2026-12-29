@@ -1,7 +1,8 @@
 """The figures of one part (development, held-out or older), from the graded runs of its days. Plain arithmetic.
 
 Every figure is reported for each run apart: the archive run (every archived source) and the production-equivalent
-run (only the sources the nightly run collects). RULES below is the scoring as Karim agreed it, saved with each result.
+run (only the sources the nightly run collects). RULES below is the scoring, saved with each
+result; scripts/deploy/briefing_ready.py names the version of it Karim approved.
 """
 
 from collections import Counter

@@ -139,7 +139,8 @@ class KeptAnswersTests(unittest.TestCase):
 
         def outcome(*answers):
             return self.asked(lambda judge: judge.outcome(FINISHED, listed), *answers)
-        outcome({"response": 7})
+        outcome({"unreadable": "cut off"})
+        self.assertEqual(outcome({"response": 7})[1], ["outcome"])
         failed, unfounded = {"response": 1, "excerpts": ["Prices rose"]}, {"response": 1, "excerpts": ["Prices fell"]}
         self.assertEqual(outcome(unfounded), (unfounded, ["outcome"]))
         self.assertEqual(outcome(failed), (failed, ["outcome"]))  # a fail without words of an item is asked again

@@ -120,8 +120,11 @@ def findings(value):
     return [text for text in texts if text.strip().lower() not in ("", "none", "null", "false", "0", "[]", "{}")]
 
 
-# A space beside a dash that a letter follows. A dash before an amount may be a minus sign, so its spaces are kept.
-_DASH_SPACE = re.compile(r" ?- ?(?=[^\W\d_])(?![A-Z]{0,3}[$£€¥])")
+# A space beside a dash, but for one before a dash that an amount follows: that dash is a minus sign ("3 -1.2"). The same
+# rule as citations.holds(), which is not used here because it also forgives the case of a quote's first letter.
+_AMOUNT = r"(?:US\$|[$£€¥])?\.?\d"
+_DASH_SPACE = re.compile(rf" ?- | -(?!{_AMOUNT})")
+_NEGATIVE = re.compile(rf"-{_AMOUNT}")
 
 
 def stated(text, words):
@@ -129,9 +132,15 @@ def stated(text, words):
     and spaces are read alike (citations.comparable): another word, figure or case, or a minus sign left out, is not
     what the text says."""
     text, words = comparable(text), comparable(words)
-    bare = words.strip(".,")  # "rose 2." is not what "rose 2.5" says, nor ".5%" what "0.5%" does
-    return any(signed(told, whole) and signed(told, inner) for told, whole, inner in (
-        (text, words, bare), tuple(_DASH_SPACE.sub("-", each) for each in (text, words, bare))))
+    closed = _DASH_SPACE.sub("-", words)
+    return as_told(text, words) or (
+        not _NEGATIVE.match(closed) and as_told(_DASH_SPACE.sub("-", text), closed))  # "4 - 2.5" says no "-2.5"
+
+
+def as_told(text, words):
+    """Whether the words stand in the text, with the full stops and commas at their ends and without: "rose 2." is not
+    what "rose 2.5" says, nor ".5%" what "0.5%" does."""
+    return signed(text, words) and signed(text, words.strip(".,"))
 
 
 def excerpts_found(value, items, where):
@@ -234,7 +243,9 @@ def checked_outcome(answer, listed, items):
     BadVerdict, for a person to read."""
     if not isinstance(answer, dict):
         raise BadVerdict(f"the judge's answer must be an object, not {answer!r}")
-    response = answer.get("response")
+    if "response" not in answer:  # an answer cut off or never given, say: not the null of a briefing that matches none
+        raise BadVerdict(f"no response in {answer!r}")
+    response = answer["response"]
     if response is not None and not (is_number(response) and 0 <= response < len(listed["outcomes"])):
         raise BadVerdict(f"the judge chose response {response!r}, which is not listed")
     excerpts, problems = excerpts_found(answer.get("excerpts"), items, "any item")
