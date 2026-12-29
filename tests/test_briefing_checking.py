@@ -933,17 +933,23 @@ class CodeCheckTest(unittest.TestCase):
                 "Output rises from 13.3 million barrels a day in 2025 to 14 million in 2026.",
                 "Output rises from 13.3 million b/d last year to about 14 million this year, EIA said.",
                 "Output rises from 13.3 million b/d in its March 2025 outlook to 14 million as demand grows.",
-                "Output rises from 950,000 barrels per day to 14 million; prices fall to 3 million.")),
+                "Output rises from 950,000 barrels per day to 14 million; prices fall to 3 million.",
+                "Output rises from 13.3 million b/d in the April report to 14 million in the May report.",
+                "Output rises from 13.3 million b/d in EIA's March STEO to 14 million.",
+                "Output rises from 13.3 million b/d in last month's outlook to 14 million in the previous forecast.",
+                "Output rises to 13.3 million b/d in May from 14 million a month earlier. It rises to 14 million b/d "
+                "from 13 million a week ago.")),
             ("Output was 13.8 million barrels per day, up from 13.7 million barrels per day in May, and rises to 14 "
              "million barrels per day in 2026, from 13.3 million a year earlier.",
              "Output was 13.3 million barrels per day."),
             ("Exports rise from 15.2 Bcf/d to 16.1 billion in 2026.", "Exports rise to 16.1 Bcf/d in 2026."),
             ("Spending falls from $1.3 billion to 900 million.", "Spending falls to $900 million.")])
-        two = ("Growth was cut from 1.3 million barrels per day to 0.9 million in 2025, and to 1.0 million barrels per "
-               "day in 2026 from 1.2 million.")
-        self.assert_code(True, [(two, "Growth was cut to 0.9 million barrels per day in 2025."),
-                                (two, "Growth was cut from 1.2 million barrels per day.")])
-        self.assert_code(False, [(two.replace("1.0 million barrels per day", "1.0 million"), sentence) for sentence in (
+        two_comparisons = ("Growth was cut from 1.3 million barrels per day to 0.9 million in 2025, and to 1.0 million "
+                           "barrels per day in 2026 from 1.2 million.")
+        self.assert_code(True, [(two_comparisons, "Growth was cut to 0.9 million barrels per day in 2025."),
+                                (two_comparisons, "Growth was cut from 1.2 million barrels per day.")])
+        unit_missing = two_comparisons.replace("1.0 million barrels per day", "1.0 million")
+        self.assert_code(False, [(unit_missing, sentence) for sentence in (
             "Growth was cut to 1.0 million barrels per day.", "Growth was cut from 1.2 million barrels per day.")])
 
     def test_a_shared_unit_makes_no_wrong_figure_right(self):
@@ -956,7 +962,8 @@ class CodeCheckTest(unittest.TestCase):
             (cut, "Growth was cut to 0.9 million barrels."),
             ("Stocks rose from 2 million barrels to 3 billion.", "Stocks rose to 3 million barrels."),
             ("The share rose from 5% in 2025 to 2026.", "The share rose to 2026%."),
-            ("Stocks fell from 5 million barrels to 3.", "Stocks fell to 3 barrels.")])
+            ("Stocks fell from 5 million barrels to 3.", "Stocks fell to 3 barrels."),
+            ("Sales went from 5% to 3 million.", "Sales went to 3 million %.")])
 
     def test_a_figure_of_something_else_never_takes_a_unit(self):
         barrels = "Stocks fell to 3 million barrels."
