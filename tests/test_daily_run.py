@@ -34,7 +34,7 @@ from scripts.dated_events.review import REVIEWED, read_reviewed
 from scripts.deploy import bundle
 from scripts.deploy.publish import publish
 from scripts.ingestion import cli as ingestion_cli
-from scripts.ingestion.collectors import bea, bls, boe_database, clew, commons_library, desnz, eia_api, eia_gas_storage, eia_news, eia_petroleum, eia_steo, fed, hmt_forecasts, ofgem, ons, world_bank
+from scripts.ingestion.collectors import bea, bls, boe_database, clew, commons_library, desnz, ecb_spf, eia_api, eia_gas_storage, eia_news, eia_petroleum, eia_steo, fed, hmt_forecasts, ofgem, ons, world_bank
 from scripts.ingestion.common import document
 from scripts.ingestion.storage import prepare_database
 from scripts.retrieval.index import public_corpus_path, public_index
@@ -89,7 +89,7 @@ def article(day, slug, text):
 MODULES = {"eia_news": eia_news, "eia_steo": eia_steo, "ons": ons, "bls": bls, "fed": fed, "boe_database": boe_database,
            "commons_library": commons_library, "ofgem": ofgem, "eia_api": eia_api, "desnz": desnz,
            "eia_gas_storage": eia_gas_storage, "eia_petroleum": eia_petroleum, "clew": clew, "hmt_forecasts": hmt_forecasts, "bea": bea,
-           "world_bank": world_bank}
+           "world_bank": world_bank, "ecb_spf": ecb_spf}
 collect_observations = eia_api.collect  # the real collector, for the tests that fake the API instead
 
 
@@ -1455,7 +1455,7 @@ class NewDailySourcesTest(unittest.TestCase):
         self.paths = daily.Paths(archive, root / "data" / "chroma", root / "served", root / "public")
         for fake in Collectors(sources=("eia_news", "eia_steo", "ofgem", "ons", "bls", "fed", "eia_api", "desnz",
                                          "eia_gas_storage", "eia_petroleum", "clew", "hmt_forecasts", "bea",
-                                         "world_bank")).patches():
+                                         "world_bank", "ecb_spf")).patches():
             self.enterContext(fake)
         self.pages = SavedPages()
         self.enterContext(patch.object(ingestion_cli, "fetch", self.pages))

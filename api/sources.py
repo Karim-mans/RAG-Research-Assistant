@@ -54,6 +54,7 @@ def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None,
 
     - `search`: "yes" if the Research Assistant can search its documents, "paused" while they are withheld, else "no";
     - `shown`: "figures" and "headlines", where the pages show some;
+    - `figures`: the data series of it that the pages show, by name;
     - `not_shown`: what the site has of it but does not show at the moment, by name.
     """
     allowed = permissions(root, registry)
@@ -64,10 +65,11 @@ def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None,
     outlets, latest, collected = strip.outlets(registry), latest_releases(index), collected or {}
     listed = []
     for entry in sources(registry):
-        id_, shown, hidden = entry["id"], [], []
+        id_, shown, figures_shown, hidden = entry["id"], [], [], []
         for terms in (terms for terms in allowed.terms.values() if terms.source == id_ and terms.id in figures):
             if allowed.on_pages(terms.id):
                 shown = ["figures"]
+                figures_shown.append(terms.label)
             else:
                 hidden.append(terms.label)
         for kind, (name, held, on_pages) in beside.items():
@@ -80,7 +82,7 @@ def site_sources(index: SearchIndex, figures: frozenset[str], root: Path | None,
         listed.append({**{field: entry.get(field) for field in ("id", "publisher", "licence", "credit", "terms_url")},
                        "credit": entry.get("credit") or (outlets[id_].credit if id_ in outlets else None),
                        "search": "no" if id_ not in searchable else "paused" if id_ in withheld else "yes",
-                       "shown": shown, "not_shown": hidden,
+                       "shown": shown, "figures": figures_shown, "not_shown": hidden,
                        "latest_release": latest.get(id_), "collected_through": collected.get(id_)})
     return listed
 

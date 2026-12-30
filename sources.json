@@ -608,7 +608,7 @@
       "source_type": "Price forecasts",
       "coverage": "Forecasts of the average Brent and US natural gas price in the calendar years ahead.",
       "pilot_use": "Compare forecasters view only; not indexed or searched.",
-      "archive_coverage": "Not collected yet. Four editions, April 2025 to October 2026, can be read.",
+      "archive_coverage": "Four editions, April 2025 to October 2026 (20 figures), first collected by hand on 2026-12-29. Collected every night.",
       "publication_and_updates": "April and October. A corrected figure is saved beside the first copy, not over it. From October 2026 the Brent forecast is of front-month futures prices, while its history is of Dated Brent.",
       "public_use": "Each report since April 2025 is under CC BY 3.0 IGO (October 2026 read on its copyright page, 2026-12-27): credit the World Bank and name the license. The spreadsheets state no terms of their own.",
       "terms_url": "https://creativecommons.org/licenses/by/3.0/igo/",
@@ -650,6 +650,128 @@
           "authentication": "No key",
           "verification": "Direct GET 200 for all four editions, parsed (2026-12-27)",
           "usage": "Read the rows for Brent and US natural gas and the columns marked f, in the first group of years only. The file is not saved."
+        }
+      ]
+    },
+    {
+      "id": "australia_req",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "CC BY 4.0",
+      "credit": "Department of Industry, Science and Resources, Office of the Chief Economist, Resources and Energy Quarterly, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+      "publisher": "Australian Government · Resources and Energy Quarterly",
+      "source_type": "Forecast releases",
+      "coverage": "The Brent crude oil price forecast for calendar years, in nominal US dollars a barrel.",
+      "pilot_use": "Compare forecasters only; entered by hand, not indexed or searched.",
+      "archive_coverage": "Seven editions, March 2025 to December 2026. There is no March 2026 edition.",
+      "publication_and_updates": "Quarterly. An edition can come out after the month it is named for (September 2025 on 7 October 2025).",
+      "public_use": "CC BY 4.0: credit the Department of Industry, Science and Resources, Office of the Chief Economist. Only the calendar-year nominal Brent forecasts are taken: never July to June years, real prices or the projections beyond the forecast years.",
+      "terms_url": "https://creativecommons.org/licenses/by/4.0/",
+      "series": [
+        {
+          "id": "AU_REQ_BRENT",
+          "label": "Australian government forecast of the Brent crude oil price",
+          "credit": "Source: Department of Industry, Science and Resources, Office of the Chief Economist, Resources and Energy Quarterly ({date}). Licensed under CC BY 4.0.",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "Entered by hand from each edition's report and forecast-data spreadsheet (scripts/forecasters/entered.json)."
+        }
+      ],
+      "access": [
+        {
+          "role": "Edition list",
+          "format": "HTML",
+          "url": "https://www.industry.gov.au/publications/resources-and-energy-quarterly",
+          "authentication": "No key",
+          "verification": "Scripted downloads are refused. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. Each edition's figures are entered by hand and entered in scripts/forecasters/entered.json for approval."
+        }
+      ]
+    },
+    {
+      "id": "imf_weo",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "IMF copyright: data may be reused with credit; commercial reuse needs the IMF's permission",
+      "credit": "Source: International Monetary Fund, World Economic Outlook",
+      "publisher": "International Monetary Fund · World Economic Outlook",
+      "source_type": "Forecast releases",
+      "coverage": "The assumed average oil price for calendar years: the simple average of UK Brent, Dubai Fateh and West Texas Intermediate, based on futures markets.",
+      "pilot_use": "Compare forecasters only, shown beside Brent and never counted; entered by hand, not indexed or searched.",
+      "archive_coverage": "The April and October editions, April 2025 to October 2026. The January and July Updates are not taken.",
+      "publication_and_updates": "Twice a year, in April and October. The assumption is in Chapter 1, Table 1.1's note, and in the Statistical Appendix.",
+      "public_use": "Credit the IMF. Its data may be reused with credit; commercial reuse would need the IMF's permission. The IMF bans automated bulk downloads, so no code in this repository visits it.",
+      "terms_url": "https://www.imf.org/en/About/copyright-and-terms",
+      "series": [
+        {
+          "id": "IMF_WEO_OIL",
+          "label": "IMF assumed average oil price (Brent, Dubai and WTI)",
+          "credit": "Source: International Monetary Fund, World Economic Outlook ({date}).",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "Not Brent alone, so shown but not counted. Entered by hand from each edition (scripts/forecasters/entered.json)."
+        }
+      ],
+      "access": [
+        {
+          "role": "Edition list",
+          "format": "HTML",
+          "url": "https://www.imf.org/en/publications/weo",
+          "authentication": "No key",
+          "verification": "Automated bulk downloads are banned. Each edition was opened in a browser on 2026-12-27 and each figure checked in two places in the publisher's files",
+          "usage": "No code in this repository visits it. The figures from each edition's Chapter 1 and Statistical Appendix are entered by hand in scripts/forecasters/entered.json for approval."
+        }
+      ]
+    },
+    {
+      "id": "ecb_spf",
+      "public_index": true,
+      "searched": false,
+      "official": true,
+      "licence": "ESCB statistics reuse policy: free reuse with the source quoted",
+      "credit": "Source: ECB Survey of Professional Forecasters.",
+      "publisher": "European Central Bank · Survey of Professional Forecasters",
+      "source_type": "Price forecasts",
+      "coverage": "The average oil price the forecasters the ECB surveys expect in each calendar year from next year on, and how many gave one, by quarterly round.",
+      "pilot_use": "Compare forecasters view only; not indexed or searched.",
+      "archive_coverage": "Eight rounds, first quarter of 2025 to fourth quarter of 2026 (24 averages with their counts), first collected by hand on 2026-12-29. Collected every night.",
+      "publication_and_updates": "Quarterly, in January or February, April or May, July and October. The data service gives no publication day, so each round's is taken from the ECB's list of survey releases. A corrected figure is saved beside the first copy, not over it.",
+      "public_use": "The ESCB's policy on the reuse of its statistics (read 2026-12-27): publicly released statistics may be reused free of charge, commercially or not, on the condition that the source is quoted (e.g. \"Source: ECB statistics.\") and that the statistics, metadata included, are not modified. Only the averages and counts the ECB publishes are taken, never one forecaster's answer.",
+      "terms_url": "https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html",
+      "series": [
+        {
+          "id": "ECB_SPF_BRENT",
+          "label": "ECB Survey of Professional Forecasters, average expected oil price",
+          "credit": "Source: ECB Survey of Professional Forecasters ({date} round)",
+          "show": true,
+          "download": true,
+          "quote": false,
+          "model": false,
+          "note": "The policy allows more, but no text of the survey is collected, so there is nothing to quote or give to the model. The survey report says forecasters are asked for Brent crude oil prices in US dollars; the data service only says oil price."
+        }
+      ],
+      "access": [
+        {
+          "role": "API",
+          "format": "CSV",
+          "url": "https://data-api.ecb.europa.eu/service/data/SPF/Q.U2.ASSU.OIL..Q.AVG+NUM?format=csvdata&startPeriod=2025",
+          "authentication": "No key",
+          "verification": "Direct GET 200, text/csv, 43,253 bytes with the rounds of 2025 and 2026, parsed (2026-12-27)",
+          "usage": "One request a run. Only the averages (AVG) and the number of forecasters who answered (NUM), by calendar year and round; individual answers are never asked for. Rows of rolling horizons (P3M to P12M) and the long term (LT) are not read. The reply is not saved."
+        },
+        {
+          "role": "Listing",
+          "format": "HTML",
+          "url": "https://www.ecb.europa.eu/stats/ecb_surveys/survey_of_professional_forecasters/html/all-releases.en.html",
+          "authentication": "No key",
+          "verification": "Direct GET 200, lists every round since 2018 with its day and page (2026-12-27)",
+          "usage": "One request a run, for each round's publication day and page. A round not listed yet waits."
         }
       ]
     },
@@ -762,7 +884,7 @@
       "source_type": "Statistical series",
       "coverage": "Monthly US PCE price indexes, seasonally adjusted (NIPA Table 2.8.4, 2017=100): all items (DPCERG) and excluding food and energy (DPCCRG).",
       "pilot_use": "Inflation page only; not indexed or searched: PCE inflation, the measure of the Federal Reserve's projections, and PCE excluding food and energy.",
-      "archive_coverage": "Not collected yet. One request holds every month from two years before the coverage start, so that the first fourth-quarter rates have their base. Each saved copy is a snapshot the Inflation page reads; with \"searched\": false it is never exported as passages, embedded or put in either index.",
+      "archive_coverage": "First collected by hand on 2026-12-25; collected every night. One request holds every month from two years before the coverage start, so that the first fourth-quarter rates have their base. Each saved copy is a snapshot the Inflation page reads; with \"searched\": false it is never exported as passages, embedded or put in either index.",
       "publication_and_updates": "Monthly, with the Personal Income and Outlays release. Earlier months are revised: a copy is saved whenever a kept figure changes, and the first and latest value of each month are read from the copies with the day each was first seen.",
       "public_use": "The API terms (read 2026-12-21) allow searching, displaying, analysing and retrieving the data. Every service must show prominently: This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA. Do not modify the content while crediting it to BEA, imply endorsement or use the BEA logo.",
       "terms_url": "https://apps.bea.gov/API/_pdf/bea_api_tos.pdf",
