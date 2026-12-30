@@ -181,7 +181,7 @@ Each run reads the World Bank's commodity markets page, which links the newest e
 
 The source fails, and the saved figures stay, when the page links no such file, several for one edition or one older than an edition held, or when a spreadsheet is over 1 MB (10 MB unpacked), has a title over its first columns, lacks a row, its unit, its release day or a figure for a year it names, has other headings, gives a price outside the range in `scripts/forecasters/registry.py`, or lacks a year that edition gave before or adds one. An edition whose years moved on is accepted. When May or November is over without the April or October edition, the run notes it, and the nightly email says so once.
 
-The nightly run has this source paused until its first collection is approved: `world_bank` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+The nightly run collects this source. Its first collection was made by hand on 2026-12-29: 20 figures from four editions. A night without a new edition makes two requests, for the page and the newest spreadsheet, and saves nothing. To leave it out again, add `world_bank` to `PAUSED_SOURCES` in [run.py](../scripts/daily/run.py).
 
 ### Take back the forecaster figures table
 
@@ -208,7 +208,7 @@ The data service gives no publication day, so each run also reads the ECB's list
 
 The source fails, and the saved figures stay, when a reply is over 1 MB, a figure is not in US dollars or its `UNIT_MULT` (the power of ten it is in, 0 in every row so far) is anything but 0 or missing, an average is not a plain decimal such as `79.7041080074225` (Python would also read `1_00`, `1e2` or ` 100` as a number), a figure is given twice, has an average without a count or the other way round, a count that is not a whole number above 0, or a price outside the range in `scripts/forecasters/registry.py`; when a round gives a year more than five after its own or lacks one of the next two; when the list dates a round outside its quarter or on two days; or when a round saved before is no longer in either reply, lacks a year it gave before or adds one.
 
-The nightly run has this source paused until its first collection is approved: `ecb_spf` in `PAUSED_SOURCES` ([run.py](../scripts/daily/run.py)).
+The nightly run collects this source. Its first collection was made by hand on 2026-12-29: 24 averages from eight rounds. A night without a new round makes the same two requests and saves nothing. To leave it out again, add `ecb_spf` to `PAUSED_SOURCES` in [run.py](../scripts/daily/run.py).
 
 ## The Federal Reserve's projections
 

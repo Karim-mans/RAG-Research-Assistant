@@ -214,8 +214,8 @@ class SectionStatusTest(test_daily_run.DailyRunTest):
         uk, kept = self.inflation()["parts"]
         self.assertEqual((uk["figures"]["values"][-1]["value"], kept), (2.9, us))
 
-    def test_a_night_collects_the_economy_sources_and_leaves_the_paused_ones_out_unless_they_are_named(self):
-        self.assertLessEqual(set(ECONOMY), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES))
+    def test_a_night_collects_the_economy_and_forecaster_sources_and_leaves_the_paused_ones_out_unless_they_are_named(self):
+        self.assertLessEqual({*ECONOMY, "world_bank", "ecb_spf"}, set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES))
         for named, expected in ((), set(daily.DAILY_SOURCES) - set(daily.PAUSED_SOURCES)), (("bls",), {"bls"}):
             archive = self.paths.archive
             environment = {"OPENAI_API_KEY": "test", daily_cli.CAP_SETTING: "0.20",
