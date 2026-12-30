@@ -253,7 +253,7 @@ class ApiTests(ApiCase):
                        "credit": "Office for National Statistics. Contains public sector information licensed under "
                                  "the Open Government Licence v3.0.",
                        "terms_url": "https://www.ons.gov.uk/help/terms-conditions",
-                       "search": "yes", "shown": [], "not_shown": []}, public)
+                       "search": "yes", "shown": [], "figures": [], "not_shown": []}, public)
         # The Bank of England is marked "public_index": false, so only the full index lists it.
         full = self.client(FakeAssistant(), index="full").get("/api/sources").json()["sources"]
         self.assertIn("boe", {entry["id"] for entry in full})

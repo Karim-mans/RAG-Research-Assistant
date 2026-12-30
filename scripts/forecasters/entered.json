@@ -1,0 +1,247 @@
+{
+ "series": [
+  {
+   "series_id": "AU_REQ_BRENT",
+   "years": "calendar",
+   "prices": "nominal",
+   "editions": [
+    {
+     "edition": "2025-03",
+     "name": "March 2025",
+     "published_on": "2025-03-31",
+     "url": "https://www.industry.gov.au/sites/default/files/2025-03/resources-and-energy-quarterly-march-2025.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 69.91,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 71; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2026",
+       "value": 66.88,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 71; forecast-data spreadsheet, sheet Oil, cell J16"
+      },
+      {
+       "year": "2027",
+       "value": 64.54,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 71; forecast-data spreadsheet, sheet Oil, cell K16"
+      }
+     ]
+    },
+    {
+     "edition": "2025-06",
+     "name": "June 2025",
+     "published_on": "2025-06-30",
+     "url": "https://www.industry.gov.au/sites/default/files/2025-06/resources-and-energy-quarterly-june-2025.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 70.33,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 64; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2026",
+       "value": 64.01,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 64; forecast-data spreadsheet, sheet Oil, cell J16"
+      },
+      {
+       "year": "2027",
+       "value": 58.14,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 64; forecast-data spreadsheet, sheet Oil, cell K16"
+      }
+     ]
+    },
+    {
+     "edition": "2025-09",
+     "name": "September 2025",
+     "published_on": "2025-10-07",
+     "url": "https://www.industry.gov.au/sites/default/files/2025-10/resources-and-energy-quarterly-september-2025.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 69.93,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 75; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2026",
+       "value": 62.25,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 75; forecast-data spreadsheet, sheet Oil, cell J16"
+      },
+      {
+       "year": "2027",
+       "value": 58.5,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 75; forecast-data spreadsheet, sheet Oil, cell K16"
+      }
+     ]
+    },
+    {
+     "edition": "2025-12",
+     "name": "December 2025",
+     "published_on": "2025-12-19",
+     "url": "https://www.industry.gov.au/sites/default/files/2025-12/resources-and-energy-quarterly-december-2025.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 68.94,
+       "locator": "Table 1.1 Oil outlook, Brent crude oil price, nominal, page 43; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2026",
+       "value": 57.5,
+       "locator": "Table 1.1 Oil outlook, Brent crude oil price, nominal, page 43; forecast-data spreadsheet, sheet Oil, cell J16"
+      },
+      {
+       "year": "2027",
+       "value": 51.75,
+       "locator": "Table 1.1 Oil outlook, Brent crude oil price, nominal, page 43; forecast-data spreadsheet, sheet Oil, cell K16"
+      }
+     ]
+    },
+    {
+     "edition": "2026-06",
+     "name": "June 2026",
+     "published_on": "2026-07-03",
+     "url": "https://www.industry.gov.au/sites/default/files/2026-07/resources-and-energy-quarterly-june-2026.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2026",
+       "value": 88.24,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 88; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2027",
+       "value": 78.06,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 88; forecast-data spreadsheet, sheet Oil, cell J16"
+      }
+     ]
+    },
+    {
+     "edition": "2026-09",
+     "name": "September 2026",
+     "published_on": "2026-10-02",
+     "url": "https://www.industry.gov.au/sites/default/files/2026-10/resources-and-energy-quarterly-september-2026.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2026",
+       "value": 95.67,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 76; forecast-data spreadsheet, sheet Oil, cell I16"
+      },
+      {
+       "year": "2027",
+       "value": 73.57,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 76; forecast-data spreadsheet, sheet Oil, cell J16"
+      }
+     ]
+    },
+    {
+     "edition": "2026-12",
+     "name": "December 2026",
+     "published_on": "2026-12-21",
+     "url": "https://www.industry.gov.au/sites/default/files/2026-12/resources-and-energy-quarterly-december-2026.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2026",
+       "value": 95.83,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 47; forecast-data spreadsheet, sheet Oil, cell E13"
+      },
+      {
+       "year": "2027",
+       "value": 91.53,
+       "locator": "Table 7.1 Oil outlook, Brent crude oil price, nominal, page 47; forecast-data spreadsheet, sheet Oil, cell F13"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "series_id": "IMF_WEO_OIL",
+   "years": "calendar",
+   "prices": "nominal",
+   "editions": [
+    {
+     "edition": "2025-04",
+     "name": "April 2025",
+     "published_on": "2025-04-22",
+     "url": "https://www.imf.org/-/media/files/publications/weo/2025/april/english/ch1.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 66.94,
+       "locator": "Chapter 1, Table 1.1 (Reference Forecast), note 5, page 12; Statistical Appendix, Assumptions, page 101"
+      },
+      {
+       "year": "2026",
+       "value": 62.38,
+       "locator": "Chapter 1, Table 1.1 (Reference Forecast), note 5, page 12; Statistical Appendix, Assumptions, page 101"
+      }
+     ]
+    },
+    {
+     "edition": "2025-10",
+     "name": "October 2025",
+     "published_on": "2025-10-14",
+     "url": "https://www.imf.org/-/media/files/publications/weo/2025/october/english/ch1.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2025",
+       "value": 68.92,
+       "locator": "Chapter 1, Table 1.1, note 6, page 12; Statistical Appendix, Assumptions, page 97"
+      },
+      {
+       "year": "2026",
+       "value": 65.84,
+       "locator": "Chapter 1, Table 1.1, note 6, page 12; Statistical Appendix, Assumptions, page 97"
+      }
+     ]
+    },
+    {
+     "edition": "2026-04",
+     "name": "April 2026",
+     "published_on": "2026-04-14",
+     "url": "https://www.imf.org/-/media/files/publications/weo/2026/april/english/ch1.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2026",
+       "value": 82.22,
+       "locator": "Chapter 1, Table 1.1, note 5, page 7; Statistical Appendix, Assumptions, page 91"
+      },
+      {
+       "year": "2027",
+       "value": 75.97,
+       "locator": "Chapter 1, Table 1.1, note 5, page 7; Statistical Appendix, Assumptions, page 91"
+      }
+     ]
+    },
+    {
+     "edition": "2026-10",
+     "name": "October 2026",
+     "published_on": "2026-10-13",
+     "url": "https://www.imf.org/-/media/files/publications/weo/2026/october/english/ch1.pdf",
+     "read_on": "2026-12-27",
+     "figures": [
+      {
+       "year": "2026",
+       "value": 95.74,
+       "locator": "Chapter 1, Table 1.1, note 6, page 10; Online Statistical Appendix, Assumptions, page 1"
+      },
+      {
+       "year": "2027",
+       "value": 87.39,
+       "locator": "Chapter 1, Table 1.1, note 6, page 10; Online Statistical Appendix, Assumptions, page 1"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -194,6 +194,14 @@ test("a source whose figures were all taken off stays, marked as not shown at th
   expect(entry.getByText(ons.credit)).toBeVisible();
 });
 
+test("a source names the figures taken from it, and one of headlines alone names none", async () => {
+  await open(source({ id: "world_bank", publisher: "World Bank", shown: ["figures"],
+    figures: ["World Bank forecast of the Brent price", "World Bank forecast of the US natural gas price"] }),
+  source({ id: "carbon", publisher: "Carbon Brief", shown: ["headlines"], figures: [] }));
+  expect(screen.getByText("Figures taken from it: World Bank forecast of the Brent price; World Bank forecast of the US natural gas price")).toBeVisible();
+  expect(screen.getByRole("listitem", { name: "Carbon Brief" })).not.toHaveTextContent("Figures taken");
+});
+
 test("a source with some of its figures taken off says which", async () => {
   const entry = await open(source({ shown: ["figures"], not_shown: ["Daily Brent crude oil spot price", "Headlines"] }));
   expect(entry.getByText("On the pages: figures")).toBeVisible();

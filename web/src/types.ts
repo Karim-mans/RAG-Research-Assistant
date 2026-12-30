@@ -80,7 +80,7 @@ export type FeedbackEvent =
 // One entry of the Sources page (api/sources.py); licence and credit are null where the registry records none.
 // latest_release is the date of the publisher's latest release in the served index, null before it holds any.
 // `search` is whether the Research Assistant can search its documents ("paused" while they are withheld), `shown` what
-// the pages show of it, and `not_shown` names what they have but do not show at the moment.
+// the pages show of it, `figures` names the data series among that, and `not_shown` names what they have but do not show at the moment.
 export type Source = {
   id: string;
   publisher: string;
@@ -91,6 +91,7 @@ export type Source = {
   collected_through?: string | null;
   search?: "yes" | "paused" | "no";
   shown?: ("figures" | "headlines")[];
+  figures?: string[];
   not_shown?: string[];
 };
 

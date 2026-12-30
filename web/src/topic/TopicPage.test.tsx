@@ -1,7 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ForecastIndex, ForecastSeriesFile, ObservationFile, SeriesEdition } from "../forecast/types";
-import { openPublication } from "../publication";
+import sample from "../forecasters/fixtures/forecasters.json";
+import { NotPublished, openPublication } from "../publication";
 import { summary } from "./summary";
 import { TopicLayout } from "./TopicLayout";
 import { TopicPage } from "./TopicPage";
@@ -243,6 +244,43 @@ test("the Oil page opens Brent's replay and the Gas page Henry Hub's, and no oth
     const { unmount } = render(<TopicPage topic={TOPICS[path]} load={fromFixtures} />);
     await screen.findAllByRole("group", { name: /^April 2026 edition, / });
     expect(screen.queryAllByRole("link", { name: /^Replay / }).map((link) => link.getAttribute("href"))).toEqual(replay ? [replay] : []);
+    unmount();
+  }
+});
+
+// The invented sample of forecasters.json (tests/forecaster_sample.py): EIA, the World Bank, the ECB survey and Australia
+// count for Brent, EIA and the World Bank for US natural gas.
+const withForecasters = (file: unknown) => (name: string) =>
+  name === "forecasters.json" ? (file instanceof Error ? Promise.reject(file) : Promise.resolve(structuredClone(file))) : fromFixtures(name);
+const compareLinks = () => screen.queryAllByRole("link", { name: /^Compare forecasters/ })
+  .map((link) => [link.textContent, link.getAttribute("href")]);
+
+test("the Oil page links to the forecasters compared on Brent and the Gas page on Henry Hub, beside the price's chart", async () => {
+  for (const [path, chart, link] of [
+    ["/oil", "Brent crude oil spot price", ["Compare forecasters of Brent crude oil", "/forecasts/compare?price=brent"]],
+    ["/gas", HENRY_HUB, ["Compare forecasters of US natural gas (Henry Hub)", "/forecasts/compare?price=us_gas"]],
+  ] as const) {
+    const { unmount } = render(<TopicPage topic={TOPICS[path]} load={withForecasters(sample)} />);
+    const region = await screen.findByRole("region", { name: chart });
+    expect(await within(region).findByRole("link", { name: link[0] })).toHaveAttribute("href", link[1]);
+    expect(compareLinks()).toEqual([link]);
+    unmount();
+  }
+});
+
+test("there is no link to the forecasters compared until two that count have figures for the page's price", async () => {
+  // Brent kept to EIA and the IMF, which is not counted; US natural gas left as it is.
+  const brentAlone = structuredClone(sample);
+  brentAlone.prices[0].forecasters = brentAlone.prices[0].forecasters.filter((f) => ["BREPUUS", "IMF_WEO_OIL"].includes(f.series_id));
+  for (const [path, file] of [["/oil", brentAlone], ["/oil", new NotPublished("forecasters.json")], ["/gas", new Error("503")],
+    ["/gas", { format: "forecaster-figures/0" }], ["/gas", { format: "forecaster-figures/1", prices: [{ id: "us_gas" }] }],
+    ["/electricity", sample]] as const) {
+    const { unmount } = render(<TopicPage topic={TOPICS[path]} load={withForecasters(file)} />);
+    await screen.findAllByRole("group", { name: /^April 2026 edition, / });
+    await screen.findAllByRole("link", { name: /^Open .* in the Forecast Explorer$/ });
+    expect(compareLinks()).toEqual([]);
+    // A damaged file takes away the link only, never the chart beside it.
+    expect(screen.queryByRole("alert"), `${path} ${JSON.stringify(file)}`).toBeNull();
     unmount();
   }
 });

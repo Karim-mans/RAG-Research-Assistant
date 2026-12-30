@@ -10,6 +10,7 @@ import tiktoken
 
 from scripts.daily.spend import MeteredEmbeddings
 from scripts.economy import inflation, rates
+from scripts.forecasters import entered
 from scripts.forecasters.file_format import FILE as FORECASTERS
 from scripts.forecasters.files import write_forecasters
 from scripts.forecasts import SERIES, build_forecast_values, passages
@@ -110,22 +111,56 @@ def build_economy(steps, out, section):
     return f"{title} page not rebuilt, what is served is kept: {'; '.join(problems)}" if problems else None
 
 
+LEFT_OUT = "Compare forecasters published without the figures entered by hand"
+
+
 def build_forecasters(steps, out):
     """Stage the Compare forecasters view's file, whatever became of the Explorer's. The one being served is kept if it
-    cannot be built; returns what went wrong, or None."""
+    cannot be built. Returns why it was kept or none built, and what was left out of the staged file, each or None."""
     out.mkdir(exist_ok=True)
     served = steps.served_files / FORECASTERS
+    figures, left_out = entered_figures()
     try:
         with closing(sqlite3.connect(steps.paths.archive)) as db:
-            if write_forecasters(db, out) or not served.is_file():
-                return None
+            written, left_out = _write_forecasters(db, out, figures, left_out)
+            if written and (_from_archive(out / FORECASTERS) or not _from_archive(served)) or not served.is_file():
+                return None, left_out
         raise ValueError("the archive no longer holds any forecaster's figures")
     except Exception as error:
         kept = served.is_file()
         if kept:
             shutil.copyfile(served, out / FORECASTERS)
         return (f"Compare forecasters {'not rebuilt, what is served is kept' if kept else 'not built'}: "
-                f"{type(error).__name__}: {error}")
+                f"{type(error).__name__}: {error}"), left_out
+
+
+def entered_figures():
+    """The figures entered by hand (scripts/forecasters/entered.json), and what went wrong with them or None. A fault
+    anywhere in the file leaves every one of them out, so no wrong number is published and the other forecasters are."""
+    try:
+        return entered.figures(entered.FILE), None
+    except Exception as error:
+        return [], f"{LEFT_OUT}: {type(error).__name__}: {error}"
+
+
+def _write_forecasters(db, out, figures, left_out):
+    """Write the file with the figures entered by hand or, if it cannot be with them but can without, without them.
+    Returns whether it was written and what was left out."""
+    try:
+        return write_forecasters(db, out, figures), left_out
+    except ValueError as error:
+        if not figures or not write_forecasters(db, out, ()):  # raises the archive's own fault, if it has one
+            raise
+        return True, f"{LEFT_OUT}: {type(error).__name__}: {error}"
+
+
+def _from_archive(path):
+    """Whether a file holds a forecaster the archive gave, not only those entered by hand. One that cannot be read may."""
+    try:
+        lines = [each for price in json.loads(path.read_text(encoding="utf-8"))["prices"] for each in price["forecasters"]]
+        return any(each["series_id"] not in entered.BY_HAND for each in lines)
+    except (OSError, ValueError, LookupError, TypeError):
+        return True
 
 
 def keep_previous(current, out):
