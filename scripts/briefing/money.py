@@ -14,8 +14,9 @@ The money is split into shares, one per stage, that the stages cannot take from 
     picking   $0.008   the one picking call
     research  $0.060   the questions, one at a time
     writing   $0.012   the one writing call
-    checking  $0.020   one check per item, its one repair and the repaired item's check (never spent on anything else;
-                       an item whose check or repair no longer fits is dropped, never kept unchecked)
+    checking  $0.020   one check per item, its one repair, the repaired item's check and that of each shorter item made
+                       of it (never spent on anything else; an item whose check or repair no longer fits is dropped,
+                       never kept unchecked)
 
 Writing's and checking's shares are set aside before anything is spent, so no picking or research can use them. A
 question is planned at the most a Research Assistant answer can cost,
@@ -24,9 +25,16 @@ in the picking record's `skipped_for_money`, and one the cap stops partway ends 
 
 Inside a step, the real models' clients (models.make_models) reserve each call before sending it and settle it
 afterwards, the same `reserve` and `settle` the prepared explanations' metered clients call
-(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, one
-request per search), so a step can never pass its own plan. A step whose calls nobody metered keeps its planned most
-as its cost.
+(scripts/daily/explanations.py: metered_client, MeteredCollection; reranks go through briefing_reranker below, which
+reserves each request it sends), so a step can never pass its own plan. A step whose calls nobody metered keeps its
+planned most as its cost.
+
+A paid step the provider fails (PASSING: a lost connection, a timeout, a rate limit, a server error) is tried again
+after each of WAITS, a question's research from its start. Each try is a step of its own, planned at its most before
+it is sent, and a failed one keeps what it reserved. A try the share cannot hold is not made, and the provider's error
+stands: picking's holds two tries of most lists, not three. Once one has failed all its tries, every later one of that
+run gets a single try, so an outage cannot hold the night until it is stopped (night.NIGHT_SECONDS). The metered client
+itself never retries: it would send calls that no step planned.
 
 A step that ended keeps what it bought: the raw answer of a picking or writing call, the run ID of a question's
 research. The night run again reuses it when its inputs are the same (`key`), instead of paying again.
@@ -44,7 +52,11 @@ import math
 import os
 from pathlib import Path
 from threading import Lock
+from time import sleep
 from types import MappingProxyType
+
+import httpx
+import openai
 
 from scripts import gateway
 from scripts.daily.spend import CapReached, price, settle_rerank
@@ -55,12 +67,17 @@ SHARES = MappingProxyType({"picking": 0.008, "research": 0.060, "writing": 0.012
 assert abs(sum(SHARES.values()) - CAP) < 1e-9, "the shares must add up to the cap"
 
 # The most one question's research may cost. The Research Assistant makes its usual four searches
-# (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each search's
-# rerank is reserved at one search unit (briefing_reranker sends one request, never retried), which stands unless Cohere
-# says what it billed. Replaying the 21 saved investigations' calls that way, the dearest reserved $0.0247 at its peak
-# (an estimate: request sizes were not saved, taken as 4.5 bytes a token), so $0.030 holds each of them. Research's
-# $0.060 share holds two such questions, and three or four once reranks settle at their tokens (about $0.0006 each).
+# (research_agent/utils/nodes.py, MAX_RETRIEVALS) and may make one open search more (nodes.OPEN_SEARCH). Each rerank
+# request is reserved at one search unit, which stands unless Cohere says what it billed. Replaying the 21 saved
+# investigations' calls that way, one request a search, the dearest reserved $0.0247 at its peak (an estimate: request
+# sizes were not saved, taken as 4.5 bytes a token), so $0.030 holds each of them. It holds the dearest with every
+# rerank failed once and sent again too, once those that rank settle at their tokens (about $0.0006 each). Research's
+# $0.060 share holds two such questions, and three or four once reranks settle.
 QUESTION_MOST = 0.030
+
+# The waits, in seconds, before a paid step the provider failed is tried again, and the errors that mean it did.
+WAITS = (5, 30)
+PASSING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)  # a timeout is the first
 
 FORMAT = "briefing-spend/1"
 SPEND = "spend"
@@ -155,7 +172,7 @@ class NightSpend(SpendRecord):
     def __init__(self, store, night):
         """`night` is the night's date as its list gives it (listing["day"]), not the run's version."""
         super().__init__(CAP)
-        self.night, self.current = night, None
+        self.night, self.current, self.outage = night, None, False
         self.load(Path(store) / SPEND / f"{night}.json")
 
     # What is left
@@ -240,29 +257,57 @@ class NightSpend(SpendRecord):
                 "by_stage": {stage: round(self.spent(stage), 6) for stage in SHARES},
                 "record": f"{SPEND}/{self.night}.json"}
 
+    def tried(self, stage, step_key, most, label, call):
+        """`call(step)` made as a paid step, and again after each of WAITS while the provider fails it (PASSING): each
+        try a step of its own. The last try's error stands, also when the share cannot hold another. A refusal by the
+        cap, which the provider's client wraps as a lost connection, is never tried again. A call that failed all its
+        tries is an outage: the later ones get one try each."""
+        for wait in (*(() if self.outage else WAITS), None):
+            try:
+                with self.step(stage, step_key, most, label) as step:
+                    return call(step)
+            except PASSING as error:
+                if cap_reached_inside(error):
+                    raise
+                if wait is None:
+                    self.outage = True
+                    raise
+                if self.why_not(stage, most):
+                    raise
+            sleep(wait)
+
     def paid_call(self, stage, call, *, model, max_output_tokens, inputs=(), usable):
         """`call(instructions, text)` made a paid step of `stage`: reused when the same instructions and text were
-        already answered tonight, else planned at the most it can cost first. Only an answer `usable(answer)` accepts
-        without a ValueError is kept for reuse, so a night run again asks again after an answer it could not read. A
-        caller that needs more of its answer than that gives a `usable` of its own with the call."""
+        already answered tonight, else planned at the most it can cost first, and tried again when the provider fails
+        it (`tried`). Only an answer `usable(answer)` accepts without a ValueError is kept for reuse, so a night run
+        again asks again after an answer it could not read. A caller that needs more of its answer than that gives a
+        `usable` of its own with the call."""
 
         def ask(instructions, text, usable=usable):
             step_key = key(stage, model, *inputs, instructions, text)
             if done := self.reused(step_key):
                 return done["bought"]
-            with self.step(stage, step_key, call_most(model, instructions, text, max_output_tokens), stage) as step:
+
+            def answered(step):
                 answer = call(instructions, text)
                 try:
                     usable(answer)
                     step["bought"] = answer
                 except ValueError:
                     pass  # paid for all the same; the stage raises when it reads it
-            return answer
+                return answer
+            return self.tried(stage, step_key, call_most(model, instructions, text, max_output_tokens), stage, answered)
         return ask
 
 
+def cohere_failed(error):
+    """Whether an error means Cohere failed the request: no answer in time, a lost connection or a server error."""
+    return isinstance(error, httpx.TransportError) or (getattr(error, "status_code", None) or 0) >= 500
+
+
 class OneAttempt:
-    """Cohere's client sending each rerank once: its own retries would bill up to three search units for one search."""
+    """Cohere's client sending each request once: its own retries would bill up to three search units on the
+    reservation of one."""
 
     def __init__(self, client):
         self.client = client
@@ -276,24 +321,42 @@ class OneAttempt:
 
 
 def briefing_reranker(spend, client=None):
-    """The reranker the briefing's research uses, metered against the night's record: one request per search, reserved
-    at one search unit and settled at what Cohere says it billed: the tokens, priced by rerank_passages, when they
-    come to less than that unit, else a real count of units (settle_rerank). With neither the reservation stands. A
-    search whose rerank fails keeps its candidates in the order the hybrid search fused them (reported as unknown
-    units), so a Cohere error costs that search its ranking, not the question or the night. The site's own search keeps
+    """The reranker the briefing's research uses, metered against the night's record: each request is reserved at one
+    search unit and settled at what Cohere says it billed: the tokens, priced by rerank_passages, when they come to
+    less than that unit, else a real count of units (settle_rerank). With neither the reservation stands.
+
+    A rerank Cohere failed (cohere_failed) is sent once more after the first of WAITS, if the question's plan holds
+    another request. A search whose rerank still fails keeps its candidates in the order the hybrid search fused them
+    (reported as unknown units), so a Cohere error costs that search its ranking, not the question or the night. Once a
+    second try has failed too it is an outage: the night's later searches get one try each. The site's own search keeps
     its retries (daily/explanations.py)."""
+    outage = False
 
     def rerank(query, passages, *, top_n):
-        unit = usd_per_search()
-        spend.reserve(RERANK_MODEL, unit)
+        nonlocal outage
+        unit, fused = usd_per_search(), (list(passages)[:top_n], None)
+        for second in (False, True):
+            try:
+                spend.reserve(RERANK_MODEL, unit)
+            except CapReached:
+                if second:
+                    return fused
+                raise
+            try:
+                return request(query, passages, top_n, unit)
+            except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
+                raise
+            except Exception as error:  # a failed request may still have been billed, so its reservation stands
+                if second or outage or not cohere_failed(error):
+                    outage = outage or second
+                    return fused
+            sleep(WAITS[0])
+
+    def request(query, passages, top_n, unit):
         charged = []
         try:
             with gateway.metering(charged):
                 ranked, units = rerank_passages(query, passages, OneAttempt(client or cohere_client()), top_n=top_n)
-        except (CapReached, MissingKeyError):  # no money or no key is the night's problem, not one search's
-            raise
-        except Exception:  # a failed request may still have been billed, so its reservation stands
-            return list(passages)[:top_n], None
         finally:
             for call in charged:  # on to the research run's own meter
                 gateway.charge(**call)

@@ -1,6 +1,7 @@
 """The four steps in the research graph."""
 
 import json
+import re
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
@@ -15,7 +16,8 @@ from . import question_checks, tools
 from .citations import render, screened
 from .figures import is_figure_ref
 from .models import as_of_date, llm
-from .prompts import instructions
+from .objects import CitedAnswer
+from .prompts import CORRECTION, instructions
 from .states import AgentContext, State
 from .wording import held_claims
 
@@ -29,6 +31,8 @@ OPEN_SEARCH = ("Every search so far was limited to {scope}. Before finishing, ru
 
 # The trace line of a run that returned an earlier draft because a later call failed.
 CUT_SHORT = "The step after the open search failed; the earlier draft is returned."
+# The same when it was the correction of a briefing's statements that failed.
+UNCORRECTED = "The correction failed; the statements that passed are returned."
 
 
 def open_search_done(run):
@@ -62,7 +66,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     elif run.open_search_due:
         # The finish step asked for one search without filters; it may exceed the usual search limit by one.
         required = "search_articles"
-    elif run.retrievals >= MAX_RETRIEVALS or run.citation_repairs:
+    elif run.retrievals >= MAX_RETRIEVALS or run.citation_repairs or run.correction_due:
         required = "finish_answer"
     client = runtime.context.client
     model = llm if client is None else llm.model_copy(update={"root_client": client})
@@ -79,7 +83,7 @@ def decide(state: State, runtime: Runtime[AgentContext]):
     try:
         with run.usage.measure_call(requested):
             prompt = instructions(as_of_date(runtime.context.as_of), runtime.context.latest_editions,
-                                  runtime.context.figures, withheld)
+                                  runtime.context.figures, withheld, runtime.context.briefing)
             system = SystemMessage(content=prompt)
             response = model.invoke([system, *messages], model=requested)
         # LangChain reports cached input as input_token_details.cache_read (the SDK's cached_tokens).
@@ -95,9 +99,10 @@ def decide(state: State, runtime: Runtime[AgentContext]):
 
 
 def fallback_answer(run):
-    """The draft saved before the open-search nudge, returned when a later step fails."""
+    """The draft saved before the open-search nudge or a correction, returned when a later step fails."""
     run.outcome = run.fallback["outcome"]
-    return {"answer": run.fallback["answer"], "cited": run.fallback["cited"], "trace": [CUT_SHORT]}
+    return {"answer": run.fallback["answer"], "cited": run.fallback["cited"],
+            "trace": [UNCORRECTED if run.correction_due else CUT_SHORT]}
 
 
 def checked_tool_message(response, required):
@@ -200,13 +205,81 @@ def read(state: State, runtime: Runtime[AgentContext]):
     return evidence_update(call, *result)
 
 
+def lacking(claims):
+    return " ".join(f'"{each["statement"]}" lacks support for: {", ".join(each["missing"])}.' for each in claims)
+
+
+def ask_correction(run, call, cited, answer, refs):
+    """Send the statements left out of a briefing's answer back once. What passed is kept, and is the answer if the next
+    call fails."""
+    run.sent_back, run.correction_due = run.left_out, True
+    run.fallback = {"answer": answer, "cited": cited.to_dict(), "outcome": "cited_answer"}
+    message = {"error": f"The cited sources do not give what these statements say. {lacking(run.sent_back)}",
+               "available_refs": refs, "instruction": CORRECTION}
+    return {"messages": [tool_reply(call, message)],
+            "trace": [f"Sent back for a figure or date their source does not give: {len(run.sent_back)}."]}
+
+
+def words_of(statement):
+    """Its words of three letters or more: not its figures, which a correction changes."""
+    return set(re.findall(r"[^\W\d_]{3,}", statement.lower()))
+
+
+def corrects(statement, waiting):
+    """The statement sent back (its number in `waiting`) that this one corrects: the one that holds most of its words,
+    at least half. None for a statement of the model's own."""
+    words = words_of(statement)
+    shared = {number: len(words & words_of(each["statement"])) for number, each in waiting.items()}
+    best = max(shared, key=shared.get, default=None)
+    return best if best is not None and words and 2 * shared[best] >= len(words) else None
+
+
+def corrected(state, runtime):
+    """The statements that passed, with those of the correction that now pass too; any other stays left out, as it was
+    sent back. Each is checked on its own, so one with a quote that is not real costs the others nothing. The correction
+    adds nothing else: each statement must correct one that was sent back, and only one may."""
+    run, call = runtime.context.run, state["messages"][-1].tool_calls[0]
+    without, kept, evidence = fallback_answer(run), CitedAnswer(**run.fallback["cited"]), {}
+    run.correction_due = False
+    waiting, corrects_which, new, sources = dict(enumerate(run.sent_back)), {}, [], {}
+    said, claims = {claim["statement"] for claim in kept.claims}, call["args"].get("claims")
+    for claim in claims if isinstance(claims, list) else ():
+        try:
+            alone = {**call, "args": {"claims": [claim], "limitation": None}}
+            _, cited, moved = invoke_tool(tools.finish_answer, alone, state, runtime.context)
+        except ValueError:
+            continue
+        cited = screened(cited)
+        statement = cited.claims[0]["statement"]
+        number = None if statement in said else corrects(statement, waiting)
+        if number is None:
+            continue
+        del waiting[number]
+        said.add(statement)
+        corrects_which[statement] = number
+        evidence |= moved
+        new, sources = new + cited.claims, {**sources, **cited.sources}
+    merged, _ = held_claims(CitedAnswer(kept.claims + new, kept.gap, {**kept.sources, **sources}),
+                            {**state["evidence"], **evidence}, as_of_date(runtime.context.as_of).isoformat())
+    answer = render(merged)
+    done = {corrects_which[claim["statement"]] for claim in merged.claims if claim["statement"] in corrects_which}
+    if not done or has_instruction_override(answer):
+        return {**without, "evidence": evidence}
+    run.left_out = [each for number, each in enumerate(run.sent_back) if number not in done]
+    run.outcome = "cited_answer"
+    note = f"Finish answer. Statements corrected: {len(done)} of {len(run.sent_back)}."
+    return {"answer": answer, "cited": merged.to_dict(), "trace": [note], "evidence": evidence}
+
+
 def finish(state: State, runtime: Runtime[AgentContext]):
     """Return a cited answer or ask the model for one citation repair. A claim whose quotes are real but whose own
     numbers, units or dates its sources do not give is left out of the answer (wording.held_claims); the repair is for an
-    answer with none left."""
+    answer with none left. In a briefing's question such claims go back once first (ask_correction)."""
     run = runtime.context.run
-    call = state["messages"][-1].tool_calls[0]
-    run.left_out = []
+    if run.correction_due:
+        return corrected(state, runtime)
+    call, briefing = state["messages"][-1].tool_calls[0], runtime.context.briefing
+    run.left_out, second_chance = [], False  # the check's own chance, whether or not a quote was repaired before
     try:
         # A citation may move to a table passage no search returned; it joins the evidence, so the run saves it.
         draft, cited, moved = invoke_tool(tools.finish_answer, call, state, runtime.context)
@@ -215,8 +288,9 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             today = as_of_date(runtime.context.as_of).isoformat()
             cited, run.left_out = held_claims(cited, {**state["evidence"], **moved}, today)
             if not cited.claims:
-                raise ValueError("The cited sources do not give what these statements say. " + " ".join(
-                    f'"{each["statement"]}" lacks support for: {", ".join(each["missing"])}.' for each in run.left_out))
+                if briefing and not run.sent_back:
+                    run.sent_back, second_chance = run.left_out, True
+                raise ValueError(f"The cited sources do not give what these statements say. {lacking(run.left_out)}")
         answer = render(cited)
         if has_instruction_override(answer):
             raise ValueError("Return only research findings and supporting references.")
@@ -231,8 +305,10 @@ def finish(state: State, runtime: Runtime[AgentContext]):
             return {"messages": [tool_reply(call, {"instruction": OPEN_SEARCH.format(scope=scope)})],
                     "trace": ["Asked for one search without filters before finishing."], "evidence": moved}
         run.outcome = "cited_answer" if draft.claims else "insufficient_evidence"
+        if briefing and run.left_out and not run.sent_back:
+            return {**ask_correction(run, call, cited, answer, list(state["evidence"])), "evidence": moved}
     except ValueError as error:
-        if not run.citation_repairs:
+        if second_chance or not run.citation_repairs:
             run.citation_repairs += 1
             run.repair_due = True
             reason = "Invalid answer format." if isinstance(error, ValidationError) else str(error)

@@ -1,26 +1,28 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import sqlite3
 import tempfile
 from threading import Barrier
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from uuid import uuid4
 import unittest
 from unittest.mock import Mock, patch
 
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage
-from openai import OpenAI
+from openai import APIConnectionError, OpenAI
 
 from scripts import monitoring
 from scripts.rag_assistant.research_agent.runner import run_question
 from scripts.rag_assistant.research_agent.utils.citations import INSUFFICIENT, render
-from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS
+from scripts.rag_assistant.research_agent.utils.nodes import MAX_RETRIEVALS, UNCORRECTED
 from scripts.rag_assistant.research_agent.utils.objects import Search
+from scripts.rag_assistant.research_agent.utils.prompts import BRIEFING_INSTRUCTIONS, CORRECTION, INSTRUCTIONS, PHRASE
 from scripts.rag_assistant.research_agent.utils.saved_run import SavedRun
 from scripts.rag_assistant.research_agent.utils.tools import TOOLS
 from scripts.rag_assistant.research_agent.utils import tools
@@ -394,6 +396,144 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.trace[-1], "Finish answer. Statements left out for a figure or date their source does not give: 1.")
         self.assertEqual(json.loads(log.records[0].getMessage())["left_out"], 1)
         self.assertEqual(SavedRun.from_row(result.to_row()).left_out, result.left_out)
+
+    SOUND = MappingProxyType(dict(statement="Gas stocks increased.", ref="P2.1", quote="gas stocks increased."))
+    WRONG = MappingProxyType(dict(SOUND, statement="Working gas stocks increased by 5%."))
+
+    def briefing_run(self, *replies, **options):
+        """A briefing's question answered with these finish_answer replies (each a list of claims, or an error)."""
+        self.mock_model()
+        self.invoke.side_effect = [first_search(query="gas stocks")] + [
+            reply if isinstance(reply, Exception) else response("finish_answer", claims=[dict(claim) for claim in reply], limitation="No July figure.")
+            for reply in replies]
+        return run_question("How did gas stocks change?", collection=self.collection, index=NO_ARCHIVE,
+                            **{"briefing": True, **options})
+
+    def statements(self, result):
+        return [claim["statement"] for claim in result.cited["claims"]]
+
+    def test_a_briefings_failing_statement_goes_back_once_and_the_others_are_kept(self):
+        fixed = dict(self.SOUND, statement="Working gas stocks increased.")
+        result = self.briefing_run([self.SOUND, self.WRONG], [fixed])
+        self.assertEqual(self.invoke.call_count, 3)
+        self.assertEqual(self.llm.bind_tools.call_args.kwargs["tool_choice"], "finish_answer")
+        asked = json.loads(self.invoke.call_args.args[0][-1].content)
+        self.assertIn('"Working gas stocks increased by 5%." lacks support for: 5%.', asked["error"])
+        self.assertNotIn('"Gas stocks increased."', asked["error"])
+        self.assertEqual((asked["instruction"], asked["available_refs"]), (CORRECTION, ["P2.1"]))
+        self.assertEqual((result.outcome, self.statements(result)),
+                         ("cited_answer", ["Gas stocks increased.", "Working gas stocks increased."]))
+        self.assertEqual(result.cited["gap"], "No July figure.")
+        self.assertIsNone(result.left_out)
+        self.assertEqual(result.sent_back, [{"statement": self.WRONG["statement"], "missing": ["5%"]}])
+        self.assertEqual(SavedRun.from_row(result.to_row()).sent_back, result.sent_back)
+        self.assertEqual(result.trace[-2:], ["Sent back for a figure or date their source does not give: 1.",
+                                             "Finish answer. Statements corrected: 1 of 1."])
+
+    def test_a_statement_that_fails_again_is_left_out_with_no_third_try(self):
+        again = dict(self.WRONG, statement="Working gas stocks increased by 6%.")
+        for reply in ([again], [dict(self.SOUND, statement="Working gas stocks increased.", quote="invented quote")], []):
+            with self.subTest(reply=reply):
+                result = self.briefing_run([self.SOUND, self.WRONG], reply)
+                self.assertEqual(self.invoke.call_count, 3)
+                self.assertEqual((result.outcome, self.statements(result)), ("cited_answer", ["Gas stocks increased."]))
+                self.assertEqual(result.left_out, result.sent_back)
+                self.assertNotRegex(result.actual_answer, r"\d%")
+
+    def test_a_statement_lost_beside_a_corrected_one_is_still_counted_as_left_out(self):
+        other = dict(self.WRONG, statement="Inventories rose by 7% over the week.")
+        fixed = dict(self.SOUND, statement="Working gas stocks increased.")
+        for lost in ([], [dict(other, statement="Inventories rose by 8% over the week.")],
+                     [dict(other, statement="Inventories rose over the week.", quote="invented quote")]):
+            with self.subTest(lost=lost):
+                result = self.briefing_run([self.SOUND, self.WRONG, other], [*lost, fixed])
+                self.assertEqual(self.statements(result), ["Gas stocks increased.", "Working gas stocks increased."])
+                self.assertEqual(result.left_out, [{"statement": other["statement"], "missing": ["7%"]}])
+                self.assertEqual(result.trace[-1], "Finish answer. Statements corrected: 1 of 2.")
+
+    def test_a_correction_adds_no_statement_of_its_own(self):
+        fixed = dict(self.SOUND, statement="Working gas stocks increased.")
+        other = dict(self.WRONG, statement="Inventories rose by 7% over the week.")
+        for more in (dict(self.SOUND, statement="Stocks increased."), fixed, self.SOUND,  # a second one, the same, one kept
+                     dict(self.SOUND, statement="Exports reached Europe again.")):  # and one nothing was sent back about
+            with self.subTest(more["statement"]):
+                result = self.briefing_run([self.SOUND, self.WRONG, other], [fixed, more])
+                self.assertEqual(self.statements(result), ["Gas stocks increased.", "Working gas stocks increased."])
+                self.assertEqual([each["statement"] for each in result.left_out], [other["statement"]])
+
+    def test_a_correction_the_provider_fails_keeps_the_statements_that_passed(self):
+        failure = APIConnectionError(request=httpx.Request("POST", "https://example.com"))
+        result = self.briefing_run([self.SOUND, self.WRONG], failure)
+        self.assertEqual((result.outcome, self.statements(result)), ("cited_answer", ["Gas stocks increased."]))
+        self.assertEqual((result.trace[-1], result.left_out[0]["missing"]), (UNCORRECTED, ["5%"]))
+
+    def test_a_briefings_answer_with_no_statement_left_gets_one_chance_even_after_a_quote_repair(self):
+        misquoted = dict(self.WRONG, quote="invented quote")
+        result = self.briefing_run([misquoted], [self.WRONG], [self.SOUND])
+        self.assertEqual((result.outcome, self.statements(result), len(result.sent_back)),
+                         ("cited_answer", ["Gas stocks increased."], 1))
+        # That was its chance: what fails after it is left out.
+        result = self.briefing_run([self.WRONG], [self.SOUND, self.WRONG])
+        self.assertEqual((self.invoke.call_count, self.statements(result)), (3, ["Gas stocks increased."]))
+        self.assertEqual(len(result.left_out), 1)
+        result = self.briefing_run([misquoted], [self.WRONG], [self.WRONG])
+        self.assertEqual(result.outcome, "citation_failure")
+
+    def test_only_a_briefings_question_is_told_to_quote_whole_sentences(self):
+        self.assertIn(PHRASE, INSTRUCTIONS)
+        self.assertNotIn(PHRASE, BRIEFING_INSTRUCTIONS)
+        for briefing, told in ((True, BRIEFING_INSTRUCTIONS), (False, INSTRUCTIONS)):
+            result = self.briefing_run([self.SOUND], briefing=briefing)
+            self.assertTrue(self.invoke.call_args.args[0][0].content.startswith(told))
+            self.assertNotIn("sent_back", result.to_row())
+
+    def test_only_a_briefings_question_is_told_to_keep_a_forecasts_course_and_a_sources_conditions(self):
+        told = """
+When a source says how a forecast moves over its period, state that course with its dates as well as the yearly average
+or change: the level it gives for the coming months, each turn, and where it ends. When the sentence you quote states a
+condition or a doubt, or says that something is only proposed or planned, keep that in the statement too. Report only
+what the source states, and add no caution of your own.
+"""
+        for briefing, times in ((True, 1), (False, 0)):
+            with self.subTest(briefing=briefing):
+                self.briefing_run([self.SOUND], briefing=briefing)
+                self.assertEqual(self.invoke.call_args.args[0][0].content.count(told), times)
+
+    def test_the_live_assistant_receives_the_same_instructions_to_the_letter(self):
+        # The digest is of the text from before the briefing had wording added after it, with that day's note.
+        self.briefing_run([self.SOUND], briefing=False, as_of="2026-12-01")
+        received = sha256(self.invoke.call_args.args[0][0].content.encode()).hexdigest()
+        self.assertEqual(received, "92a57292950caec863d28b620cc4c22c17f60dbc7c6e423332e4a77957ad23db",
+                         "The instructions the live Assistant receives have changed. Wording meant for the briefing "
+                         "alone belongs in BRIEFING_INSTRUCTIONS. Updating this digest is a deliberate change to the "
+                         "live Assistant: do it only when that is what you mean to change.")
+
+    def test_a_forecasts_course_and_a_condition_are_checked_as_any_other_statement(self):
+        course = ("The Henry Hub price stays above $4.10 through February 2027, falls below $3.20 in April 2027 and "
+                  "ends the year near $3.60.")
+        condition = "The regulator proposed raising the storage target to 85% by November 2027, if member states agree."
+        self.collection.query.return_value["documents"] = [[f"{course} {condition}"]]
+        kept = dict(statement="The regulator proposed a storage target.", ref="P2.1", quote=condition)
+        for passage_says, wrong, missing in (
+                (course, course.replace("$3.20", "$2.90"), "$2.90"),  # a turn's figure
+                (course, course.replace("April", "June"), "June 2027"),  # and its date
+                (condition, condition.replace("85%", "90%"), "90%"),
+                (condition, condition.replace("November", "October"), "October 2027")):
+            sound = dict(statement=passage_says, ref="P2.1", quote=passage_says)
+            with self.subTest(missing=missing):
+                result = self.briefing_run([sound])
+                self.assertEqual((self.invoke.call_count, self.statements(result)), (2, [passage_says]))
+                self.assertIsNone(result.left_out)
+                failing = dict(sound, statement=wrong)
+                result = self.briefing_run([failing, kept], [sound])
+                self.assertEqual(result.sent_back, [{"statement": wrong, "missing": [missing]}])
+                self.assertEqual(self.statements(result), [kept["statement"], passage_says])
+                result = self.briefing_run([failing, kept], [failing])
+                self.assertEqual(self.statements(result), [kept["statement"]])
+                self.assertEqual(result.left_out, [{"statement": wrong, "missing": [missing]}])
+                # A quote its passage does not hold is refused too.
+                result = self.briefing_run([dict(sound, quote=wrong)], [dict(sound, quote=wrong)])
+                self.assertEqual(result.outcome, "citation_failure")
 
     def test_an_answer_with_no_statement_left_gets_the_one_repair(self):
         wrong = dict(statement="Gas stocks increased by 5%.", ref="P2.1", quote="gas stocks increased.")

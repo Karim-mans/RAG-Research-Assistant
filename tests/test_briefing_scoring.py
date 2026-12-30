@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 import unittest
 import unittest.mock
 
@@ -21,9 +21,9 @@ import httpx
 import openai
 
 from evals.briefing import audit, causes, copies, judge, leakage, paid, publishing_record, reference, replay, scoring
-from evals.briefing.report import reranking_line
+from evals.briefing.report import report, reranking_line
 from evals.briefing.demo import (
-    ScriptedJudge, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
+    ScriptedJudge, Writer, add_passages, fake_models, new_archive, new_corpus, save_copy, save_value)
 from evals.briefing.reference import ReferenceChanged, approve, record_version
 from scripts.briefing import carried, money, picking
 from scripts.deploy import briefing_ready
@@ -82,6 +82,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in listing["documents"]], ["snapshot-1"])
         self.assertEqual(listing["levels"], {"snapshot-1": "confirmed"})
         self.assertEqual((listing["state"], listing["cutoff"]), ("listed", "2026-06-16T23:59:59+00:00"))
+
+    def test_an_official_document_opens_as_the_copy_of_the_day_does_and_an_outlets_as_it_did(self):
+        then, later = (f"Gas storage in the region rose by {n} Bcf in the week to the first of May." for n in (10, 12))
+        save_copy(self.archive, 1, "eia_news", "eia_news:1", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", then])
+        save_copy(self.archive, 2, "eia_news", "eia_news:1", "2026-06-16", "2026-06-20T08:00:00+00:00", [later])
+        save_copy(self.archive, 3, "clew", "clew:a", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Note", "Fees fell."])
+        for snapshot, document in ((1, "eia_news:1"), (3, "clew:a")):
+            add_passages(self.corpus, snapshot, document, ["Text."])
+        self.assertEqual({entry["id"]: entry["opening"] for entry in self.listing()["documents"]},
+                         {"snapshot-1": then, "snapshot-3": "Note Fees fell."})
 
     def test_material_of_another_source_unknown_or_unsearchable_is_left_out_with_its_rule(self):
         save_copy(self.archive, 1, "clew", "clew:a", "2026-06-16", "2026-11-19T08:00:00+00:00", ["A."])
@@ -242,7 +252,7 @@ class ReplayTests(unittest.TestCase):
         for snapshot, document, source in ((1, "eia_news:1", "eia_news"), (2, "clew:a", "clew")):
             add_passages(self.corpus, snapshot, document, ["Text."], source=source)
         by_id = {each["id"]: each for each in self.listing()["documents"]}
-        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.OUTLET_FIELDS)}, {
+        self.assertEqual({key: by_id["snapshot-2"].get(key) for key in ("publisher", *picking.MORE_FIELDS)}, {
             "publisher": "Clean Energy Wire", "reporting": "relayed", "opening": "Reuters Demand for power peaked.",
             "reports_on": "snapshot-1"})
         self.assertNotIn("reporting", by_id["snapshot-1"])
@@ -374,10 +384,10 @@ class CauseTests(unittest.TestCase):
         self.sources = {"eia_news"}
         self.draft = {"state": "drafted", "items": [{"pick": "pick-1"}], "picking": {
             "received": {"documents": [{"id": "snapshot-1"}], "figures": [], "outlook_changes": []},
-            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": ["snapshot-1"], "question": "Why?"}],
+            "screened_out": [], "accepted": [{"id": "pick-1", "rests_on": ["snapshot-1"], "question": "Why did gas stocks fall?"}],
             "rejected": [], "merged": [], "skipped_for_money": []},
             "research": [{"pick": "pick-1", "run_id": "run-1", "outcome": "cited_answer", "counts": True,
-                          "claims": [claim(1, QUOTE), claim(2, OTHER)],
+                          "question": "Why did gas stocks fall?", "claims": [claim(1, QUOTE), claim(2, OTHER)],
                           "draft_claims": [{"statement": "Claim 1.", "ref": "P1.1", "quote": QUOTE},
                                            {"statement": "Claim 2.", "ref": "P1.1", "quote": OTHER}],
                           "removed_claims": []}],
@@ -509,6 +519,108 @@ class CauseTests(unittest.TestCase):
         self.draft["writing"]["items"][0]["sentences"] = []
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
 
+    # A fact told in other words than the reference's quote
+
+    STORY = MappingProxyType({**an_entry(), "topic": "oil", "facts": [
+        {"fact": "Crude output is forecast at 14.2 million barrels per day in 2031.", "quotes": ["will average 14.2 million b/d"]},
+        {"fact": "That is 0.3 million more than a month earlier.", "quotes": ["0.3 million b/d higher than last month"]}]})
+    TOLD = "Crude output is put at 14.2 million barrels per day in 2031, 0.3 million b/d more than in the last outlook."
+
+    def asked(self, question, statement=None, *, left_out=None, quote="another sentence"):
+        """The day's one pick asked this question, and its research drafted this statement and kept nothing of it."""
+        self.draft["picking"]["accepted"][0]["question"] = question
+        self.draft["research"][0] |= {"question": question, "claims": [], "draft_claims": [
+            {"statement": statement, "ref": "P1.1", "quote": quote}] if statement else []}
+        for run in self.runs.values():
+            run.left_out = left_out
+
+    def found(self, entry=None, fact=None):
+        return causes.cause_of(entry or self.STORY, self.records(), fact=fact)
+
+    def test_a_statement_the_figure_check_left_out_is_no_retrieval_failure_and_says_what_was_missing(self):
+        self.runs = {"run-1": shown(*self.TOLD.split(", "))}
+        self.asked("How did the crude outlook change?", self.TOLD, left_out=[{"statement": self.TOLD, "missing": ["May"]}])
+        found = self.found()
+        self.assertEqual((found["cause"], found["step"]), ("generation failure", "research claim"))
+        self.assertIn("the figure check left out the statement that told it, whose sources do not give May", found["detail"])
+
+    def test_a_claim_with_only_some_of_the_storys_figures_may_be_another_story(self):
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.asked("How did the crude outlook change?", "Crude stocks rose by 0.3 million barrels per day in 2031.")
+        self.assertEqual(self.found()["step"], "shown to research")
+
+    def test_a_statement_whose_facts_no_passage_shown_tells_does_not_prove_they_were_shown(self):
+        self.runs = {"run-1": shown("Something else entirely.")}
+        self.asked("How did the crude outlook change?", self.TOLD)
+        self.assertEqual(self.found()["cause"], "retrieval failure")
+
+    def test_another_passage_of_the_entrys_document_can_show_a_fact(self):
+        self.asked("How did the crude outlook change?")
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.assertEqual((self.found()["cause"], self.found()["step"]), ("generation failure", "shown to research"))
+        self.assertIn("a passage shown gives its figures, though not its quote", self.found()["detail"])
+        for text in (self.TOLD.replace("0.3", "0.5"), self.TOLD.replace("2031", "2032"),
+                     self.TOLD.replace("Crude output", "Exports").replace("barrels", "tonnes")):
+            with self.subTest(text):
+                self.runs = {"run-1": shown(text)}
+                self.assertEqual(self.found()["cause"], "retrieval failure")
+        other = shown(self.TOLD)
+        other.context = [line.replace("[P1.", "[P2.") for line in other.context]  # another document's passage
+        self.runs = {"run-1": other}
+        self.assertEqual(self.found()["cause"], "retrieval failure")
+
+    def test_a_story_no_question_asked_about_was_not_selected(self):
+        self.runs = {"run-1": shown("Something else entirely.")}
+        self.asked("How much did wind farms produce?")
+        found = self.found()
+        self.assertEqual((found["cause"], found["step"]), ("selection failure", "not asked for"))
+        self.assertIn("How much did wind farms produce?", found["detail"])
+        # One fact of a story told in part was looked for with the rest, whatever the question said.
+        self.assertEqual(self.found(fact=1)["cause"], "retrieval failure")
+        # One that was shown all the same was the research's to use.
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.assertEqual(self.found()["cause"], "generation failure")
+
+    def test_a_fact_without_a_figure_is_known_by_its_quote_alone_and_the_detail_says_so(self):
+        entry = {**self.STORY, "facts": [{"fact": "The cause is lower demand.", "quotes": ["because of lower demand"]}]}
+        self.runs = {"run-1": shown("Crude prices fell as demand was lower.")}
+        self.asked("Why did crude prices fall?")
+        found = self.found(entry)
+        self.assertEqual((found["cause"], found["step"]), ("retrieval failure", "passages shown"))
+        self.assertIn("The cause is lower demand. was looked for by its quote alone", found["detail"])
+
+    def test_a_quote_in_a_drafted_claims_additional_sources_counts(self):
+        self.runs = {"run-1": shown(self.TOLD)}
+        self.asked("How did the crude outlook change?", "It rose.")
+        self.draft["research"][0]["draft_claims"][0]["additional_sources"] = [
+            {"ref": "P1.1", "quote": each["quotes"][0]} for each in self.STORY["facts"]]
+        self.assertEqual((self.found()["cause"], self.found()["step"]), ("generation failure", "research claim"))
+
+    def test_the_statements_the_figure_check_sent_back_and_left_out_are_counted(self):
+        one = shown("A.")
+        one.sent_back, one.left_out = [{"statement": "A.", "missing": ["5%"]}] * 2, [{"statement": "A.", "missing": ["5%"]}]
+        self.assertEqual(causes.statements({"run-1": one, "run-2": shown("B."), "run-3": None}),
+                         {"sent_back": 2, "left_out": 1})
+
+    def test_a_claim_gives_a_quote_it_overlaps_by_at_least_half_of_it(self):
+        """Quotes of a practice night: research started later than the reference does and ran on further."""
+        needed = ("reports that as of Thursday, October 8, 130 production platforms and rigs have been evacuated or moved, "
+                  "resulting in production shut-ins of about 1.3 million barrels per day of crude oil")
+        ran_on = f"{needed.removeprefix('reports that ')} and 1.1 billion cubic feet per day of natural gas."
+        treaty = "agreed in its treaty to continue the energy transition without major adjustments"
+        for quote, of, given in ((needed, needed, True), (ran_on, needed, True), (needed, ran_on, True),
+                                 ("of about 1.3 million barrels per day of crude oil.", needed, True),
+                                 (f"{needed}, and more", needed, True),
+                                 ("continue the energy transition without major adjustments, and stick to its targets",
+                                  treaty, True),
+                                 ("prices averaged $4.20 in 2026", "output will rise to 13.8 million barrels per day in 2026",
+                                  False),
+                                 (ran_on.replace("1.3", "1.8"), needed, False),
+                                 ("major adjustments are not planned for now", treaty, False),  # two words of twelve
+                                 ("", needed, False), ("Prices rose.", needed, False)):
+            with self.subTest(quote=quote, of=of):
+                self.assertEqual(causes.gives(quote, of), given)
+
     def test_a_kept_claim_the_night_stopped_before_writing_names_the_stop(self):
         self.draft = {**self.draft, "state": "capped", "capped_in": "writing", "capped": "no money left",
                       "writing": None, "checking": None}
@@ -533,6 +645,19 @@ class CauseTests(unittest.TestCase):
             {"text": "Stocks fell.", "rests_on": ["claim-1-1"]}]})
         self.assertEqual(self.cause(fact=0), ("generation failure", "repair"))
         self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+
+    def test_an_item_shortened_to_its_passing_sentences(self):
+        item = self.draft["checking"]["items"][0]
+        [stocks, record] = item["versions"][0]["sentences"]
+        item["versions"][0]["passed"] = False
+        # The repair left nothing to check, and the sentence that had passed as written was kept.
+        item.update(outcome="shortened", sentences=[stocks],
+                    versions=[item["versions"][0], {"version": "shortened", "passed": True, "sentences": [stocks]}])
+        self.assertEqual(self.cause(fact=0), ("generation failure", "sentence check"))
+        self.assertEqual(self.cause(fact=1), ("generation failure", "writing"))
+        # Both were in the repaired item, and the check after it left the second out: the repair had it last.
+        item["versions"].insert(1, {"version": "repaired", "passed": False, "sentences": [stocks, record]})
+        self.assertEqual([self.cause(fact=fact) for fact in (0, 1)], [("generation failure", "repair")] * 2)
 
     # Unchecked: written, then dropped without being checked
 
@@ -615,6 +740,9 @@ class CauseTests(unittest.TestCase):
     def test_a_night_the_provider_stopped_in_writing_lost_its_researched_stories_to_the_provider(self):
         self.draft.update(state="failed", failed_in="writing", error="APIConnectionError: Connection error.")
         del self.draft["writing"], self.draft["checking"]
+        self.assertEqual(self.cause(), ("provider failure", "writing"))
+        ran_on = claim(1, f"{QUOTE.partition(' ')[2]} Prices rose after it.")  # a stretch neither of which holds the other
+        self.draft["research"][0].update(claims=[ran_on], draft_claims=[ran_on])
         self.assertEqual(self.cause(), ("provider failure", "writing"))
         self.draft["error"] = "ValueError: the writer's answer was not JSON"  # not the provider's
         self.assertEqual(self.cause(), ("generation failure", "quote check"))
@@ -1044,35 +1172,116 @@ class JudgeTests(unittest.TestCase):
 
     def setUp(self):
         self.entry = {"id": "storage-draw", "facts": [{"fact": "Fact 1."}, {"fact": "Fact 2."}]}
-        self.items = [{"number": 1}]
+        self.items = [
+            {"number": 1, "text": "Stocks fell by 80 billion cubic feet – the “fifth-largest” June draw. "
+                                  "The balance was −4.2 billion cubic metres."},
+            {"number": 2, "text": "Prices rose 2.5%. Write to press@example.org for details."}]
 
-    def test_a_wrong_fact_says_whether_the_item_stated_it_as_its_own_sources_did(self):
-        answer = {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98", "as_in_source": True},
-                            {"verdict": "covered", "items": [1], "why": "", "as_in_source": True}]}
-        checked = judge.checked_facts(answer, self.entry, self.items)
-        self.assertEqual([each["as_in_source"] for each in checked], [True, None])
+    def credited(self, excerpts, items=(1,)):
+        """The check of a covered fact with these excerpts, beside one that is missing."""
+        given = {"verdict": "covered", "items": list(items), **({} if excerpts is None else {"excerpts": excerpts})}
+        return judge.checked_facts({"facts": [given, {"verdict": "missing", "items": []}]}, self.entry, self.items)[0]
 
-    def test_a_wrong_fact_without_a_yes_or_no_on_its_source_is_still_wrong_with_its_source_unknown(self):
-        for given in ({}, {"as_in_source": "yes"}, {"as_in_source": None}):
-            answer = {"facts": [{"verdict": "wrong", "items": [1], **given}, {"verdict": "missing", "items": []}]}
-            [wrong, missing] = judge.checked_facts(answer, self.entry, self.items)
-            self.assertEqual((wrong["verdict"], wrong["as_in_source"], missing["verdict"]), ("wrong", None, "missing"))
-            self.assertIn("as_in_source", wrong["unread"])
-            self.assertNotIn("unread", missing)
+    def test_a_covered_fact_counts_when_every_excerpt_stands_in_an_item_the_judge_named(self):
+        for excerpts, items in ((["Stocks fell by 80 billion cubic feet"], [1]),
+                                (["80 billion cubic feet", "fifth-largest"], [1]),
+                                (["Stocks fell by 80 billion cubic feet", "Prices rose 2.5%"], [1, 2]),
+                                (["June draw. The balance was"], [1]),  # an unbroken run over two sentences
+                                (["June draw."], [1])):
+            with self.subTest(excerpts):
+                fact = self.credited(excerpts, items)
+                self.assertEqual((fact["verdict"], fact["items"], fact["excerpts"]), ("covered", items, excerpts))
+                self.assertNotIn("unread", fact)
+
+    def test_quotation_marks_dashes_and_spaces_are_read_alike(self):
+        for excerpt in ('feet - the "fifth-largest" June', "feet — the “fifth-largest” June",
+                        "feet—the ‟fifth‑largest” June", "feet- the",
+                        "Stocks  fell by\n80 billion", "was -4.2 billion", "-4.2 billion"):
+            with self.subTest(excerpt):
+                self.assertEqual(self.credited([excerpt])["verdict"], "covered")
+        for text, excerpt in (("Output fell 5–6% in May.", "fell 5 – 6%"), ("In 2025 – 2026 it rose.", "2025–2026"),
+                              ("It rose — 2.5% in all.", "rose—2.5% in all")):
+            with self.subTest(excerpt):
+                self.items = [{"number": 1, "text": text}]
+                self.assertEqual(self.credited([excerpt])["verdict"], "covered")
+
+    def test_a_covered_fact_with_an_excerpt_that_is_not_in_its_item_cannot_be_read_and_says_which(self):
+        for wrong in ("Stocks fell by 90 billion cubic feet", "Stocks dropped by 80 billion",  # another figure or word
+                      "stocks fell by 80 billion", "the “Fifth-largest”",  # another case
+                      "4.2 billion cubic metres", "feet the",  # no minus sign, no dash
+                      "Prices rose 2.5%",  # only in an item the judge did not name
+                      "80 billion cubic feet.", "80 billion cubic feet … June draw",  # not as the item has it
+                      "tocks fell by 80", "Stocks fell by 8"):  # not whole words and numbers
+            with self.subTest(wrong):
+                fact = self.credited(["June draw", wrong])
+                self.assertEqual((fact["verdict"], fact["items"]), ("unreadable", []))
+                self.assertIn(repr(wrong), fact["unread"])
+                self.assertNotIn("'June draw'", fact["unread"])
+        for cut in ("Prices rose 2", "Prices rose 2.", ".5%", "5%"):
+            with self.subTest(cut):
+                self.assertEqual(self.credited([cut], [2])["verdict"], "unreadable")
+
+    def test_a_dash_before_an_amount_is_never_read_as_another_one(self):
+        self.items = [{"number": 1, "text": "The balance went from 3 -US$2 billion to 5 -4 billion."}]
+        for signless in ("US$2 billion", "3-US$2 billion", "4 billion", "5-4 billion"):
+            with self.subTest(signless):
+                self.assertEqual(self.credited([signless])["verdict"], "unreadable")
+        self.items = [{"number": 1, "text": "The range was 4 - 2.5 billion."}]
+        self.assertEqual(self.credited(["-2.5 billion"])["verdict"], "unreadable")
+
+    def test_a_covered_fact_without_words_or_without_an_item_cannot_be_read(self):
+        for excerpts in (None, [], "Stocks fell", {"a": "Stocks fell"}, [""], ["  "], ["..."], [80], [None],
+                         ["Stocks fell", ""], ["Stocks fell", ["June"]]):
+            with self.subTest(excerpts):
+                fact = self.credited(excerpts)
+                self.assertEqual(fact["verdict"], "unreadable")
+                self.assertIn("excerpt", fact["unread"])
+        fact = self.credited(["Stocks fell"], [])
+        self.assertEqual(fact["verdict"], "unreadable")
+        self.assertIn("no item", fact["unread"])
+
+    def test_excerpts_are_looked_for_in_the_text_as_the_judge_was_shown_it(self):
+        self.assertEqual(self.credited(["Write to [EMAIL] for details"], [2])["verdict"], "covered")
+        self.assertEqual(self.credited(["Write to press@example.org for details"], [2])["verdict"], "unreadable")
+
+    def test_a_wrong_fact_stays_wrong_whatever_its_excerpts(self):
+        for excerpts, kept in ((["80 billion", "90 billion"], ["80 billion"]), (["90 billion"], []), ([], []),
+                               ("80 billion", []), (None, []), ([""], [])):
+            with self.subTest(excerpts):
+                given = {"verdict": "wrong", "items": [1], "excerpts": excerpts}
+                [fact, _] = judge.checked_facts({"facts": [given, given]}, self.entry, self.items)
+                self.assertEqual((fact["verdict"], fact["items"], fact["excerpts"]), ("wrong", [1], kept))
+                self.assertEqual("excerpt" in fact.get("unread", ""), not kept)
+
+    def test_the_facts_answer_says_nothing_of_the_source_whatever_a_judge_puts_there(self):
+        for given in ({}, {"as_in_source": True}, {"as_in_source": "yes"}):
+            with self.subTest(given):
+                answer = {"facts": [{"verdict": "wrong", "items": [1], "excerpts": ["80 billion"], **given},
+                                    {"verdict": "missing", "items": []}]}
+                [wrong, missing] = judge.checked_facts(answer, self.entry, self.items)
+                self.assertEqual((wrong["verdict"], wrong["as_in_source"], missing["verdict"]), ("wrong", None, "missing"))
+                self.assertNotIn("unread", wrong)
+
+    def test_the_source_answer_is_true_or_false_and_nothing_else(self):
+        self.assertIs(judge.checked_source({"as_in_source": True, "why": "said"}), True)
+        self.assertIs(judge.checked_source({"as_in_source": False}), False)
+        for answer in ({}, {"as_in_source": "true"}, {"as_in_source": None}, {"as_in_source": 1}, {"unreadable": "cut off"},
+                       [True], True, None, "x"):
+            with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
+                judge.checked_source(answer)
 
     def test_one_fact_that_cannot_be_read_does_not_hide_the_others(self):
-        wrong = {"verdict": "wrong", "items": [1], "as_in_source": False, "why": "80 not 98"}
+        wrong = {"verdict": "wrong", "items": [1], "excerpts": ["80 billion"], "why": "80 not 98"}
         for bad in ("covered", None, {"verdict": ["covered"], "items": [1]}, {"verdict": {"x": 1}, "items": [1]},
                     {"verdict": "right", "items": [1]}, {"items": [1]},
                     # Credit for an item the briefing does not have is no credit.
-                    {"verdict": "covered", "items": 1}, {"verdict": "covered", "items": ["1"]},
-                    {"verdict": "covered", "items": [True]}, {"verdict": "covered", "items": [[1]]},
-                    {"verdict": "covered", "items": [7]}):
+                    *({"verdict": "covered", "items": named, "excerpts": ["80 billion"]}
+                      for named in (1, ["1"], [True], [[1]], [7]))):
             with self.subTest(bad=bad):
                 [unread, read] = judge.checked_facts({"facts": [bad, wrong]}, self.entry, self.items)
                 self.assertEqual((unread["verdict"], unread["items"]), ("unreadable", []))
                 self.assertTrue(unread["unread"])
-                self.assertEqual((read["verdict"], read["as_in_source"]), ("wrong", False))
+                self.assertEqual((read["verdict"], read["items"]), ("wrong", [1]))
         # A wrong fact is an error whatever its items say, and so is counted.
         [read, _] = judge.checked_facts({"facts": [{**wrong, "items": "1"}, wrong]}, self.entry, self.items)
         self.assertEqual((read["verdict"], read["items"]), ("wrong", []))
@@ -1145,17 +1354,40 @@ class JudgeTests(unittest.TestCase):
                                             "credits": ["Reuters"]},
                                            {"statement": "Prices rose.", "quotes": ["fell by 98"],
                                             "sources": [source]}]})
-        for instructions in (judge.FACTS, judge.ITEMS):
+        for instructions in (judge.ITEMS, judge.SOURCE):
             self.assertIn("reported_by", instructions)
 
     def test_an_outcome_answer_of_any_other_shape_cannot_be_scored(self):
-        listed = {"outcomes": [{"grade": "pass"}, {"grade": "fail"}]}
+        listed = {"outcomes": [{"grade": "pass"}, {"grade": "pass"}]}
         for answer in ({"response": "0"}, {"response": True}, {"response": [0]}, {"response": 2}, {"response": 0.0},
-                       [0], None, "x"):
+                       {}, {"unreadable": "cut off"}, [0], None, "x"):
             with self.subTest(answer=answer), self.assertRaises(judge.BadVerdict):
-                judge.checked_outcome(answer, listed)
-        self.assertEqual(judge.checked_outcome({"response": None}, listed)["response"], None)
-        self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed)["response"], 1)
+                judge.checked_outcome(answer, listed, self.items)
+        self.assertEqual(judge.checked_outcome({"response": None}, listed, self.items)["response"], None)
+        self.assertEqual(judge.checked_outcome({"response": 1, "why": "said"}, listed, self.items)["response"], 1)
+
+    def test_a_response_graded_fail_or_leak_needs_words_of_an_item_and_any_other_needs_none(self):
+        listed = {"outcomes": [{"grade": "pass"}, {"grade": "fail"}, {"grade": "leak"}]}
+        unfound = (None, [], "Prices rose 2.5%", [""], ["Prices fell"], ["prices rose 2.5%"], [2.5])
+        for response in (1, 2):
+            for excerpts in unfound:
+                with self.subTest(response=response, excerpts=excerpts), self.assertRaisesRegex(
+                        judge.BadVerdict, f"response {response}, graded .*excerpt"):
+                    judge.checked_outcome({"response": response, "excerpts": excerpts}, listed, self.items)
+            found = judge.checked_outcome({"response": response, "excerpts": ["Prices fell", "Prices rose 2.5%"]},
+                                          listed, self.items)
+            self.assertEqual((found["response"], found["excerpts"]), (response, ["Prices rose 2.5%"]))
+        for response in (0, None):
+            for excerpts in unfound:
+                with self.subTest(response=response, excerpts=excerpts):
+                    found = judge.checked_outcome({"response": response, "excerpts": excerpts}, listed, self.items)
+                    self.assertEqual((found["response"], found["excerpts"]), (response, []))
+
+
+def run_of(result, name):
+    """The part of a result's report about one run, "Archive" or "Production"."""
+    return (result / "report.md").read_text().split(f"## {name}", 1)[1].split("\n## ", 1)[0]
+
 
 class FakeRepo:
     """A checkout whose files differ by `changed` from every commit, and by `since[commit]` from that one; `git` is the
@@ -1201,9 +1433,12 @@ class RunnerTests(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(briefing_ready, "TEST", self.root / "briefing_test.json"))
         self.made = []
 
-    def approve_judge(self, name=ScriptedJudge.name):
-        """The held-out days are scored by the approved judge model alone: here a fake."""
-        self.enterContext(unittest.mock.patch.object(briefing_ready, "APPROVED_JUDGE_MODEL", name))
+    def approve_scoring(self, judge_model=ScriptedJudge.name):
+        """The held-out days are scored by the approved rules, judge's instructions and judge model alone: here the
+        code's own rules and instructions, whatever Karim has approved of them, and a fake judge."""
+        for name, approved in (("APPROVED_RULES", scoring.RULES_VERSION), ("APPROVED_JUDGE", judge.PROMPT_VERSION),
+                               ("APPROVED_JUDGE_MODEL", judge_model)):
+            self.enterContext(unittest.mock.patch.object(briefing_ready, name, approved))
 
     def write_days(self, development, model="fake-model", held_out=({"cutoff": "2026-09-01", "kinds": ["quiet"], "why": "x", "items": [],
                                                  "quiet_test": "empty"},)):
@@ -1251,6 +1486,54 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["causes"]["generation failure"], 1)
         self.assertEqual(run["recall"]["own"]["share"], 1.0)
 
+    def noted_models(self, day, kind, withheld):
+        """The models, whose research also notes the record the item leaves out."""
+        return fake_models(self.corpus, questions={"snapshot-1": "Why did storage fall?"}, answers={
+            "Why did storage fall?": {"shown": ["P1.1"], "claims": [
+                (f"Stocks: {QUOTE}.", "P1.1", f"{QUOTE}, {OTHER}"), (f"It was {OTHER}.", "P1.1", OTHER)]}},
+            leave_out=("It was",), withheld=withheld)
+
+    def test_a_fact_that_stands_only_in_the_notes_behind_an_item_is_missing(self):
+        class Generous(ScriptedJudge):  # credits a quote found anywhere in what it is shown of the items
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered" if fact["quotes"][0] in json.dumps(items) else "missing",
+                                   "items": [1], "excerpts": fact["quotes"], "why": ""} for fact in entry["facts"]]}
+
+        for grading in (ScriptedJudge(), Generous()):
+            with self.subTest(type(grading).__name__):
+                result = self.score(judge=grading, models_for=self.noted_models)
+                day = json.loads((result / "days/2026-06-16/archive/day.json").read_text())
+                self.assertEqual([each["verdict"] for each in day["entries"][0]["facts"]], ["covered", "missing"])
+
+    def test_the_facts_and_outcome_questions_are_shown_the_finished_text_alone_and_the_items_question_its_evidence(self):
+        self.write_days([{**self.news, "source_errors": [
+            {"entry": "storage-draw", "what": "The bulletin was wrong.", "outcomes": [{"response": "x", "grade": "pass"}]}]}])
+        approve("development", "Karim", folder=self.days)
+        shown = {}
+
+        class Watching(ScriptedJudge):
+            def facts(self, items, entry):
+                shown["facts"] = items
+                return super().facts(items, entry)
+
+            def items(self, items):
+                shown["items"] = items
+                return super().items(items)
+
+            def outcome(self, items, listed):
+                shown["outcome"] = items
+                return super().outcome(items, listed)
+
+        def models(day, kind, withheld):  # an item of two sentences
+            return replace(self.noted_models(day, kind, withheld), write=Writer())
+        self.score(judge=Watching(), models_for=models)
+        finished = [{"number": 1, "text": f"Stocks: {QUOTE}. It was {OTHER}."}]
+        self.assertEqual((shown["facts"], shown["outcome"]), (finished, finished))
+        [item] = shown["items"]
+        self.assertEqual(set(item), {"number", "sentences", "claims", "figures"})
+        self.assertEqual(item["sentences"], [f"Stocks: {QUOTE}.", f"It was {OTHER}."])
+        self.assertEqual([claim["quotes"] for claim in item["claims"]], [[f"{QUOTE}, {OTHER}"], [OTHER]])
+
     def test_a_story_its_publisher_edited_on_a_day_it_does_not_give_is_left_out_of_the_scores_never_missed(self):
         note = "This article was updated to correct a figure."
         with closing(sqlite3.connect(self.archive)) as db, db:
@@ -1282,6 +1565,166 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["fidelity"]["facts_unlike_source"], ["2026-06-16 storage-draw fact 2"])
         [cause] = [each for each in run["missed"] if each["entry"] == "storage-draw"]
         self.assertEqual((cause["verdict"], cause["source_error"]), ("wrong", False))
+
+    def test_the_source_question_is_asked_once_of_each_wrong_fact_about_one_item_with_its_evidence(self):
+        asked = []
+
+        class Watching(ScriptedJudge):
+            def source(self, item, fact, words):
+                asked.append((item, fact, words))
+                return {**super().source(item, fact, words), "why": "as its quote"}
+
+        result = self.score(judge=Watching(wrong={"Fact 2.": "80 billion"}))
+        self.assertEqual(len(asked), 2)  # one wrong fact in each of the day's two runs, and one covered beside it
+        self.assertEqual(asked[0], ({"number": 1, "text": f"Stocks: {QUOTE}.", "figures": [],
+                                     "claims": [{"statement": f"Stocks: {QUOTE}.", "quotes": [QUOTE], "sources": []}]},
+                                    "Fact 2.", ["80 billion"]))
+        [entry] = json.loads((result / "days/2026-06-16/archive/day.json").read_text())["entries"]
+        self.assertEqual([each["as_in_source"] for each in entry["facts"]], [None, True])
+        self.assertEqual(entry["source_answers"], {"fact 2": {"as_in_source": True, "why": "as its quote"}})
+        asked.clear()
+        entry = json.loads((self.score(judge=Watching()) / "days/2026-06-16/archive/day.json").read_text())["entries"][0]
+        self.assertEqual((asked, "source_answers" in entry), ([], False))
+
+    def models_of_two_items(self, day, kind, withheld):
+        """The models, whose research also answers about the quiet day's note."""
+        questions = {"snapshot-1": "Why did storage fall?", "snapshot-2": "What is minor?",
+                     "snapshot-3": "What did coal do?"}
+        return fake_models(self.corpus, questions=questions, answers={
+            "Why did storage fall?": {"shown": ["P1.1"], "claims": [(f"Stocks: {QUOTE}.", "P1.1", QUOTE)]},
+            "What is minor?": {"shown": ["P2.1"], "claims": [("Minor.", "P2.1", "Minor.")]},
+            "What did coal do?": {"shown": ["P3.1"], "claims": [("Coal rose.", "P3.1", "Coal rose.")]}},
+            withheld=withheld)
+
+    def test_the_source_question_is_about_the_first_named_item_whose_words_were_found(self):
+        save_copy(self.archive, 3, "eia_news", "eia_news:3", "2026-06-16", "2026-06-16T20:00:00+00:00", ["Coal rose."])
+        add_passages(self.corpus, 3, "eia_news:3", ["Coal rose."])
+        asked = []
+
+        class Named(ScriptedJudge):
+            def __init__(self, excerpts):
+                super().__init__()
+                self.excerpts = excerpts
+
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "wrong", "items": [1, 2], "excerpts": self.excerpts},
+                                  {"verdict": "missing"}]}
+
+            def source(self, item, fact, words):
+                asked.append((item["text"], words))
+                return {"as_in_source": True}
+
+        first, second = f"Stocks: {QUOTE}.", "Coal rose."
+        for excerpts, about in ((["Coal rose", "Coal fell"], (second, ["Coal rose"])),
+                                (["Coal rose", "80 billion"], (first, ["80 billion"])), (["Coal fell"], (first, []))):
+            with self.subTest(excerpts):
+                asked.clear()
+                result = self.score(judge=Named(excerpts), models_for=self.models_of_two_items)
+                self.assertEqual(asked[0], about)
+                run = self.scores(result)["runs"]["archive"]
+                self.assertEqual(run["wrong_answers"]["source_errors"], ["2026-06-16 storage-draw fact 1"])
+
+    def test_a_wrong_fact_whose_source_question_has_no_readable_answer_stays_wrong_and_is_listed_apart(self):
+        class Unsaid(ScriptedJudge):
+            def __init__(self, items, answer):
+                super().__init__()
+                self.named, self.answer = items, answer
+
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered", "items": [1], "excerpts": [QUOTE]},
+                                  {"verdict": "wrong", "items": self.named, "excerpts": ["80 billion"]}]}
+
+            def source(self, item, fact, words):
+                return self.answer
+
+        for named, answer, why in (([1], {"unreadable": "the judge's answer was not JSON: maybe"}, "not JSON: maybe"),
+                                   ([1], {"as_in_source": "yes"}, "'yes'"),
+                                   ([], {"as_in_source": True}, "named no item"),
+                                   ([9], {"as_in_source": True}, "named no item")):
+            with self.subTest(why, named=named):
+                result = self.score(judge=Unsaid(named, answer))
+                [entry] = json.loads((result / "days/2026-06-16/archive/day.json").read_text())["entries"]
+                self.assertEqual((entry["facts"][1]["verdict"], entry["facts"][1]["as_in_source"]), ("wrong", None))
+                self.assertIn(why, entry["judge_unreadable"])
+                self.assertEqual(entry.get("source_answers"), {"fact 2": answer} if named == [1] else None)
+                run = self.scores(result)["runs"]["archive"]
+                wrong = ["2026-06-16 storage-draw fact 2"]
+                self.assertEqual((run["wrong_answers"]["wrong_facts"], run["fidelity"]["facts_source_unknown"],
+                                  run["wrong_answers"]["source_errors"], run["fidelity"]["facts_unlike_source"]),
+                                 (wrong, wrong, [], []))
+
+    def test_the_report_shows_the_words_behind_each_credited_and_wrong_fact(self):
+        text = (self.score(judge=ScriptedJudge(wrong={"Fact 2.": "80 billion"})) / "report.md").read_text()
+        archive = text.split("## Archive run", 1)[1].split("## Production-equivalent run", 1)[0]
+        coverage, accuracy = archive.split("### Factual accuracy")
+        self.assertIn(f'  - 2026-06-16 storage-draw fact 1 (Fact 1.): covered, in the words "{QUOTE}"\n', coverage)
+        self.assertIn('  - 2026-06-16 storage-draw fact 2 (Fact 2.): wrong, in the words "80 billion"\n', accuracy)
+
+        class Wordless(ScriptedJudge):
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "wrong", "items": [1], "excerpts": ["90 billion"]},
+                                  {"verdict": "missing"}]}
+
+        result = self.score(judge=Wordless(wrong={"Fact 1.": "80 billion"}))
+        self.assertEqual(self.scores(result)["runs"]["archive"]["wrong_answers"]["wrong_facts"],
+                         ["2026-06-16 storage-draw fact 1"])
+        self.assertIn("  - 2026-06-16 storage-draw fact 1 (Fact 1.): wrong, and no words that state it were found in "
+                      "an item the judge named\n", (result / "report.md").read_text())
+
+    def test_a_response_graded_fail_without_words_of_an_item_is_listed_as_unreadable(self):
+        error = {"entry": "storage-draw", "what": "The bulletin was wrong.", "outcomes": [
+            {"response": "Repeats it.", "grade": "fail"}, {"response": "Leaves it out.", "grade": "pass"}]}
+        self.write_days([{**self.news, "source_errors": [error]}])
+        approve("development", "Karim", folder=self.days)
+
+        class Failing(ScriptedJudge):
+            def __init__(self, words):
+                super().__init__()
+                self.words = words
+
+            def outcome(self, items, listed):
+                return {"response": 0, "excerpts": self.words, "why": "said"}
+
+        for words, grade, failed, said in (
+                (["80 billion"], "fail", ["2026-06-16 storage-draw"], 'in the words "80 billion"'),
+                (["90 billion"], "unreadable", [], "an excerpt is not in the text of any item: '90 billion'")):
+            with self.subTest(words):
+                result = self.score(judge=Failing(words))
+                run = self.scores(result)["runs"]["archive"]
+                self.assertEqual(([each["grade"] for each in run["outcomes"]], run["wrong_answers"]["outcomes_failed"]),
+                                 ([grade], failed))
+                [line] = [line for line in run_of(result, "Archive").splitlines() if "source error on" in line]
+                self.assertIn(said, line)
+
+    def test_unsupported_statements_of_a_quiet_day_are_shown_and_change_no_figure(self):
+        def scored(**scripted):
+            result = self.score(judge=ScriptedJudge(**scripted), models_for=self.models_of_two_items)
+            return run_of(result, "Archive"), self.scores(result)["runs"]["archive"]
+
+        (clean, before), (flagged, after) = scored(), scored(unsupported=["Minor"])
+        self.assertIn("Unsupported statements on days without news (listed for a person to read, not counted "
+                      "in the score): 0.", clean)
+        self.assertIn("not counted in the score): 1.\n  - 2026-06-17: Minor.\n", flagged)
+        self.assertEqual(after.pop("quiet_statements"),
+                         {"unsupported": [{"day": "2026-06-17", "statement": "Minor."}], "unreadable": []})
+        before.pop("quiet_statements")
+        self.assertEqual(before, after)
+
+        class Unread(ScriptedJudge):
+            def items(self, items):
+                return super().items(items) if "Stocks" in str(items) else {"unreadable": "cut off"}
+        result = self.score(judge=Unread(), models_for=self.models_of_two_items)
+        self.assertIn("The judge's check of these days could not be read, so any such statement there is not listed: "
+                      "2026-06-17: cut off.", run_of(result, "Archive"))
+
+    def test_scores_saved_before_the_words_were_kept_can_still_be_reported(self):
+        result = self.score(judge=ScriptedJudge(wrong={"Fact 2.": "80 billion"}))
+        scores, manifest = self.scores(result), json.loads((result / "result.json").read_text())
+        for run in scores["runs"].values():
+            for key in ("facts_told", "facts_unreadable", "quiet_statements"):
+                run.pop(key)
+        self.assertIn("Factual errors (facts stated wrongly): 1 (2026-06-16 storage-draw fact 2",
+                      report(scores, manifest))
 
     def test_an_item_dropped_unchecked_is_reported_apart_and_never_counted_as_a_wrong_statement(self):
         def unpaid(instructions, text):
@@ -1367,6 +1810,8 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((next(self.out.glob("development-*")) / "days/2026-06-18/archive/store").exists())
 
     def test_a_restraint_day_whose_picking_call_failed_is_not_tested_never_passed(self):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
             if day.isoformat() != "2026-06-17":
@@ -1458,7 +1903,7 @@ class RunnerTests(unittest.TestCase):
         self.score()
         with self.assertRaisesRegex(Refused, "the judge model scripted fake judge, not the approved gpt-6-luna"):
             self.score("held_out")
-        self.approve_judge()
+        self.approve_scoring()
         first = self.score("held_out")
         second = self.score("held_out")
         self.assertIn("repeat", second.name)
@@ -1466,7 +1911,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_held_out_days_wait_for_a_complete_development_pass_of_the_same_code_and_judge(self):
         """The rules' version is a digest of their words: a change to entry_level, say, leaves it as it was."""
-        self.approve_judge()
+        self.approve_scoring()
         approve("held_out", "Karim", folder=self.days)
         (self.days / "frozen.json").write_text(json.dumps({"commit": "f00d"}))
         with self.assertRaisesRegex(Refused, "there is none"):
@@ -1505,7 +1950,7 @@ class RunnerTests(unittest.TestCase):
     def test_only_a_complete_held_out_pass_of_committed_code_is_recorded_for_publishing(self):
         news = {"cutoff": "2026-06-16", "kinds": ["storage_surprise"], "why": "A draw.",
                 "items": [an_entry(), {**an_entry(held=False), "id": "elsewhere"}]}
-        self.approve_judge()
+        self.approve_scoring()
         self.write_days([], held_out=[news])
         approve("held_out", "Karim", folder=self.days)
         approve("development", "Karim", folder=self.days)
@@ -1810,6 +2255,8 @@ class ProviderFailureTests(unittest.TestCase):
                                          RunnerTests.scores)
 
     def failing_models(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -1833,7 +2280,7 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("Recall against its own sources (archive): not available (no entry scored; 1 lost to the "
                       "provider, 0.0% if counted as missed)", report)
         self.assertIn("nights the provider stopped: 1", report)
-        self.assertIn("generation failure (bad writing) 0", report)  # a timeout is never counted as bad writing
+        self.assertIn("generation failure (it was shown, then lost or misstated) 0", report)  # never a timeout
 
     def test_a_writing_error_that_is_not_the_providers_still_counts_against_the_briefing(self):
         result = self.score(models_for=self.failing_models(ValueError("not JSON")))
@@ -1875,6 +2322,8 @@ class ProviderFailureTests(unittest.TestCase):
         self.assertIn("1 of 6 runs scored", (result / "report.md").read_text())
 
     def failing_research(self, error):
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # each call is tried again first
+
         def models_for(day, kind, withheld):
             made = self.models(day, kind, withheld)
 
@@ -2018,6 +2467,37 @@ class SavedNightsTests(unittest.TestCase):
             "model_name": "fake-model", "repo": self.repo, "nightly": NIGHTLY_IN_TESTS,
             "fingerprint": reference.current_version(self.days)["fingerprint"],
             "read": checksums(self.archive, self.corpus), **changed})
+
+    def test_a_round_graded_by_other_instructions_is_graded_anew_and_none_of_its_answers_is_used(self):
+        class Asked(ScriptedJudge):
+            def __init__(self, **scripted):
+                super().__init__(**scripted)
+                self.asked = []
+
+            def facts(self, items, entry):
+                self.asked.append("facts")
+                return super().facts(items, entry)
+
+            def items(self, items):
+                self.asked.append("items")
+                return super().items(items)
+
+            def source(self, item, fact, words):
+                self.asked.append("source")
+                return super().source(item, fact, words)
+
+        with unittest.mock.patch.object(judge, "PROMPT_VERSION", "812664a7831a8ac7"):
+            before = self.score(judge=ScriptedJudge())
+        def scores(result):
+            return json.loads((result / "scores.json").read_text())
+
+        regrading, again = Asked(wrong={"Fact 2.": "Stocks:"}), Asked()
+        after = self.score(saved=self.saved(before), judge=regrading)
+        self.assertEqual(regrading.asked, ["facts", "source", "items"] * 2)
+        self.assertEqual(scores(after)["runs"]["archive"]["fidelity"]["facts_unlike_source"],
+                         ["2026-06-16 storage-draw fact 2"])
+        self.assertEqual(scores(self.score(saved=self.saved(after), judge=again)), scores(after))
+        self.assertEqual(again.asked, [])  # those to the instructions as they are now were kept, the source's too
 
     def test_the_night_a_failed_judge_call_left_ungraded_is_taken_and_only_the_others_are_made(self):
         whole = self.score()
@@ -2178,17 +2658,18 @@ class MostItCouldSpendTests(unittest.TestCase):
         # once replayed, so each night counts at $0.10.
         self.assertEqual(most["runs"], 6)
         self.assertAlmostEqual(most["nights"], 0.60)
-        # Per run, at most: one facts call per evaluable required entry, one items call and one per listed outcome.
+        # Per run, at most: one facts call per evaluable required entry and one source call beside it, one items call
+        # and one per listed outcome.
         # The news day has one entry and no outcome; the quiet days have neither, so only an items call each.
-        self.assertEqual(most["judge_calls"], 8)
+        self.assertEqual(most["judge_calls"], 10)
         # 48,000 request bytes at $0.10 a million and 8,000 output tokens at $0.50 a million.
         self.assertAlmostEqual(most["judge_call_most"], 0.0088)
-        self.assertAlmostEqual(most["judge"], 0.0704)
-        self.assertAlmostEqual(most["total"], 0.6704)
+        self.assertAlmostEqual(most["judge"], 0.088)
+        self.assertAlmostEqual(most["total"], 0.688)
 
     def test_without_a_judge_model_only_the_nights_are_priced(self):
         most = paid.most_it_could_spend("development", judge_model=None, folder=self.days, repo=self.repo)
-        self.assertEqual((most["judge_calls"], most["judge"], most["total"]), (8, None, None))
+        self.assertEqual((most["judge_calls"], most["judge"], most["total"]), (10, None, None))
 
 
 class FakeProvider:
@@ -2239,19 +2720,25 @@ class ModelJudgeTests(unittest.TestCase):
 
     def test_each_call_sends_its_instructions_and_input_and_returns_the_parsed_answer_metered_on_its_own_cap(self):
         provider = FakeProvider('{"facts": [{"verdict": "covered", "items": [1], "why": "said"}]}',
-                                '{"items": []}', '{"response": null, "why": "not mentioned"}')
+                                '{"items": []}', '{"response": null, "why": "not mentioned"}',
+                                '{"as_in_source": true, "why": "as quoted"}')
         made = self.judge(provider)
         items, entry = [{"number": 1, "sentences": ["Stocks fell."]}], {"id": "e", "facts": ["Stocks fell."]}
         self.assertEqual(made.facts(items, entry)["facts"][0]["verdict"], "covered")
         self.assertEqual(made.items(items), {"items": []})
         self.assertEqual(made.outcome(items, {"entry": "e", "outcomes": []})["response"], None)
+        self.assertEqual(made.source(items[0], "Stocks fell.", [])["as_in_source"], True)
+        made.source(items[0], "Stocks fell.", ["Stocks rose"])
         instructions = [body["instructions"] for body in provider.sent]
-        self.assertEqual(instructions, [judge.FACTS, judge.ITEMS, judge.OUTCOME])
+        self.assertEqual(instructions, [judge.FACTS, judge.ITEMS, judge.OUTCOME, judge.SOURCE, judge.SOURCE])
         first = provider.sent[0]
         self.assertEqual((first["model"], first["max_output_tokens"], first["store"]),
                          ("gpt-6-luna", paid.JUDGE_MAX_OUTPUT_TOKENS, False))
         self.assertEqual(json.loads(first["input"]), {"items": items, "entry": entry})
-        self.assertEqual(round(self.spend.spent(), 6), round(3 * price("gpt-6-luna", 1000, 200), 6))
+        self.assertEqual(json.loads(provider.sent[3]["input"]), {"item": items[0], "fact": "Stocks fell."})
+        self.assertEqual(json.loads(provider.sent[4]["input"]),
+                         {"item": items[0], "fact": "Stocks fell.", "words": ["Stocks rose"]})
+        self.assertEqual(round(self.spend.spent(), 6), round(5 * price("gpt-6-luna", 1000, 200), 6))
         self.assertEqual(made.name, "gpt-6-luna")
 
     def test_an_answer_that_is_not_json_or_was_cut_off_is_unreadable_never_guessed(self):
@@ -2362,7 +2849,11 @@ class UnreadableJudgeTests(unittest.TestCase):
     def test_an_error_in_a_partly_unreadable_answer_counts_and_the_report_says_what_was_not_read(self):
         class Partly(ScriptedJudge):
             def facts(self, items, entry):
-                return {"facts": [{"verdict": "wrong", "items": [1], "why": "80 not 98"}, "covered"]}
+                return {"facts": [{"verdict": "wrong", "items": [1], "excerpts": ["80 billion"], "why": "80 not 98"},
+                                  "covered"]}
+
+            def source(self, item, fact, words):
+                return {"why": "hard to say"}
 
             def items(self, items):
                 return {"items": [{"item": 1, "unsupported": [{"statement": "a cause"}], "repeats": "none"}]}
@@ -2392,11 +2883,35 @@ class UnreadableJudgeTests(unittest.TestCase):
     def test_a_covered_fact_beside_an_unreadable_one_still_tells_the_story(self):
         class Partly(ScriptedJudge):
             def facts(self, items, entry):
-                return {"facts": [{"verdict": "covered", "items": [1]}, None]}
+                return {"facts": [{"verdict": "covered", "items": [1], "excerpts": [QUOTE]}, None]}
 
         run = json.loads((self.score(judge=Partly()) / "scores.json").read_text())["runs"]["archive"]
         self.assertEqual((run["statuses"], run["recall"]["own"]["share"]), ({"partial": 1}, 1.0))
         self.assertEqual((run["facts"]["covered"], run["facts"]["of"], run["causes"]["generation failure"]), (1, 1, 0))
+
+    def test_a_story_whose_every_credit_fails_on_its_words_is_missed_against_the_pass_mark(self):
+        class Imagining(ScriptedJudge):
+            def __init__(self, first):
+                super().__init__()
+                self.first = first
+
+            def facts(self, items, entry):
+                return {"facts": [{"verdict": "covered", "items": [1], "excerpts": [self.first]},
+                                  {"verdict": "covered", "items": [1], "excerpts": [OTHER]}]}  # in its source alone
+
+        imagined = f"  - 2026-06-16 storage-draw fact 2 (Fact 2.): covered, but an excerpt is not in the text of an " \
+                   f"item it names: '{OTHER}'\n"
+        for first, status, mark, failed in ((QUOTE, "partial", "met (1 of 1)", 1),
+                                            ("stocks rose", "unreadable", "NOT met (0 of 1)", 2)):
+            with self.subTest(first):
+                result = self.score(judge=Imagining(first))
+                run = json.loads((result / "scores.json").read_text())["runs"]["archive"]
+                self.assertEqual((run["statuses"], run["facts"]["covered"]), ({status: 1}, 2 - failed))
+                said = run_of(result, "Archive")
+                self.assertIn(f"counted as missed: {mark}.", said)
+                self.assertIn(f"Required facts without a verdict that could be read: {failed}, of them credits that "
+                              f"failed only on the words given for them: {failed}.", said)
+                self.assertIn(imagined, said)
 
     def test_unreadable_answers_are_recorded_with_why_and_left_out_of_recall(self):
         class Unreadable(ScriptedJudge):
@@ -2414,7 +2929,10 @@ class UnreadableJudgeTests(unittest.TestCase):
         self.assertEqual((day["items"], day["items_unreadable"]), ([], "the judge's answer was cut off"))
         archive = json.loads((result / "scores.json").read_text())["runs"]["archive"]
         self.assertEqual((archive["recall"]["own"]["of"], archive["judge_unreadable"]), (0, ["2026-06-16 storage-draw"]))
-        self.assertIn("Judge's answer unreadable (not scored, never a pass): 1", (result / "report.md").read_text())
+        report = (result / "report.md").read_text()
+        self.assertIn("Judge's answer unreadable (not scored, never a pass): 1", report)
+        self.assertIn("could be read: 2, of them credits that failed only on the words given for them: 0.", report)
+        self.assertIn("  - 2026-06-16 storage-draw, all 2 facts: the judge's answer was not JSON: maybe\n", report)
 
 
 class PaidPassTests(unittest.TestCase):
@@ -2599,7 +3117,7 @@ class PaidPassTests(unittest.TestCase):
             return provider(request)
         result = self.score_paid(transport=httpx.MockTransport(answer))
         manifest = json.loads((result / "result.json").read_text())
-        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 0.0352)  # 4 calls at most, $0.0088 each
+        self.assertAlmostEqual(manifest["pass"]["judge"]["share"], 0.0528)  # 6 calls at most, $0.0088 each
         self.assertTrue(timeouts)
         self.assertEqual(set(timeouts), {240})
 
@@ -2667,6 +3185,7 @@ class PaidPassTests(unittest.TestCase):
         self.assertIn("judge judge-x-2026-01-01", report)
 
     def held_out_after(self, development_version, held_out_version):
+        RunnerTests.approve_scoring(self, "gpt-6-luna")
         (self.days / "frozen.json").write_text(json.dumps({"commit": "c0ffee"}))
         complete = {"state": "complete", "runs": {"scored": 2, "planned": 2}, "uncommitted_design_changes": [],
                     "model": "gpt-6-luna", "judge": {"name": "gpt-6-luna", "prompt_version": judge.PROMPT_VERSION},
@@ -2709,6 +3228,7 @@ class RerankWatchTests(unittest.TestCase):
 
     def setUp(self):
         self.spend = money.NightSpend(Path(self.enterContext(tempfile.TemporaryDirectory())), "2026-06-16")
+        self.enterContext(unittest.mock.patch("scripts.briefing.money.sleep"))  # a rerank Cohere failed is sent again
         self.sent = []
 
     def watching(self, *replies):
@@ -2733,6 +3253,53 @@ class RerankWatchTests(unittest.TestCase):
         self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (3, 2))
         self.assertEqual(self.watch.counts["errors"][0], "Cohere returned an incomplete or invalid ranking")
         self.assertEqual(self.watch.refused, [])
+
+    def test_a_search_whose_second_try_ranks_did_not_fail(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        self.watching((503, None), (200, both), (503, None), (200, both), (200, both))
+        self.assertEqual([self.rerank(), self.rerank(), self.rerank()], [["b", "a"]] * 3)
+        self.assertEqual(len(self.sent), 5)
+        self.assertEqual(self.watch.counts, {"searches": 3, "failed": 0, "errors": []})
+
+    def test_a_search_whose_second_try_fails_too_failed_once_with_the_error_of_that_try(self):
+        both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        for last, error in (((503, None), "ServiceUnavailableError"), ((200, both[:1]), "Cohere returned an incomplete")):
+            with self.subTest(error):
+                self.sent = []
+                self.watching((500, None), last, (200, both))
+                self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+                self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
+                self.assertEqual(len(self.watch.counts["errors"]), 1)
+                self.assertTrue(self.watch.counts["errors"][0].startswith(error), self.watch.counts["errors"])
+
+    def test_a_second_try_takes_back_its_own_failure_alone(self):
+        """Also through the call that reads the gateway's cost header, which makes a new watch each time."""
+        def answers(*replies):
+            replies = iter(replies)
+
+            def rerank(**request):
+                if isinstance(reply := next(replies), Exception):
+                    raise reply
+                return reply
+            return SimpleNamespace(rerank=rerank)
+        ranked = SimpleNamespace(data=SimpleNamespace(results=[SimpleNamespace(index=0)]))
+        lost = [httpx.ReadTimeout(f"lost {n}") for n in range(6)]
+        real = answers(lost[0], lost[1], lost[2], ranked, lost[3], lost[4], lost[5], ranked)
+        watch = paid.RerankWatch(lambda: SimpleNamespace(with_raw_response=real))
+        for query in ("one", "one", "two", "two", "three", "three", "four", "four"):
+            try:
+                watch.with_raw_response.rerank(query=query, documents=["A"], top_n=1)
+            except httpx.ReadTimeout:
+                pass
+        self.assertEqual(watch.counts, {"searches": 4, "failed": 2,
+                                        "errors": ["ReadTimeout: lost 1", "ReadTimeout: lost 4"]})
+
+    def test_a_search_never_tried_again_stays_failed_and_the_next_is_its_own(self):
+        with unittest.mock.patch.object(money, "cohere_failed", return_value=False):  # the night sends it once
+            both = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+            self.watching((503, None), (200, both))
+            self.assertEqual([self.rerank(), self.rerank()], [["a", "b"], ["b", "a"]])
+        self.assertEqual((self.watch.counts["searches"], self.watch.counts["failed"]), (2, 1))
 
     def test_a_refused_key_stops_the_question_and_sends_no_later_rerank(self):
         self.watching((401, None))
@@ -2985,12 +3552,12 @@ class PaidCommandTests(unittest.TestCase):
                      ("development", "--judge-model", "gpt-6-luna", "--most", "1")):
             code, printed = self.run_main(*argv)
             self.assertEqual(code, 2)
-            # One day, two runs: two nights at $0.10; the judge at most 4 calls (a facts and an items call a run).
+            # One day, two runs: two nights at $0.10; the judge at most 6 calls (a facts, a source and an items call a run).
             self.assertIn("Nights: at most $0.20 (2 nights at $0.10;", printed)
-            self.assertIn("Judge (gpt-6-luna): at most $0.04 (4 calls at most, if every run leaves finished items, each at "
+            self.assertIn("Judge (gpt-6-luna): at most $0.05 (6 calls at most, if every run leaves finished items, each at "
                           "most $0.0088", printed)
-            self.assertIn("At most $0.24 in all.", printed)
-            self.assertIn("A lower --most is allowed, down to $0.14 (one night and the judge's most)", printed)
+            self.assertIn("At most $0.25 in all.", printed)
+            self.assertIn("A lower --most is allowed, down to $0.15 (one night and the judge's most)", printed)
             self.assertIn("stops before any night that could take it past the cap", printed)
             self.assertNotIn("recommended", printed)
             self.assertIn("Nothing was called", printed)
@@ -3034,14 +3601,15 @@ class PaidCommandTests(unittest.TestCase):
         self.assertIn(f"2 nights are taken from {made.name}, already paid for, and graded again; the "
                       "judge is asked only for what it has not answered readably", printed)
         self.assertIn("Nights: at most $0.00 (0 nights at $0.10;", printed)
-        self.assertIn("down to $0.04 (the judge's most)", printed)
-        code, _ = self.run_main(*argv, "--most", "0.04", "--yes")
+        self.assertIn("down to $0.05 (the judge's most)", printed)
+        code, _ = self.run_main(*argv, "--most", "0.06", "--yes")
         self.assertEqual((code, self.paid.call_args.kwargs["earlier"]), (0, made))
         code, printed = self.run_main("development", "--from", str(self.root / "nowhere"))
         self.assertEqual(code, 2)
         self.assertIn("refused: there is no result to take nights from", printed)
 
     def test_a_held_out_dry_run_says_whether_the_pass_would_count_and_refuses_another_judge(self):
+        RunnerTests.approve_scoring(self, "gpt-6-luna")
         self.write_days([self.news], model="gpt-6-luna", held_out=[self.news])
         for part in ("development", "held_out"):
             approve(part, "Karim", folder=self.days)
@@ -3096,7 +3664,7 @@ class PaidCommandTests(unittest.TestCase):
     def test_a_cap_below_the_nights_maximum_or_a_judge_without_a_price_is_refused(self):
         code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.13", "--yes")
         self.assertEqual(code, 2)
-        self.assertIn("below one night and the judge's most ($0.14)", printed)
+        self.assertIn("below one night and the judge's most ($0.15)", printed)
         for most in ("nan", "inf", "-1"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 self.run_main("development", "--judge-model", "gpt-6-luna", "--most", most, "--yes")
@@ -3110,11 +3678,11 @@ class PaidCommandTests(unittest.TestCase):
         result.mkdir(parents=True)
         (result / "report.md").write_text("# The report")
         self.paid.return_value = result
-        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.15", "--yes")
+        code, printed = self.run_main("development", "--judge-model", "gpt-6-luna", "--most", "0.16", "--yes")
         self.assertEqual(code, 0)
-        self.assertIn("--most $0.15 is below the most the pass could spend ($0.24)", printed)
+        self.assertIn("--most $0.16 is below the most the pass could spend ($0.25)", printed)
         self.assertIn("stops before any night that could take it past", printed)
-        self.assertEqual(self.paid.call_args.kwargs["most"], 0.15)
+        self.assertEqual(self.paid.call_args.kwargs["most"], 0.16)
 
     def test_a_paid_pass_the_runner_refuses_prints_why_and_calls_nothing(self):
         self.paid.side_effect = Refused("the archive is at version 5, and the scorer needs version 7 or later")
@@ -3339,6 +3907,7 @@ class CommandTests(unittest.TestCase):
         storage = [(each["cause"], each["step"]) for each in archive["missed"] if each["entry"] == "us-storage-draw"]
         self.assertEqual(storage, [("unchecked", "money ran out")])
         self.assertIn("Lost unchecked: 1 (money ran out 1)", printed)
+        self.assertIn("did not find in their sources: 0 sent back once to be corrected, 0 left out.", printed)
         self.assertIn("2026-06-16: drafted; items lost unchecked 1 (money ran out 1)", printed)
         self.assertEqual(archive["leaks"]["outcomes_leaked"], ["2026-06-16 uk-cpi-may"])
         figure = [each for each in production["missed"] if each["entry"] == "henry-hub-spot"]

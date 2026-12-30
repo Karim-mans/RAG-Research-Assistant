@@ -3,7 +3,7 @@ twice: a pass that takes the night from an earlier result (--from) takes them wi
 what it had not answered, or not readably.
 
 An answer is kept for exactly what was asked: the same judge with the same instructions, about the same items and the
-same reference entry. If any of them changed, as they may between development passes, it is asked anew.
+same reference entry or fact. If any of them changed, as they may between development passes, it is asked anew.
 """
 
 from hashlib import sha256
@@ -64,10 +64,17 @@ class KeptJudge:
 
     def outcome(self, items, listed):
         def unread(answer):
-            judging.checked_outcome(answer, listed)  # one verdict: BadVerdict, or nothing is left
+            judging.checked_outcome(answer, listed, items)  # one verdict: BadVerdict, or nothing is left
             return []
         return self.answered("outcome", listed["entry"], (items, listed), lambda: self.judge.outcome(items, listed),
                              unread, None)
+
+    def source(self, item, fact, words):
+        def unread(answer):
+            judging.checked_source(answer)  # one answer: BadVerdict, or nothing is left
+            return []
+        return self.answered("source", f"item {item['number']}", (item, fact, words),
+                             lambda: self.judge.source(item, fact, words), unread, None)
 
     def answered(self, call, about, asked, ask, unread, completed):
         """The kept answer to this call, asked for now when there is none, asked again when it could not be read, and

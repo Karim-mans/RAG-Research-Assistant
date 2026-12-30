@@ -4,7 +4,7 @@
     research  the Research Assistant answers each pick's question, one at a time (research.py)
     writing   one model call writes the items from the verified claims and figures (writing.py)
     checking  every finished sentence is checked against what it names, by code and then one model call per item;
-              a failing item is repaired once, then dropped (checking.py)
+              a failing item is repaired once, then keeps only the sentences that pass, or is dropped (checking.py)
 
 Each stage stops the night early when it leaves nothing for the next: no pick that stands, no research that counts,
 no item written, no item left after checking. The last briefing then stays. An item checking could not check (out of
@@ -16,9 +16,11 @@ planned at its most before it starts, writing's and checking's shares set aside 
 skipped and named in the picking record, and the night stopped as "capped" when picking or writing does not fit, or
 when no research counts and the money left out or stopped a question. If a question also failed for another reason,
 such as a provider's outage, the night fails in research instead. After a capped or failed night the next one lists
-its stories again (what_is_new.NO_BRIEFING). A
-night run again (the same date, whatever the run's version) shares the record, so it cannot spend the cap twice,
-and it reuses what it already paid for when the inputs are the same: the picking and writing answers, and each question's saved run.
+its stories again (what_is_new.NO_BRIEFING). A call the provider fails, by a lost connection say, is tried again up to
+twice, while its stage's share can pay for another try (picking's usually pays for one more), before it counts as
+failed, a question's research from its start (money.NightSpend.tried). A night run again (the same date, whatever the
+run's version) shares the record, so it cannot spend the cap twice, and it reuses what it already paid for when the
+inputs are the same: the picking and writing answers, and each question's saved run.
 
 Topic and region of each item come from the news labels' plain rules (scripts/sources/news_labels.py) applied to what
 the item rests on, never from a model: the topics of all its documents and figures, and the region they share, or
@@ -182,11 +184,12 @@ def researched(pick, by_id, models, spend, *, day, cutoff, store, index, withhel
         return None, reason
 
     def paid(question, **options):
-        with spend.step("research", step_key, money.QUESTION_MOST, pick["id"]) as step:
+        def answered(step):
             saved = models.research(question, **options)
             research.save_run(store, saved)  # on disk before the step ends, so a reuse finds it
             step["bought"] = saved.run_id
-        return saved
+            return saved
+        return spend.tried("research", step_key, money.QUESTION_MOST, pick["id"], answered)
     return research.research(pick, by_id, paid, day=day, cutoff=cutoff, store=store), None
 
 
@@ -243,16 +246,16 @@ def make_briefing(listing, *, archive, store, models, day, index=None, spend=Non
             return finish(record, store, "nothing_researched", spend)
         # A story an outlet and an official source both have is one item, told from the official source.
         counted, record["same_story"] = outlets.repeats(counted, found, by_id)
-        origins = outlets.origins(archive, {int(citation["entry"].removeprefix("snapshot-"))
-                                            for each in counted for claim in found[each["id"]]["claims"]
-                                            for citation in claim["citations"]
-                                            if (citation["entry"] or "").startswith("snapshot-")})
+        quoted = {int(citation["entry"].removeprefix("snapshot-")) for each in counted
+                  for claim in found[each["id"]]["claims"] for citation in claim["citations"]
+                  if (citation["entry"] or "").startswith("snapshot-")}
         current = "writing"
         stage(record, store, current)
         write_call = spend.paid_call("writing", models.write, model=models.priced_as,
                                      max_output_tokens=writing.MAX_OUTPUT_TOKENS, inputs=(models.name,),
                                      usable=writing.answered_items)
-        record["writing"] = writing.write(counted, found, figure_texts, write_call, origins, day=day)
+        record["writing"] = writing.write(counted, found, figure_texts, write_call, outlets.origins(archive, quoted),
+                                          outlets.publishers(archive, quoted), day=day)
         if not record["writing"]["items"]:
             return finish(record, store, "nothing_written", spend)
         current = "checking"

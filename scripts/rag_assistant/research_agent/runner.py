@@ -66,7 +66,7 @@ def default_scope_check(client):
 
 def run_question(question, *, hint=None, index=None, collection=None, client=None, model=None, filters=None,
                  callbacks=(), graph=None, escalate=False, scope_check=None, as_of=None, detail=None, clarify=True,
-                 figures=None, reranker=None, withheld=frozenset):
+                 figures=None, reranker=None, withheld=frozenset, briefing=False):
     """Answer one question and return its saved run. Nothing is written: the caller decides where it goes.
 
     index is the SearchIndex to answer from; without one it uses the repository's full index. A collection,
@@ -102,6 +102,10 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
     `withheld()` gives the publishers whose text may not be read now (scripts.sources.permissions). The run searches the
     others, records those it could not read, and raises TakenOff if text it has read is withheld before a model call.
+
+    `briefing` asks it as the daily briefing does: quotes are whole sentences, statements keep a forecast's course and a
+    source's conditions, and one that gives a figure or date its sources do not goes back once to be corrected, where
+    any other run leaves it out at once.
     """
     figures = checked_figures.as_figures(figures)
     cutoff = filters.published_through if filters else None
@@ -122,7 +126,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         try:
             answer = _answer(graph or research_graph, question, hint, index or FULL, collection, run, client, filters,
                              [seen, *callbacks], scope_check or (default_scope_check(client) if check_scope_by_default else None), as_of, detail,
-                             clarify, figures, reranker or rerank_passages, withheld)
+                             clarify, figures, reranker or rerank_passages, withheld, briefing)
         except Exception as error:
             error.run_id, error.usage = run.run_id, run.usage
             raise
@@ -136,7 +140,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
         run_id=run.run_id, question=saved_question(question), actual_answer=answer["answer"], answer_model=model,
         outcome=run.outcome, escalated=run.escalated, scope_check=run.scope_check,
         detail_kind=asked_for, detail_reply=saved_question(detail) if detail else None, cited=answer["cited"],
-        left_out=run.left_out or None, trace=answer["trace"], tool_calls=answer["tool_calls"],
+        left_out=run.left_out or None, sent_back=run.sent_back or None, trace=answer["trace"], tool_calls=answer["tool_calls"],
         context=shown_figures + list(seen.passages.values()), model_contexts=seen.model_contexts, searches=run.searches,
         retrievals=run.retrievals, model_calls=run.usage.model_calls, calls_with_usage=run.usage.calls_with_usage,
         input_tokens=run.usage.input_tokens, output_tokens=run.usage.output_tokens, model_call_log=run.usage.calls,
@@ -150,7 +154,7 @@ def run_question(question, *, hint=None, index=None, collection=None, client=Non
 
 
 def _answer(graph, question, hint, index, collection, run, client, filters, callbacks, scope_check, as_of, detail,
-            clarify, figures, reranker, withheld):
+            clarify, figures, reranker, withheld, briefing):
     key_setting = openai_endpoint()[1]
     if client is None and not os.getenv(key_setting):
         run.outcome = "configuration_error"
@@ -187,7 +191,7 @@ def _answer(graph, question, hint, index, collection, run, client, filters, call
     context = AgentContext(collection, index.archive, client, run, keywords, filters, reranker, index.publishers,
                            scope, as_of, clarify,
                            latest_editions(keywords, editions_on, served_without(index.publishers, withheld())),
-                           tuple(figures), withheld)
+                           tuple(figures), withheld, briefing)
     # The figures join the evidence so a claim can cite them; the model reads them in the system prompt.
     start = {"messages": [HumanMessage(content=prompt)], "evidence": checked_figures.evidence(figures)}
     try:

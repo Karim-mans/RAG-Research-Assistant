@@ -12,10 +12,11 @@ import tempfile
 import unittest
 
 from scripts.briefing import outlets, picking, published
-from scripts.briefing.checking import code_problems, support_text
+from scripts.briefing.checking import code_problems, support_text, tonight_for
 from scripts.briefing.night import item_labels
 from scripts.briefing.writing import writer_input
 from scripts.ingestion.cli import refresh
+from scripts.ingestion.collectors.fed import release_page
 from scripts.ingestion.storage import prepare_database
 
 WIRE = "Clean Energy Wire"
@@ -242,11 +243,43 @@ class Origins(unittest.TestCase):
     def test_the_writer_is_told_which_claims_are_an_outlets(self):
         claims = [{"id": f"claim-1-{n}", "statement": "s", "citations": [{"title": "t", "date": "d", "entry": f"snapshot-{n}"}]}
                   for n in (1, 2)]
-        payload, _ = writer_input([{"id": "pick-1", "development": "d"}], {"pick-1": {"claims": claims, "figures": {}}}, {},
+        payload, _ = writer_input([{"id": "pick-1", "development": "d", "question": "q"}],
+                                  {"pick-1": {"claims": claims, "figures": {}}}, {},
                                   outlets.origins(self.archive, {1, 2}), day=date(2026, 12, 14))
         official, outlet = payload["developments"][0]["claims"]
         self.assertNotIn("reported_by", official)
         self.assertEqual((outlet["reported_by"], outlet["reporting"]), (WIRE, "original"))
+
+    def test_the_writer_is_told_who_published_each_source_and_which_only_records_an_earlier_meeting(self):
+        """The Fed's documents as its collector makes them: the minutes come out three weeks after the meeting."""
+        page = b"<div id='article'><p>The Committee kept the target range. Minutes of the meeting.</p></div>"
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            for id_, kind, day in ((4, "meeting_minutes", date(2026, 2, 18)), (5, "policy_statement", date(2026, 1, 28))):
+                doc = release_page(page, f"https://www.federalreserve.gov/{id_}.htm", "Title", day, kind, date(2026, 1, 28))
+                db.execute("INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?)",
+                           (id_, doc["url"], "2026-02-19T10:00:00+00:00", f"h{id_}", json.dumps(doc), b""))
+        publishers = outlets.publishers(self.archive, {1, 2, 4, 5})
+        self.assertEqual(publishers, {
+            "snapshot-1": {"publisher": "EIA", "publication": "Today in Energy"}, "snapshot-2": {"publisher": WIRE},
+            "snapshot-4": {"publisher": "Federal Reserve Board", "meeting_ended": "2026-01-28"},
+            "snapshot-5": {"publisher": "Federal Reserve Board"}})
+        self.assertEqual(outlets.publishers(self.archive, set()), {})
+        citations = [{"title": "Minutes", "date": "2026-02-18", "entry": "snapshot-4"},
+                     {"title": None, "date": None, "entry": "observed-RNGWHHD-2026-12-12-v1"}]  # a quoted figure
+        claims = [{"id": "claim-1-1", "statement": "The Fed kept the rate.", "citations": citations, "on_new": True}]
+        payload, _ = writer_input([{"id": "pick-1", "development": "d", "question": "q"}],
+                                  {"pick-1": {"claims": claims, "figures": {}}}, {},
+                                  publishers=publishers, day=date(2026, 2, 19))
+        [claim] = payload["developments"][0]["claims"]
+        self.assertEqual(claim["sources"], [{"title": "Minutes", "date": "2026-02-18", "publisher": "Federal Reserve Board",
+                                             "meeting_ended": "2026-01-28"}, {"title": None, "date": None}])
+        tonight = tonight_for(["claim-1-1"], {"claim-1-1": claim}, "2026-02-19")
+        for sentence, passes in (("The Fed announced on 18 February that it kept the rate.", False),
+                                 ("The Fed kept the rate, according to its minutes released on 18 February.", True),
+                                 ("The Fed kept the rate, according to ECB minutes released on 18 February.", False),
+                                 ("The Fed kept the rate, according to Fed minutes released on 18 February.", True)):
+            with self.subTest(sentence):
+                self.assertEqual(code_problems(sentence, "The Fed kept the rate.", tonight) == [], passes)
 
     def test_a_published_copy_carries_what_the_licence_asks_for(self):
         copies = published.document_copies(self.archive, {1, 3})

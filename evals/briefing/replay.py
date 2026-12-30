@@ -11,10 +11,11 @@ This lists instead, for the run's sources:
 
 A day runs from midnight to midnight UTC, so the cutoff is the day's last second and searches stop at the day itself.
 
-A document is named as the nightly list names it: its publisher's name, a readable title, and for an outlet's report
-what kind it is, how it opens and which release of the day it reports on, or a roundup's stories `tells`
-(what_is_new.with_outlets), so the picking call sees of it what it would on a real night. A list longer than picking's
-share of the cap can pay for is shortened as a real night's is (carried.shortened), with the rule `list_too_long`.
+A document is named as the nightly list names it: its publisher's name, a readable title, how it opens
+(what_is_new.with_openings, from the copy offered), and for an outlet's report what kind it is and which release of the
+day it reports on, or a roundup's stories `tells` (what_is_new.with_outlets), so the picking call sees of it what it
+would on a real night. A list longer than picking's share of the cap can pay for is shortened as a real night's is
+(carried.shortened): official openings first, then stories, with the rule `list_too_long`.
 
 Every offered entry carries its availability level (confirmed or estimated) in `levels`, by its list id. The level is
 kept beside the entry and not in it, because a figure entry is read back into a checked figure field by field
@@ -42,14 +43,14 @@ import json
 import sqlite3
 
 from scripts.briefing.carried import shortened
-from scripts.briefing.what_is_new import entry, with_outlets
+from scripts.briefing.what_is_new import entry, with_openings, with_outlets
 from scripts.indexing.summaries import current_summaries
 from scripts.ingestion.collectors.eia_api import FEEDS
 from scripts.ingestion.availability import (CONFIRMED, ESTIMATED, UNKNOWN, document_at, document_copies,
                                             observations_at, superseded_editions)
 from scripts.rag_assistant.research_agent.utils.figures import ObservedFigure
 from scripts.sources.cpi import is_superseded
-from scripts.sources.registry import briefing_outlets, briefing_publishers, sources as registered
+from scripts.sources.registry import briefing_outlets, briefing_publishers, official_publishers, sources as registered
 from scripts.sources.steo import readable_title
 
 from .copies import dated_copies, days_copy, later_copies
@@ -124,13 +125,15 @@ def replay_list(db, corpus, day, sources, *, version):
 
 
 def as_the_night_lists(db, documents):
-    """The day's documents with what the nightly list says of an outlet's (what_is_new.with_outlets), newest id first
-    as there. Only releases of the day can be tied to: no earlier briefing exists here to have listed one."""
+    """The day's documents with what the nightly list says of an outlet's (what_is_new.with_outlets) and how an
+    official one opens (with_openings), newest id first as there. Only releases of the day can be tied to: no earlier
+    briefing exists here to have listed one."""
     journalism = briefing_outlets()
     groups = {(item["source_id"], item["document_id"]): [{"id": item["snapshot_id"], "url": item["url"],
                                                           "title": item["title"], "published_on": item["published_on"]}]
               for item in documents}
     listed, _ = with_outlets(db, documents, groups, journalism, briefing_publishers() - journalism, frozenset())
+    listed = with_openings(db, listed, official_publishers())
     return sorted(listed, key=lambda item: (item["published_on"], item["id"]), reverse=True)
 
 

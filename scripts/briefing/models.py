@@ -3,15 +3,16 @@
 Picking, writing, checking and repair are one call each to the answer model (ANSWER_MODEL) through OpenAI's Responses
 API, asking for at most their stage's MAX_OUTPUT_TOKENS. They share one metered client for the night
 (explanations.metered_client), which reserves each request from the night's spend before it is sent, from the
-request's model and max_output_tokens, and settles it from the usage the reply reports; it never retries, and waits
-at most TIMEOUT_SECONDS for an answer (a call that times out keeps its reservation). So a call that could pass its
-step's plan is refused unsent, and a step costs what its calls cost. An answer the provider did not finish (the
-model's reasoning counts towards its output limit, so one can be cut off before its first word) is paid for and
-raises UnreadableAnswer, which says so.
+request's model and max_output_tokens, and settles it from the usage the reply reports, and waits at most
+TIMEOUT_SECONDS for an answer (a call that times out keeps its reservation). So a call that could pass its step's plan
+is refused unsent, and a step costs what its calls cost. The client never retries: a call the provider fails is sent
+again only as a new paid step (money.NightSpend.tried). An answer the provider did not finish (the model's reasoning
+counts towards its output limit, so one can be cut off before its first word) is paid for and raises UnreadableAnswer,
+which says so.
 
 Research is the Research Assistant as the prepared explanations call it: the night's index and withheld publishers,
 the same metered client, and the night's metered collection (explanations.MeteredCollection), but with the briefing's
-own reranker (money.briefing_reranker), which sends each search once and so reserves one search unit, not three.
+own reranker (money.briefing_reranker), which reserves each request it sends, a second try's too.
 
 The collection is opened as the explanations open it (scripts/daily/run.py: Steps.explanations): in place, with the
 article embedder, not through local_collection: that reads a collection with unflushed vectors from a private copy,

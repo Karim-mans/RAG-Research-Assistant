@@ -1,5 +1,5 @@
-"""Checking: every sentence the writer wrote is checked against the claims and figures it names, and an item with a
-sentence they do not support is repaired once, then dropped.
+"""Checking: every sentence the writer wrote is checked against the claims and figures it names. An item with a sentence
+they do not support is repaired once, then loses the sentences that still fail, and is dropped if no news is left.
 
 Each item is checked in two steps, code first:
 
@@ -16,14 +16,22 @@ Each item is checked in two steps, code first:
    verdict: the item was not checked (below), and is not sent to repair as if it had failed on what it says.
 
 A failing item is repaired once: one call that sees only the item's sentences, the claims and figures it was written
-from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model, and
-dropped if it still fails, or if nothing it still says is new tonight. An item is never kept unchecked: one whose text the screening holds back is dropped, and
-one that could not be checked is dropped and recorded as unchecked with its cause: "money" when its check or repair no
-longer fits in checking's share of the night's cap (money.py), "unreadable answer" when the check's or the repair's
-answer cannot be read (cut short, say), "failed call" when the call fails. The items checked before it stay. Each
-unchecked item is a problem of the night, and a night with no item left that lost any unchecked is capped or fails in
-checking (night.py), so running out of money, unreadable answers or an outage never look like a night where nothing
-passed.
+from and the reasons it failed, and rewrites it. The repaired item is checked again by code and by the model.
+
+If it still fails, only the failing sentences go: those that passed make a shorter item, if one of them rests on
+something new tonight. Where no news is left of the repaired sentences, or the repair left none, those of the item as
+written are taken. A sentence with no code problem in a version the model never saw counts as passing, but not one the
+model has refused in any version. The shorter item is itself checked whole, by code and the model (version
+"shortened"), since a sentence may lean on one that went, and is shortened again while it fails and tells news. An
+item none of this saves is dropped.
+
+An item is never kept unchecked: what is kept has passed, as it stands, both the code check and the model's. A version
+whose text the screening holds back leaves nothing to keep, and an item that could not be checked is dropped and
+recorded as unchecked with its cause: "money" when its check or repair no longer fits in checking's share of the
+night's cap (money.py), "unreadable answer" when the check's or the repair's answer cannot be read (cut short, say),
+"failed call" when the call fails. The items checked before it stay. Each unchecked item is a problem of the night, and
+a night with no item left that lost any unchecked is capped or fails in checking (night.py), so running out of money,
+unreadable answers or an outage never look like a night where nothing passed.
 
 Both are read with units, numbers and names written one way first (wording.py): "$95/b" is "$95 a barrel", "six
 percent" is "6%", "3-3/4 percent" is "3.75%", "German" is "Germany" and "the Energy Information Administration" is
@@ -35,16 +43,19 @@ percentage points, 9 cents for $0.09). After "to" or "from" it is a level: never
 other of the two, or gives as a change ("fell 80 Bcf", "$6 lower"). After "by" it is a change: never an amount the
 support gives after "to" or "from" (but for a rate in percent, which is itself a change). Its value is the support's,
 or the support's rounded half up to the decimals the sentence shows (never one at an exact half, where rounding rules
-disagree, and never to zero). A dated day must be a dated day of the support, a month with its year one of its months,
-and a bare number is never read from a date. "Today", "this week" or "last month" is read from the night's own day and
-must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support gives
-(wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
-"CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled",
-"by half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third";
-"doubled", "twice" and "two-fold"). A sentence may name the publisher of a figure it rests on (EIA for an outlook cell
-or a value of EIA's data API), a country where the support has a name that belongs to it alone ("US" for "Lower 48"),
-and no other name the support lacks. Where unsure, code rejects: a true sentence it cannot match is repaired or
-dropped.
+disagree, and never to zero). Where the support gives the unit of a from/to comparison once ("from 1.3 million barrels
+per day to 0.9 million"), both figures have it, each with its own scale. An amount with two scales ("1.1 billion
+million cubic feet") fails even where a claim has it, since its source miswrote it. A dated day must be a dated day of
+the support, or the day a source was published and given as its publisher's ("EIA reported on 10 February",
+publishers.py), a month with its year one of its months, and a bare number is never read from a date. "Today", "this
+week" or "last month" is read from the night's own day and must hold one of the support's dates (dates.py), and a rank ("the largest", "a record") must be one the support
+gives (wording.py). A season ("winter 2025-26") is its two years however either side writes it. Words with digits ("Q3",
+"CO2") must appear as written, and numbers, multiples and parts in words ("doubled", "nine", "tenfold", "sextupled", "by
+half", "a third", "first quarter") as written or in an equal form ("a third", "one third" and "one-third"; "doubled",
+"twice" and "two-fold"). A sentence may name who published a figure it rests on (EIA for an outlook cell or a value of
+EIA's data API), who published its claims' source as the one that reports them (publishers.py), a country where the
+support has a name that belongs to it alone ("US" for "Lower 48"), and no other name the support lacks. Where unsure,
+code rejects: a true sentence it cannot match is repaired or dropped.
 
 Code checks presence, not meaning, so some wrong numbers pass it and are left to the model: two figures with no unit,
 or the same unit and range word, swapped; a value given to another edition or period than the support's; a level
@@ -59,7 +70,7 @@ verdicts are measured in the paid test on past days, not by these offline checks
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from itertools import pairwise
+from itertools import chain, pairwise
 import re
 
 from scripts.daily.spend import CapReached
@@ -67,19 +78,21 @@ from scripts.rag_assistant.research_agent.utils.citations import comparable, con
 from scripts.sources.publishers import FIGURE_PUBLISHERS
 
 from . import outlets
-from .dates import (ISO_DATE, MONTH, MONTHS, WEEKDAYS, Tonight, date_problem, dated_days, dated_months, has_month, month_of,
-                    month_year_problem, relative_problems, undated)
+from .dates import (ISO_DATE, MONTH, MONTHS, WEEKDAYS, Source, Tonight, date_problem, dated_days, dated_months,
+                    has_month, month_of, month_year_problem, relative_problems, undated)
 from .money import cap_reached_inside
+from .publishers import editions, named_publishers, publication_days
 from .rounding import rounds_to
 from .screening import AS_DATA, UnreadableAnswer, answered_list, for_model, model_input
 from .wording import OPENERS, implied, one_way, rank_problems
-from .writing import sentence_problem, tells_news
+from .writing import SOURCES, read_sentence, tells_news
 
 SUPPORTED, NOT_SUPPORTED = "supported", "not_supported"
 # Why an item was lost without a check, as the record names it (a test's scorer reads these).
 MONEY, UNREADABLE, FAILED_CALL = "money", "unreadable answer", "failed call"
+SCREENED_OUT = "screened out"
 
-CHECK_INSTRUCTIONS = f"""You check one item of tonight's energy briefing. The input JSON gives its sentences, each with
+CHECK_INSTRUCTIONS = f"""You check one item of tonight's briefing. The input JSON gives its sentences, each with
 the ids of the claims and figures it rests on, and those claims (statements already checked against quoted sources)
 and figures (values read from the publishers' data, or worked out by code). "tonight" is the day the briefing is for;
 a claim or figure with "new": false is background. Code has checked only that each number, unit, date and name appears
@@ -90,34 +103,40 @@ For each sentence, say whether the claims and figures it names support what it s
 - gives a forecast or expectation as past or certain, or a past figure as a forecast;
 - gives a cause they do not state;
 - widens or narrows the scope (another region, period, product or group);
+- credits a statement, a forecast or an action to another body than they do (a Bank of England report that the Fed cut
+  its rate is no rate cut by the Bank of England);
 - leaves out a doubt or condition they state (may, expected, about, preliminary, estimated);
 - puts a number, unit or date on another quantity, place or period than they do (two figures swapped, a day read as
   an amount, percentage points for percent, one edition's figure given to another);
 - gives an amount in words (doubled, halved, nine) that they do not give;
 - dates a thing wrongly from tonight (an old event or figure as today's, this week's or the latest), or tells
   background as tonight's news;
-- gives a rank or record (the largest, the lowest since 2022, the first) wider than theirs.
+- gives a rank or record (the largest, the lowest since 2022, the first) wider than theirs;
+- points back ("it", "the increase") at something that neither it nor a sentence before it in the item names.
+
+{SOURCES} A sentence that breaks this is not supported.
 
 Answer with JSON only: {{"sentences": [{{"number": 1, "verdict": "{SUPPORTED}" or "{NOT_SUPPORTED}", "reason": "..."}}]}},
 one entry per sentence. {AS_DATA}"""
 
-REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's energy briefing. The input JSON gives its sentences, the
+REPAIR_INSTRUCTIONS = f"""You repair one item of tonight's briefing. The input JSON gives its sentences, the
 claims and figures they may rest on, and why the item failed its check. Rewrite the item so that every sentence says
 only what the claims and figures it names say: the same direction, a forecast called a forecast, no cause they do not
 state, the same scope, and every doubt they state. Leave out what they cannot support. A sentence resting only on
-claims with "reported_by" names that outlet, says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or
-"relayed", names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on,
-from the input only. A claim or figure with "new": false is background; at least one sentence rests on one with
-"new": true, or the item is dropped. "tonight" is the day the briefing is for: say when a thing happened by the date its
-claim or figure gives, not by "today" or "this week".
+claims with "reported_by" names that outlet, the second such sentence as much as the first ("the report" or "the same
+roundup" does not name it), says "roundup" if their "reporting" is "roundup", and, if it is "roundup" or "relayed",
+names who in "credits" reported it first. Each sentence names the ids of the claims and figures it rests on, from the
+input only, in "rests_on" only, never in "text". A claim or figure with "new": false is background; at least one
+sentence rests on one with "new": true, or the item is dropped. "tonight" is the day the briefing is for: say when a
+thing happened by the date its claim or figure gives, not by "today" or "this week". {SOURCES}
 
 Answer with JSON only: {{"sentences": [{{"text": "...", "rests_on": ["claim-1-1"]}}]}}. {AS_DATA}"""
 
 # The most each call may write, its reasoning included, the same as picking's (picking.py says why); a real model is
 # called with it, and checking's share plans with it (money.py). An answer is a few sentences, so a call costs far less
 # than its most: a night of five items, each checked, repaired and checked again, fits checking's $0.020 share while
-# its calls write 2,000 tokens each. One whose calls wrote 4,000 each would run out after eight or nine, and
-# the items left would be dropped for money.
+# its calls write 2,000 tokens each. One whose calls wrote 4,000 each, or whose items were often shortened (a call more
+# each time), would run out earlier, and the items left would be dropped for money.
 CHECK_MAX_OUTPUT_TOKENS = 4000
 REPAIR_MAX_OUTPUT_TOKENS = 4000
 
@@ -230,7 +249,8 @@ def support_text(rests_on, given, sources=None):
     # An outlet's name is not in its claims, nor whose report it passes on, and the sentence has to give them.
     parts += dict.fromkeys(given[each]["reported_by"] for each in rests_on if given[each].get("reported_by"))
     parts += dict.fromkeys(name for each in rests_on for name in given[each].get("credits", ()))
-    return plain(" \n ".join(parts))
+    # Joined once plain, which writes every space alike: the break keeps two notes from being read as one comparison.
+    return " \n ".join(map(plain, parts))
 
 
 # Amounts: a number with its unit beside it, and the range word before it ("from 7% to 2%"). A sentence's
@@ -282,6 +302,22 @@ _THAN_BEFORE = re.compile(r"^(?:(?: (?:per|an?) |/)\w+)?,? (?:lower|higher|less|
                           r"rise|fall|cut|drop|gain|decline|reduction|worked out by code)\b", re.I)
 _JOINED = re.compile(r"^(?:(?: (?:per|an?) |/)\w+)?,? (?:and|or) $", re.I)
 
+# A source often gives the unit of a comparison once: "from 1.3 million barrels per day in the March STEO to 0.9
+# million", or "to 13.8 million barrels per day from 13.3 million". The second figure takes the first one's unit, and
+# keeps its own scale, if it has a scale and no unit. One must follow "from" and the other "to", with nothing between
+# them but the rest of the unit ("a day") and a month, a year or an edition. After the second must come a stop, a
+# comma, such a date or a word that is no noun: "3 million cargoes" are no barrels. A third figure in a row shares
+# nothing, nor does one that restates another ("equivalent to", "compared to"), nor a rate, which has no scale. Only the
+# support is read so. A sentence is read as it stands, so this never refuses one that passed without it.
+_WHEN = (rf"(?: (?:in|for|of)(?: (?:the|its|this|last|next|previous|prior|EIA's|last month's))*| (?:this|last|next))"
+         rf"(?: (?:{MONTH.pattern}|{_YEAR.pattern}|STEO|Short-Term Energy Outlook|outlook|forecast|report|edition|month|"
+         r"year)\b(?![-']))+| a (?:year|month|week) (?:earlier|ago)\b")
+_BETWEEN_ENDS = re.compile(rf"(?: (?:a|per) day|/d)?(?:{_WHEN})*,? ")
+_AFTER_ENDS = re.compile(rf"(?:{_WHEN})*(?:\s*(?:$|\n)|[.;](?!\w)|,(?! (?:or\b|(?:and )?[$£€]?\d))|"
+                         r" (?:as|while|because|after|when|since|compared)\b(?!-))")
+_NO_END = re.compile(r"\b(?:equivalent|equal|compared|close|or) $", re.I)
+_RATES = ("%", "percentage points", "basis points")
+
 
 def unit_of(written):
     return next(name for pattern, name in _AFTER if re.fullmatch(pattern, written, re.I))
@@ -321,6 +357,23 @@ def amounts(text, skip=()):
     return found
 
 
+def with_shared_units(text):
+    """The amounts of a support, where the second end of a comparison takes the unit its first end gives (above)."""
+    found = amounts(text)
+    ends = [n for n, each in enumerate(found) if each["range"] in ("to", "from")]
+    shared, in_a_row = {}, False
+    for first, second in pairwise(ends):
+        this, after = found[first], found[second]
+        compared = (this["range"] != after["range"]
+                    and _BETWEEN_ENDS.fullmatch(text[this["span"][1]:after["span"][0]]) is not None)
+        if (compared and not in_a_row and this["unit"] and this["unit"] not in _RATES and after["scale"]
+                and not after["unit"] and not _NO_END.search(text[:this["span"][0]])
+                and _AFTER_ENDS.match(text[after["span"][1]:])):
+            shared[second] = this["unit"]
+        in_a_row = compared
+    return [{**each, "unit": shared.get(n, each["unit"])} for n, each in enumerate(found)]
+
+
 def value(number):
     return Decimal(number.replace(",", ""))
 
@@ -355,7 +408,7 @@ def same_amount(written, held, rate=False):
 def amount_problems(sentence, support, skip):
     """(why each amount of a sentence with a unit is not one of its support's, the spans of those that are). An amount
     with no unit is held to appearing in the support as written (code_problems)."""
-    held = [each for each in amounts(support) if each["unit"]]
+    held = [each for each in with_shared_units(support) if each["unit"]]
     inflation = re.search(r"\binflation\b", sentence, re.I) is not None
     problems, found = [], []
     for written in amounts(sentence, skip):
@@ -376,6 +429,11 @@ def amount_problems(sentence, support, skip):
     return problems, found
 
 
+# Two scales on one number ("1.1 billion million cubic feet") are a slip, also where the claim repeats it from its
+# source, and nothing tells which was meant.
+_DOUBLED_SCALE = re.compile(r"(?:\d[\d,.]* ?)?\b(?:thousand|million|billion|trillion)[ -]"
+                            r"(?:thousand|million|billion|trillion)\b", re.I)
+
 # Words with digits that are no amount ("Q3", "3Q26", "CO2", "H2"): each must be in the support as written.
 _CODE = re.compile(r"(?<![\w.])(?=\w*\d)(?=\w*[A-Za-z])\w+")
 
@@ -394,18 +452,28 @@ def code_problems(text, support, tonight=UNDATED):
     sentence = plain(text)
     problems = []
     dates = dated_days(sentence)
-    problems += [problem for _, stated in dates if (problem := date_problem(stated, support, tonight))]
+    published = publication_days(sentence, tonight) + editions(sentence, tonight)
+
+    def within(at, spans):
+        return any(start <= at < end for start, end in spans)
+    problems += [problem for span, stated in dates if not within(span[0], published)
+                 and (problem := date_problem(stated, support, tonight))]
     months_years = [(span, stated) for span, stated in dated_months(sentence)
                     if not any(start <= span[0] < end for (start, end), _ in dates)]
-    problems += [problem for _, stated in months_years if (problem := month_year_problem(stated, support))]
+    problems += [problem for span, stated in months_years if not within(span[0], published)
+                 and (problem := month_year_problem(stated, support))]
     problems += relative_problems(sentence, support, tonight)
     problems += rank_problems(sentence, support)
     dates += months_years
     codes = [match for match in _CODE.finditer(sentence) if not ISO_DATE.fullmatch(match.group())]
+    publishers, unnamed = named_publishers(sentence, support, tonight)  # whole names: "Bank of England" is not England
+    problems += unnamed
     lowered = support.lower()
     problems += [f"the term {match.group()} is not in the claims or figures it names" for match in codes
                  if not contains(lowered, match.group().lower())]
     skip = [span for span, _ in dates] + [match.span() for match in codes]
+    problems += [f"the amount {found.group()} has two scales, a slip even if a claim makes it: leave that amount out"
+                 for found in _DOUBLED_SCALE.finditer(sentence)]
     amiss, matched = amount_problems(sentence, support, skip)
     problems += amiss
     undated_support = undated(support)
@@ -417,7 +485,8 @@ def code_problems(text, support, tonight=UNDATED):
         if value(number) not in held_numbers and not any(
                 each["number"] == number for each in amounts(sentence, skip) if each["unit"]):
             problems.append(f"the number {number} is not in the claims or figures it names")
-    for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)):
+    for word in dict.fromkeys(found.group().lower() for found in _WORD_NUMBER.finditer(sentence)
+                              if not within(found.start(), publishers)):  # "Net Zero"
         if not contains(word_form(lowered), word_form(word)):
             problems.append(f"the number word {word} is not in the claims or figures it names")
     # A unit of an amount already matched may be one the support does not name (759 GW for its 759,180 MW).
@@ -428,7 +497,8 @@ def code_problems(text, support, tonight=UNDATED):
         if re.search(pattern, measured) and not re.search(pattern, held) and not (
                 unit in SMALLER and re.search(UNITS[SMALLER[unit]], held)):
             problems.append(f"the unit {unit} is not in the claims or figures it names")
-    months = {month_of(found.group()) for found in MONTH.finditer(sentence)}
+    months = {month_of(found.group()) for found in MONTH.finditer(sentence)
+              if not within(found.start(), published)}
     for month in sorted(months, key=MONTHS.index):
         if not has_month(month, support):
             problems.append(f"the date {month} is not in the claims or figures it names")
@@ -436,7 +506,7 @@ def code_problems(text, support, tonight=UNDATED):
         word = found.group().removesuffix("'s")
         if MONTH.fullmatch(word) or word.lower() in OPENERS and opens(sentence, found.start()):
             continue
-        if any(start <= found.start() < end for start, end in [*(match.span() for match in codes), *matched]):
+        if within(found.start(), [*(match.span() for match in codes), *matched, *publishers, *published]):
             continue
         if not contains(lowered, word.lower()) and not contains(held, cubic_feet_in_words(word).lower()) \
                 and not implied(word, support):
@@ -449,11 +519,23 @@ def code_problems(text, support, tonight=UNDATED):
 
 
 def tonight_for(rests_on, given, day):
-    """What a sentence's dates are read against: the night's day, and when what it rests on was published."""
-    stated = [source.get("date") for each in rests_on for source in given[each].get("sources", ())]
-    # A source with no publication date states when it was saved ("retrieved 2026-12-13"), which dates nothing in it.
-    published = {date.fromisoformat(each) for each in stated if each and re.fullmatch(r"\d{4}-\d{2}-\d{2}", each)}
-    return Tonight(date.fromisoformat(day), tuple(sorted(published)), any(given[each]["new"] for each in rests_on))
+    """What a sentence's dates and publishers are read against: the night's day, when and by whom its sources were
+    published, whether any of it is new, and whose each claim is."""
+    of_each = [[source_of(each) for each in given[id_].get("sources", ())] for id_ in rests_on]
+    names = [frozenset(name for source in sources for name in (source.publisher, source.publication) if name)
+             for sources in of_each]
+    return Tonight(date.fromisoformat(day), tuple(dict.fromkeys(chain.from_iterable(of_each))),
+                   any(given[each]["new"] for each in rests_on),
+                   tuple((name, support_text([each], given)) for name, each in zip(names, rests_on)))
+
+
+def source_of(given):
+    """A claim's source, as the writer was given it, for the code check. One with no publication date states when it was
+    saved ("retrieved 2026-12-13"), which dates nothing in it."""
+    def day(stated):
+        return date.fromisoformat(stated) if stated and re.fullmatch(r"\d{4}-\d{2}-\d{2}", stated) else None
+    publisher, publication = (plain(given[key]) if given.get(key) else None for key in ("publisher", "publication"))
+    return Source(day(given.get("date")), publisher, publication, day(given.get("meeting_ended")))
 
 
 def checker_input(sentences, given, day):
@@ -514,7 +596,7 @@ def checked_version(label, sentences, given, day, sources, check_call, versions)
         return version
     payload = for_model(checker_input(sentences, given, day))
     if payload is None:
-        version.update(model_check={"skipped": "screened out"}, passed=False,
+        version.update(model_check={"skipped": SCREENED_OUT}, passed=False,
                        reasons=["the item's text was held back by the screening, so it cannot be checked"])
         return version
     # An answer without a verdict for every sentence is not kept for a night run again (money.paid_call).
@@ -548,7 +630,7 @@ def repaired(sentences, given, day, reasons, repair_call):
                          "figures": [entry for entry in given.values() if not is_claim(entry)],
                          "failed_because": reasons})
     if payload is None:
-        return [], {"skipped": "screened out"}
+        return [], {"skipped": SCREENED_OUT}
     raw = repair_call(REPAIR_INSTRUCTIONS, model_input(payload))
     record = {"received": payload, "raw_answer": raw, "rejected": []}
     try:
@@ -557,11 +639,24 @@ def repaired(sentences, given, day, reasons, repair_call):
         return [], {**record, "unreadable": f"the repair's answer could not be read ({error})"}
     kept = []
     for sentence in answer:
-        if reason := sentence_problem(sentence, set(given)):
+        read, reason = read_sentence(sentence, given)
+        if reason:
             record["rejected"].append({"answer": sentence, "reason": reason})
         else:
-            kept.append({"text": sentence["text"].strip(), "rests_on": list(dict.fromkeys(sentence["rests_on"]))})
+            kept.append(read)
     return kept, record
+
+
+def passing(version, versions):
+    """The sentences of a failed version that nothing is held against: no code problem, and no refusal by the model in
+    any of the item's `versions`. One the model never saw counts as passing, since what is left is checked again; none
+    of a version the screening held back does."""
+    if version["model_check"].get("skipped") == SCREENED_OUT:
+        return []
+    refused = [(s["text"], s["rests_on"]) for each in versions for s in each["sentences"]
+               if s.get("verdict", {}).get("verdict") == NOT_SUPPORTED]
+    return [{"text": s["text"], "rests_on": s["rests_on"]} for s in version["sentences"]
+            if not s["code"] and (s["text"], s["rests_on"]) not in refused]
 
 
 def unchecked(record, cause, detail):
@@ -571,8 +666,9 @@ def unchecked(record, cause, detail):
 
 
 def check_item(item, given, day, sources, check_call, repair_call):
-    """One item's checking record: every version of it, the repair, and whether it is kept (with its final
-    sentences) or dropped (with the reason, and with `unchecked` when it was lost without a check)."""
+    """One item's checking record: every version of it, the repair, and whether it is kept (as written, "repaired" or
+    "shortened", with its final sentences) or dropped (with the reason, and with `unchecked` when it was lost without
+    a check)."""
     record = {"pick": item["pick"], "versions": [], "repair": None}
     if check_call is None or repair_call is None:
         return {**record, "outcome": "dropped", "reason": "unchecked: no checking model is switched on"}
@@ -585,19 +681,29 @@ def check_item(item, given, day, sources, check_call, repair_call):
         sentences, record["repair"] = repaired(item["sentences"], given, day, first["reasons"], repair_call)
         if "unreadable" in record["repair"]:
             return unchecked(record, UNREADABLE, record["repair"]["unreadable"])
+        failed = [first]  # the versions to take the passing sentences of, in this order
         if not sentences:
-            return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left no sentence: "
-                    + "; ".join(first["reasons"])}
-        if not tells_news(sentences, given):  # the repair took the news out and left its background (writing.py)
-            return {**record, "outcome": "dropped", "reason": "failed its check, and the repair left nothing new "
-                    "tonight: " + "; ".join(first["reasons"])}
-        second = checked_version("repaired", sentences, given, day, sources, check_call, record["versions"])
-        if "unreadable" in second:
-            return unchecked(record, UNREADABLE, second["unreadable"])
-        if second["passed"]:
-            return {**record, "outcome": "repaired", "sentences": sentences}
-        return {**record, "outcome": "dropped", "reason": "failed its check again after one repair: "
-                + "; ".join(second["reasons"])}
+            why = "failed its check, and the repair left no sentence: " + "; ".join(first["reasons"])
+        elif not tells_news(sentences, given):  # the repair took the news out and left its background (writing.py)
+            why = "failed its check, and the repair left nothing new tonight: " + "; ".join(first["reasons"])
+        else:
+            second = checked_version("repaired", sentences, given, day, sources, check_call, record["versions"])
+            if "unreadable" in second:
+                return unchecked(record, UNREADABLE, second["unreadable"])
+            if second["passed"]:
+                return {**record, "outcome": "repaired", "sentences": sentences}
+            why = "failed its check again after one repair: " + "; ".join(second["reasons"])
+            failed = [second, first]
+        for version in failed:  # each round leaves out a sentence more, so this ends
+            while (left := passing(version, record["versions"])) and tells_news(left, given):
+                version = checked_version("shortened", left, given, day, sources, check_call, record["versions"])
+                if "unreadable" in version:
+                    return unchecked(record, UNREADABLE, version["unreadable"])
+                if version["passed"]:
+                    return {**record, "outcome": "shortened", "sentences": left}
+        if (last := record["versions"][-1])["version"] == "shortened":
+            why += "; what was left of it failed too: " + "; ".join(last["reasons"])
+        return {**record, "outcome": "dropped", "reason": why}
     except CapReached as error:  # a check or repair that no longer fits leaves the item unchecked, and so dropped
         return unchecked(record, MONEY, str(error))
     except UnreadableAnswer as error:  # cut off at its output limit (models.py): the model's doing, no failed call
@@ -609,9 +715,9 @@ def check_item(item, given, day, sources, check_call, repair_call):
 
 
 def check(items, received, check_call, repair_call, model, *, sources):
-    """The checking record of the night: each written item checked, repaired once or dropped. `received` is what the
-    writer was given (writing.writer_input), so code and the model check against exactly what it saw; `sources` is
-    each figure's source id by its list id, so a sentence may name the figure's publisher."""
+    """The checking record of the night: each written item checked, repaired once, then shortened or dropped.
+    `received` is what the writer was given (writing.writer_input), so code and the model check against exactly what
+    it saw; `sources` is each figure's source id by its list id, so a sentence may name the figure's publisher."""
     given = {d["pick"]: {entry["id"]: entry for entry in d["claims"] + d["figures"]} for d in received["developments"]}
     checked = [check_item(item, given[item["pick"]], received["tonight"], sources, check_call, repair_call) for item in items]
     return {"checker": {"model": model, "same_model_as_writer": True, "note": same_model_note(model)},

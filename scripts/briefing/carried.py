@@ -12,6 +12,11 @@ again. So that failed nights end by themselves:
   first, then new values, then documents, each newest first, and of one day's an official publisher's before an
   outlet's, and a new one before a revised one. What did not fit was on no list, so it is not counted as listed.
 
+Before any story is left out, how the official documents open (prose.py) is shortened, step by step (OPENINGS), until
+the share could pay for the call twice, so that a lost connection can be tried again. A list that cannot be paid for
+twice even without them keeps the longest that one call can pay for: no story is left out, and no opening given up, for
+a second try that could not be made. The list saved is the one shown.
+
 What is left out is kept in the list's `left_out` with its rule, as everything else is. A value left out that a move on
 the list starts from stays as context, marked as not new, so no pick can rest on it alone.
 """
@@ -23,7 +28,7 @@ from pathlib import Path
 
 from scripts.rag_assistant.research_agent.utils.models import ANSWER_MODEL
 
-from . import money, picking
+from . import money, picking, prose
 from .outlets import ROUNDUP
 from .screening import model_input
 from .what_is_new import with_state
@@ -31,6 +36,10 @@ from .what_is_new import with_state
 AGAIN = 3
 # How a research run ends that no question got an answer from: it raised, the money ran out, or nothing could be searched.
 UNANSWERED = ("failed", "capped", "empty_index")
+# The steps, in characters: a long report's overview, any other document's opening. The first is as they are listed. The
+# overview is kept longest, since it holds several stories: 5,500 characters still hold all of the monthly outlook's.
+OPENINGS = ((prose.OVERVIEW, prose.OPENING), (5500, prose.OPENING), (5500, 1000), (prose.OPENING, prose.OPENING),
+            (1000, 1000), (500, 500), (0, 0))
 GIVEN_UP, ANSWERED, TOO_LONG = "given_up", "answered_with_nothing", "list_too_long"
 
 
@@ -123,17 +132,37 @@ def without_spent(listing, rules):
     return keep(listing, [each for each in stories(listing) if each not in rules], rules)
 
 
-def fits(listing, summaries):
-    """Whether picking's share of the cap can pay for the call that is given this list."""
+def fits(listing, summaries, tries=1):
+    """Whether picking's share of the cap can pay for the call that is given this list, sent `tries` times."""
     text = model_input(picking.model_list(listing, summaries)[0])
     most = money.call_most(ANSWER_MODEL, picking.INSTRUCTIONS, text, picking.MAX_OUTPUT_TOKENS)
-    return most <= money.SHARES["picking"] + money.MARGIN
+    return tries * most <= money.SHARES["picking"] + money.MARGIN
+
+
+def opened(listing, overview, most):
+    """The list with each official document's opening at most `most` characters long, and a long report's, which is
+    longer than any other's (prose.py), at most `overview`; with none at 0."""
+    documents = []
+    for item in listing["documents"]:
+        opening = item.get("opening", "")
+        most_of_it = overview if len(opening) > prose.OPENING else most
+        if "reporting" not in item and len(opening) > most_of_it:
+            item = {key: value for key, value in item.items() if key != "opening"}
+            if most_of_it:
+                item["opening"] = prose.cut(opening, most_of_it)
+        documents.append(item)
+    return listing if documents == listing["documents"] else {**listing, "documents": documents}
 
 
 def shortened(listing, summaries):
-    """The list, or as many of its first stories (`stories`) as picking can pay for."""
-    if fits(listing, summaries):
-        return listing
+    """The list with openings that let picking be paid for twice, else once, or without any and with as many of its
+    first stories (`stories`) as picking can pay for once."""
+    lists = [opened(listing, *step) for step in OPENINGS]
+    for tries in (2, 1):
+        for each in lists:
+            if fits(each, summaries, tries):
+                return each
+    listing = lists[-1]
     ordered = stories(listing)
     rules = dict.fromkeys(ordered, TOO_LONG)
     count = bisect_right(range(1, len(ordered) + 1), False,

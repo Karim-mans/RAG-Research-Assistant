@@ -27,7 +27,8 @@ _SEASON = re.compile(r"\b(?P<first>\d{4}) ?(?:-|/| to ) ?(?P<second>\d{4}|\d{2})
 
 _WATT_HOURS = {"kilo": "kWh", "mega": "MWh", "giga": "GWh", "tera": "TWh"}
 # The units read after a number, as they may be written once units_one_way() has read the text.
-_AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b", "%"), (r"cents?\b", "cents"),
+_AFTER = [(r"percentage points?\b|pp\b", "percentage points"), (r"%|per ?cent\b", "%"),
+          (r"euro[- ]?cents?\b", "euro cents"), (r"cents?\b|ct\b", "cents"),
           (r"pence\b|p\b", "pence"), (r"cubic f(?:ee|oo)t\b", "cubic feet"), (r"cubic met(?:re|er)s?\b", "cubic metres"),
           (r"kwh\b", "kWh"), (r"mwh\b", "MWh"), (r"gwh\b", "GWh"), (r"twh\b", "TWh"),
           (r"kw\b", "kW"), (r"mw\b", "MW"), (r"gw\b", "GW"),
