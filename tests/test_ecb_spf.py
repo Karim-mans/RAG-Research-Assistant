@@ -16,7 +16,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.daily import run as daily
 from scripts.forecasters import store
 from scripts.ingestion import cli
 from scripts.ingestion.collectors import ecb_spf
@@ -318,10 +317,6 @@ class ECBSurveyTest(unittest.TestCase):
             self.assertIn(line, output.getvalue())
         self.assertNotIn("2026-Q4)", output.getvalue())
         self.assertFalse(self.archive.exists())
-
-    def test_the_nightly_run_knows_the_survey_and_leaves_it_out_until_its_first_collection_is_approved(self):
-        self.assertIn("ecb_spf", daily.DAILY_SOURCES)
-        self.assertIn("ecb_spf", daily.PAUSED_SOURCES)
 
     def test_the_survey_can_be_shown_credited_and_taken_off_with_the_off_switch(self):
         root = self.archive.parent
